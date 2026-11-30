@@ -77,11 +77,12 @@ test("节点健康侧栏：紧凑行 + 占用比进度条全宽；待处理细�
   assert.ok(!tokensCss.includes("console-activity") && !consoleCss.includes("console-activity"), "旧近期操作行样式不应再出现");
 });
 
-test("三档宽度：窄屏 hero 纵向堆叠、主指标 32px、元数据行允许换行", () => {
+test("三档宽度：窄屏 hero 纵向堆叠、主指标 32px、元数据行最多两行截断", () => {
   assert.ok(tokensCss.includes("@media(max-width:767px){\n.ds-dash-hero{flex-direction:column}"), "窄屏 hero 应纵向堆叠");
   assert.ok(tokensCss.includes(".ds-dash-hero-main strong{font-size:32px}"), "窄屏主指标应缩小到 32px");
   assert.ok(tokensCss.includes(".ds-dash-hero-item{border-left:0;border-top:1px solid var(--line)"), "窄屏次指标应改走上边框分隔");
-  assert.ok(tokensCss.includes(".ds-dash-job-meta{white-space:normal}"), "窄屏元数据行应允许换行");
+  // 58-7：窄屏元数据行不再无限换行，改为最多两行截断（仍允许换行、不占三行）。
+  assert.ok(tokensCss.includes(".ds-dash-job-meta{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}"), "窄屏元数据行应两行截断");
 });
 
 test("新旧对比：58-2 版式与 56-2 版有肉眼可见的结构差别", () => {

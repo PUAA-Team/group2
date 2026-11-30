@@ -1,13 +1,13 @@
-import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, icon, input, jobDuration, link, options, pageHeader, pager, raw, sectionCard, select, tableBare, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage58-6";
-import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage58-6";
+import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, icon, input, jobDuration, link, options, pageHeader, pager, raw, sectionCard, select, tableBare, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage58-7";
+import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage58-7";
 import { autoRefreshControl } from "./auto-refresh.js";
-import { renderTrainingDetail, failureSummaryCard } from "./job-detail.js?v=stage58-6";
-import { renderWizard } from "./training-wizard.js?v=stage58-6";
-import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage58-6";
-import { reviewButton } from './governance.js?v=stage58-6';
-import { renderProjectDetail } from './projects.js?v=stage58-6';
-import { renderKeys } from './key-management.js?v=stage58-6';
-import { mockNodeHintText, nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage58-6";
+import { renderTrainingDetail, failureSummaryCard } from "./job-detail.js?v=stage58-7";
+import { renderWizard } from "./training-wizard.js?v=stage58-7";
+import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage58-7";
+import { reviewButton } from './governance.js?v=stage58-7';
+import { renderProjectDetail } from './projects.js?v=stage58-7';
+import { renderKeys } from './key-management.js?v=stage58-7';
+import { mockNodeHintText, nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage58-7";
 
 const routes = { "/runs": "train", "/admin/jobs": "train", "/evaluation": "evaluate", "/services": "service" };
 const titles = { train: "训练任务", evaluate: "模型评估", service: "在线服务" };
@@ -252,7 +252,12 @@ export function workflowDialog(modal, ctx) {
       `<div class="notice" data-mock-node-hint ${mockHint ? "" : "hidden"}>${e(mockHint)}</div>`;
     if (kind === "service") fields += `<div class="stack" data-inference-settings>${model?.trainer_id === "qwen-lora-v1" ? inferenceFields(config.inference || model.inference_suggestion) : ""}</div>`;
     if (kind === "train") fields += select("项目", "project_id", options([["", "未分组"], ...(ctx.data.projects || []).map(project => [project.id, project.name])], item.project_id || ctx.params?.get("project"))) +
-      `<div class="section-heading"><h2>训练参数</h2></div><div class="live-field-grid">${[["epochs", "Epochs", 1, 100, 1], ["batch_size", "Batch size", 1, 64, 1], ["learning_rate", "Learning rate", 0.000001, 1, "any"], ["validation_ratio", "验证比例", 0.1, 0.5, 0.05], ["seed", "Seed", 0, 2147483647, 1], ["max_length", "最大长度", 32, 512, 1]].map(([key, title, min, max, step]) => input(title, key, config[key], `required type="number" min="${min}" max="${max}" step="${step}"`)).join("")}${select("LoRA rank", "lora_rank", options([[4, "4"], [8, "8"], [16, "16"]], config.lora_rank))}</div>`;
+      // 58-7 作业新建/编辑弹窗补 inline 提示（56-3 残留：只覆盖了向导页）：
+      // 与向导 parameterFields 同口径——输入框带 data-param-range、其后
+      // 跟 data-param-hint 的 .field-hint，events.js 的全局 input 监听
+      // 实时调用 validateParamValue 校验（56-3/53-4 口径），空值不提示，
+      // 提交仍走原生 reportValidity()。
+      `<div class="section-heading"><h2>训练参数</h2></div><div class="live-field-grid">${[["epochs", "Epochs", 1, 100, 1], ["batch_size", "Batch size", 1, 64, 1], ["learning_rate", "Learning rate", 0.000001, 1, "any"], ["validation_ratio", "验证比例", 0.1, 0.5, 0.05], ["seed", "Seed", 0, 2147483647, 1], ["max_length", "最大长度", 32, 512, 1]].map(([key, title, min, max, step]) => `<div class="field"><label for="live-${e(key)}">${e(title)}</label><input id="live-${e(key)}" class="input" name="${e(key)}" value="${e(config[key])}" required type="number" min="${min}" max="${max}" step="${step}" data-param-range="${e(key)}" /><span class="field-hint" data-param-hint="${e(key)}" hidden></span></div>`).join("")}${select("LoRA rank", "lora_rank", options([[4, "4"], [8, "8"], [16, "16"]], config.lora_rank))}</div>`;
     fields += `<label class="live-check"><input type="checkbox" name="submit_now" checked />立即提交</label>`;
     return { title: modal.kind === "job-edit" ? "编辑草稿" : kind === "train" ? "新建训练" : kind === "evaluate" ? "创建评估" : "部署服务", fields, wide: true, submit: "保存" };
   }

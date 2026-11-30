@@ -1,8 +1,8 @@
-import { ACTIONS, badge, batchLimitField, btn, can, card, clientAgent, cursorPager, date, dsPageHeader, e, fieldsInfo, icon, input, link, options, pageHeader, pager, QUOTAS, raw, select, table, tag, TASKS, toolbar } from "./components.js?v=stage58-6";
-import { actionLabel } from "./labels.js?v=stage58-6";
-import { formatSize } from "./pages/assets.js?v=stage58-6";
-import { extraJobView, jobTabs, renderExtraJobs } from './admin-workflows.js?v=stage58-6';
-import { filterControls, auditExport } from './query-controls.js?v=stage58-6';
+import { ACTIONS, badge, batchLimitField, btn, can, card, clientAgent, cursorPager, date, dsPageHeader, e, fieldsInfo, icon, input, link, options, pageHeader, pager, QUOTAS, raw, select, table, tag, TASKS, toolbar } from "./components.js?v=stage58-7";
+import { actionLabel } from "./labels.js?v=stage58-7";
+import { formatSize } from "./pages/assets.js?v=stage58-7";
+import { extraJobView, jobTabs, renderExtraJobs } from './admin-workflows.js?v=stage58-7';
+import { filterControls, auditExport } from './query-controls.js?v=stage58-7';
 
 const catalogs = { "/admin/data": "datasets", "/admin/models": "models", "/admin/jobs": "jobs", "/admin/audit": "audit" };
 const titles = { datasets: "数据管理", models: "模型管理", jobs: "作业管理", audit: "操作记录" };
@@ -84,20 +84,6 @@ export function renderManagement(ctx) {
   }
   const kind = catalogs[ctx.path], data = ctx.data.data || [];
   const jobFilters = kind === "jobs" ? `<select class="select filter-select" data-query-filter="job_kind" aria-label="作业类型">${options([["", "全部类型"], ...Object.entries(kinds)], ctx.params.get("job_kind") || "")}</select><select class="select filter-select" data-query-filter="status" aria-label="作业状态">${options([["", "全部状态"], ...Object.entries(states)], ctx.params.get("status") || "")}</select>` : ['datasets', 'models'].includes(kind) ? `<select class="select filter-select" data-query-filter="status" aria-label="归档状态">${options([['', '全部资产'], ['active', '未归档'], ['archived', '已归档']], ctx.params.get('status') || '')}</select>` : kind === 'audit' ? `<select class="select filter-select" data-query-filter="status" aria-label="操作结果">${options([['', '全部结果'], ['success', '成功'], ['failure', '失败']], ctx.params.get('status') || '')}</select>` : "";
-  const heads = kind === "audit" ? ["时间", "操作", "操作者", "工作空间", "目标", "结果", '错误码', '请求编号'] : kind === "jobs" ? ["作业", "类型", "工作空间", "创建人", "状态", "资源", "创建时间", "操作"] : ["名称", "任务", "工作空间", "创建人", "最新版本", ...(kind === "datasets" ? ["样本数"] : ["训练器"]), '状态', '存储', "创建时间"];
-  const rows = data.map(item => {
-    if (kind === "audit") return [date(item.created_at), actionLabel(item.action), item.actor_name, item.workspace_name, raw(`<span class="live-source" title="${e(item.target_id)}">${e(item.target_id)}</span>`), raw(badge(item.result === "success" ? "已保存" : item.result === "partial" ? "部分完成" : "失败") + (item.result === "partial" && Number.isInteger(item.exported_rows) ? `（已导出 ${item.exported_rows} 行）` : "")), item.error_code || '—', raw(`<span class="live-source" title="${e(item.request_id || '')}">${e(item.request_id || '—')}</span>`)];
-    const href = kind === "jobs" ? `/runs/${item.id}?workspace=${item.workspace_id}` : `/${kind}/${item.id}?workspace=${item.workspace_id}`;
-    if (kind === "jobs") {
-      const op = ["draft", "queued", "preparing", "running", "ready"].includes(item.status)
-        ? btn(["draft", "queued"].includes(item.status) ? "取消" : "停止", "admin-job-stop", `${item.workspace_id}:${item.id}`)
-        : ["succeeded", "failed", "stopped", "cancelled"].includes(item.status)
-          ? btn("重跑", "admin-job-retry", `${item.workspace_id}:${item.id}`)
-          : "—";
-      return [raw(link(item.name, href)), raw(tag(kinds[item.kind])), item.workspace_name, item.actor_name, raw(badge(states[item.status] || item.status)), raw(tag(item.device_kind === "cuda" ? "GPU" : "CPU")), date(item.created_at), raw(`<div class="live-row-actions">${op}</div>`)];
-    }
-    return [raw(link(item.name, href)), raw(tag(TASKS[item.task_type])), item.workspace_name, item.actor_name, kind === "datasets" ? item.latest_version ? `v${item.latest_version.number}` : "—" : item.latest_version?.version || "—", kind === "datasets" ? item.latest_version?.sample_count ?? "—" : item.trainer_id, raw(badge(item.archived ? '已归档' : '正常')), `${((item.storage_bytes || 0) / 1024).toFixed(1)} KiB`, date(item.created_at)];
-  });
   const types = ['datasets', 'models'].includes(kind) ? `<select class="select filter-select" data-query-filter="task_type" aria-label="任务类型">${options([['', '全部任务'], ...Object.entries(TASKS)], ctx.params.get('task_type') || '')}</select>` : '';
   const hasFilter = ctx.q || ["space", "status", "job_kind", "task_type", "creator", "created_from", "created_to", "action", "object_type"].some(key => ctx.params?.get(key));
   const emptyByKind = { audit: "暂无操作记录", jobs: "暂无作业", datasets: "暂无数据集", models: "暂无模型" };
@@ -109,6 +95,8 @@ export function renderManagement(ctx) {
   // .ds-filter-bar 白底横条，游标翻页器与空态文案口径不变。
   // 注意：actionLabel 对未知操作代码原样返回代码本身，须经 e() 转义
   // （旧表格走 table() 自动转义，时间线是手写拼接）。
+  // 58-7：审计分支提前返回，heads/rows 不再为 audit 计算八列表格（58-4
+  // 残留死代码：旧表格的 heads/rows 仍在算、结果未使用）。
   if (kind === "audit") {
     const items = data.map(item => {
       const tone = item.result === "success" ? "is-ok" : item.result === "partial" ? "is-partial" : "is-bad";
@@ -126,7 +114,20 @@ export function renderManagement(ctx) {
       `<div class="ds-filter-bar">${toolbar(ctx.q, spaceFilter(ctx) + jobFilters + types + filterControls(ctx), "搜索操作")}</div>` +
       body + cursorPager(ctx.data.pagination);
   }
-  return pageHeader(titles[kind], '', kind === 'audit' ? auditExport(ctx) : '') + (kind === 'jobs' ? jobTabs(ctx) : '') + toolbar(ctx.q, spaceFilter(ctx) + jobFilters + types + filterControls(ctx), kind === "audit" ? "搜索操作" : "搜索名称") + table(heads, rows, hasFilter ? filteredEmptyByKind[kind] : emptyByKind[kind]) + (kind === "audit" ? cursorPager(ctx.data.pagination) : pager(ctx.data.pagination));
+  const heads = kind === "jobs" ? ["作业", "类型", "工作空间", "创建人", "状态", "资源", "创建时间", "操作"] : ["名称", "任务", "工作空间", "创建人", "最新版本", ...(kind === "datasets" ? ["样本数"] : ["训练器"]), '状态', '存储', "创建时间"];
+  const rows = data.map(item => {
+    const href = kind === "jobs" ? `/runs/${item.id}?workspace=${item.workspace_id}` : `/${kind}/${item.id}?workspace=${item.workspace_id}`;
+    if (kind === "jobs") {
+      const op = ["draft", "queued", "preparing", "running", "ready"].includes(item.status)
+        ? btn(["draft", "queued"].includes(item.status) ? "取消" : "停止", "admin-job-stop", `${item.workspace_id}:${item.id}`)
+        : ["succeeded", "failed", "stopped", "cancelled"].includes(item.status)
+          ? btn("重跑", "admin-job-retry", `${item.workspace_id}:${item.id}`)
+          : "—";
+      return [raw(link(item.name, href)), raw(tag(kinds[item.kind])), item.workspace_name, item.actor_name, raw(badge(states[item.status] || item.status)), raw(tag(item.device_kind === "cuda" ? "GPU" : "CPU")), date(item.created_at), raw(`<div class="live-row-actions">${op}</div>`)];
+    }
+    return [raw(link(item.name, href)), raw(tag(TASKS[item.task_type])), item.workspace_name, item.actor_name, kind === "datasets" ? item.latest_version ? `v${item.latest_version.number}` : "—" : item.latest_version?.version || "—", kind === "datasets" ? item.latest_version?.sample_count ?? "—" : item.trainer_id, raw(badge(item.archived ? '已归档' : '正常')), `${((item.storage_bytes || 0) / 1024).toFixed(1)} KiB`, date(item.created_at)];
+  });
+  return pageHeader(titles[kind]) + (kind === 'jobs' ? jobTabs(ctx) : '') + toolbar(ctx.q, spaceFilter(ctx) + jobFilters + types + filterControls(ctx), "搜索名称") + table(heads, rows, hasFilter ? filteredEmptyByKind[kind] : emptyByKind[kind]) + pager(ctx.data.pagination);
 }
 
 function renderSettings(ctx) {

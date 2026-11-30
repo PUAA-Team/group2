@@ -6,6 +6,12 @@
    本文件只新增灰阶、间距、字号、阴影变量；旧变量名不改、不改值。
    响应式断点三档：>=1280 / 768-1280 / <768。CSS 变量不能用于 @media 条件，
    --bp-wide/--bp-mid 仅作口径记录，媒体查询用字面值 1279px/767px。
+   58-7 断点统一：通用窄屏口径由 700px/699px/600px（六列统计条）统一为
+   767px，中屏口径统一为 1279px；组件级例外保留原值（顶栏 1000px/600px、
+   标注工作台 1100px/620px、执行图表 1050px、统计条内边距 1100px），
+   因其约束的是组件自身换行点而非三档口径。
+   58-7 375px 作业行：窄屏下行元数据不再无限换行，改为最多两行截断
+   （-webkit-line-clamp:2），行高可控、不占三行。
    侧边栏与顶栏不动：本文件只作用于主区域（.ds- 前缀组件）。 */
 :root {
   /* 中性灰阶：以现有 --bg #f4f5f7、--line #e3e5e8、--muted #515862、--ink #252525 为锚点。 */
@@ -140,7 +146,7 @@
 .ds-dash-hero-main strong{font-size:32px}
 .ds-dash-hero-rest{flex-direction:column}
 .ds-dash-hero-item{border-left:0;border-top:1px solid var(--line);padding:var(--space-3) var(--space-4)}
-.ds-dash-job-meta{white-space:normal}
+.ds-dash-job-meta{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 }
 /* 56-3 作业详情：元数据网格（标签在上、值在下，值 15px 中等字重）。
    宽屏四列、中屏两列、窄屏单列；只用 tokens 变量、不引入新色值。 */
@@ -214,7 +220,7 @@
 @media(max-width:767px){
 .ds-job-row{flex-wrap:wrap}
 .ds-job-row-side{flex-basis:100%;display:flex;justify-content:space-between;align-items:center;gap:var(--space-3);text-align:left}
-.ds-job-row-meta{white-space:normal}
+.ds-job-row-meta{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .ds-job-hero{flex-direction:column;align-items:stretch}
 .ds-job-hero-facts{white-space:normal}
 .ds-job-hero-numbers{justify-content:flex-start}
@@ -258,7 +264,7 @@
    与卡片间距，数字由 27px 收至 24px（与 ds-stat-strip 同口径）。 */
 .console-summary.ds-asset-summary{border:1px solid var(--line);border-radius:var(--radius-panel);padding:var(--space-4) 0;margin:4px 0 var(--space-5)}
 .console-summary.ds-asset-summary strong{font-size:var(--text-stat)}
-@media(max-width:700px){.console-summary.ds-asset-summary strong{font-size:21px}}
+@media(max-width:767px){.console-summary.ds-asset-summary strong{font-size:21px}}
 /* 58-4 管理端页大改：用户/用户组/注册邀请行列表 + 审计时间线。
    行列表与 58-3 作业行列表同款（状态点 + 名称行 + 元数据行 + 右侧操作
    区），取代用户管理五列表格、用户组五列表格与注册邀请六列表格；
@@ -271,6 +277,8 @@
 .ds-admin-row-dot{flex:none;width:8px;height:8px;margin-top:6px;border-radius:50%;background:var(--gray-400)}
 .ds-admin-row.is-ok .ds-admin-row-dot{background:var(--green)}
 .ds-admin-row.is-off .ds-admin-row-dot{background:var(--gray-400)}
+/* 58-7 存储对账：上次清理失败行用红色状态点（与审计时间线 is-bad 同色）。 */
+.ds-admin-row.is-bad .ds-admin-row-dot{background:var(--red)}
 .ds-admin-row-body{flex:1;min-width:0}
 .ds-admin-row-title{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);font-size:var(--text-base);font-weight:500}
 .ds-admin-row-title .secondary{font-weight:400}

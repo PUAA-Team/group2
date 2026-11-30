@@ -22,8 +22,11 @@ const ctx = { session: { user: { id: "usr_1", display_name: "管理员", is_admi
 
 test("管理端会话页列出用户、登录时间、最后活跃与客户端，当前会话不可踢", () => {
   const html = renderSessions(ctx);
-  for (const heading of ["用户", "登录时间", "最后活跃", "过期时间", "客户端", "状态", "操作"])
-    assert.ok(html.includes(heading), `缺表头：${heading}`);
+  // 58-7：七列表格改为行列表（58-4 用户管理同款），登录时间/最后活跃/
+  // 过期时间/客户端四项并进元数据行（带标签），不再是表头。
+  for (const label of ["登录时间", "最后活跃", "过期时间", "客户端"])
+    assert.ok(html.includes(label), `缺元数据标签：${label}`);
+  assert.ok(html.includes("ds-admin-rows") && html.includes("ds-admin-row"), "会话页应走行列表");
   assert.ok(html.includes("管理员") && html.includes("owner"));
   assert.ok(html.includes("成员") && html.includes("member"));
   assert.ok(html.includes("127.0.0.1") && html.includes("Chrome/143.0"));

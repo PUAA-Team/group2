@@ -76,5 +76,5 @@ test("22-3 样式：设备卡片、四列统计条与窄屏工具栏规则齐全
     ".toolbar .heading-actions .filter-select", ".console-history-filters .select"]) {
     assert.ok(css.includes(rule), `console.css 应包含 ${rule}`);
   }
-  assert.ok(css.includes("@media(max-width:700px)"), "应有窄屏断点规则");
+  assert.ok(css.includes("@media(max-width:767px)"), "应有窄屏断点规则");
 });

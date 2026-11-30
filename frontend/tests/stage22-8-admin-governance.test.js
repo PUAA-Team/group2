@@ -1,7 +1,7 @@
 // Stage 22-8 设置、密钥、审计与治理页面视觉收尾 + 全站空态与窄屏复核：
 // 系统设置用量限制与连接统计条、密钥统计条、治理预算统计条；
 // 各列表空态按页面区分，带筛选时显示“没有符合筛选条件…”；
-// 表格横向滚动容器与三列统计条 700px 以下两列。
+// 表格横向滚动容器与三列统计条 767px 以下两列。
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -148,10 +148,10 @@ test("其余列表空态：智能辅助、计算节点、作业管理扩展视�
   assert.ok(check(renderAssetCatalog("datasets", { ...assetCtx, q: "x" }), "数据集筛选空").includes("没有符合筛选条件的数据集"), "带搜索无结果时应提示");
 });
 
-test("窄屏复核：表格容器可横向滚动，三列统计条 700px 以下改两列", () => {
+test("窄屏复核：表格容器可横向滚动，三列统计条 767px 以下改两列", () => {
   const liveCss = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "live", "live.css"), "utf8");
   assert.ok(liveCss.includes(".table-scroll{overflow-x:auto}"), "表格滚动容器应有横向滚动规则，否则窄屏下多列表格会撑出视口");
   const consoleCss = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "live", "console.css"), "utf8");
-  assert.ok(consoleCss.includes(".console-summary-three{grid-template-columns:repeat(2,minmax(0,1fr))"), "三列统计条在 700px 以下应改两列，不再三列挤压");
+  assert.ok(consoleCss.includes(".console-summary-three{grid-template-columns:repeat(2,minmax(0,1fr))"), "三列统计条在 767px 以下应改两列，不再三列挤压");
   assert.ok(consoleCss.includes(".console-summary-three strong{font-size:21px}"), "三列统计条窄屏数字应缩小到 21px");
 });

@@ -1,6 +1,6 @@
-import { badge, btn, can, card, date, dsMetaGrid, dsNodeCard, dsPageHeader, e, input, link, options, pager, progressBar, raw, sectionCard, select, table, tableBare, tag, toolbar } from "./components.js?v=stage58-6";
-import { historyHtml } from './governance.js?v=stage58-6';
-import { devicePurposes } from './labels.js?v=stage58-6';
+import { badge, btn, can, card, date, dsMetaGrid, dsNodeCard, dsPageHeader, e, input, link, options, pager, progressBar, raw, sectionCard, select, table, tableBare, tag, toolbar } from "./components.js?v=stage58-7";
+import { historyHtml } from './governance.js?v=stage58-7';
+import { devicePurposes } from './labels.js?v=stage58-7';
 
 export const isComputePage = path => ["/monitor", "/admin/resources"].includes(path);
 
@@ -210,7 +210,7 @@ function renderNode(ctx, node, manage) {
     `<div class="live-detail-meta">${badge(node.status)}${mockBadge(node)}${mockNameHint(node)}${mockDeviceHint(node)}${mockMixedHint(node)}${node.probe_request_id ? tag("探测处理中") : ""}</div>` +
     dsMetaGrid([["主机", e(inventory.hostname || "—")], ["系统", e(inventory.platform || "—")], ["CPU 线程", e(inventory.cpu_count || "—")],
       ["内存", inventory.memory_mb ? `${inventory.memory_mb} MiB` : "—"], ["最近心跳", date(node.last_seen_at)], ["最近探测", date(node.last_inventory_at)],
-      ["PyTorch", e(runtime.torch_version || "未安装")], ["CUDA", e(runtime.cuda_version || "—")], ['Worker 状态', tag(runtime.execution_contract_version >= 1 ? '已就绪' : '需升级')], ["执行槽位", e(node.slots)], ["工作空间", e(ctx.workspaces.find(space => space.id === node.workspace_id)?.name || "—")]]) +
+      ["PyTorch", e(runtime.torch_version || "未安装")], ["CUDA", e(runtime.cuda_version || "—")], ['Worker 状态', tag(runtime.execution_contract_version >= 1 ? '已就绪' : '需升级')], ["执行槽位", e(node.slots ?? "—")], ["工作空间", e(ctx.workspaces.find(space => space.id === node.workspace_id)?.name || "—")]]) +
     nodeUtilization(node) +
     sectionCard("设备清单", deviceCards(node.devices || [], node, ctx, manage), "", false) +
     `<div class="heading-actions console-section-actions console-history-filters"><select class="select" data-query-filter="device" aria-label="监控设备">${options((node.devices || []).map(device => [device.id, device.name]), ctx.data.history?.device_id)}</select><select class="select" data-query-filter="hours" aria-label="监控时段">${options([[1, '近1小时'], [6, '近6小时'], [24, '近24小时'], [168, '近7天']], ctx.params.get('hours') || 24)}</select></div>` + historyHtml(ctx.data.history, (node.devices || []).find(device => device.id === ctx.data.history?.device_id)?.kind) +

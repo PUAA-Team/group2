@@ -51,12 +51,12 @@
 .chart-legend[data-palette="metric"][data-line="1"] { --line:#198a71; }
 .execution-log,.execution-output { font:14px/1.8 Consolas,'Microsoft YaHei',monospace; white-space:pre-wrap; overflow-wrap:anywhere; padding:var(--space-5); background:#f5f7fa; border-radius:var(--radius-panel); max-height:360px; overflow:auto; }
 @media(max-width:1050px) { .execution-charts { grid-template-columns:1fr; } }
-@media(max-width:699px) {
+@media(max-width:767px) {
   .section-heading { flex-wrap:wrap; align-items:flex-start; }
   .section-heading h2 { flex-shrink:0; }
   .section-heading .heading-actions { flex-basis:100%; }
 }
-/* 弹窗内客户端标识行：.live-source 默认上限 280px，700px 以下弹窗占满屏宽、
+/* 弹窗内客户端标识行：.live-source 默认上限 280px，767px 以下弹窗占满屏宽、
    信息列只剩约 200px，超长 UA 会把弹窗撑宽，故弹窗内收至 180px；只影响
    弹窗内（.modal-body），列表页列宽不动。 */
-@media(max-width:700px){.modal-body .live-source{max-width:180px}}
+@media(max-width:767px){.modal-body .live-source{max-width:180px}}

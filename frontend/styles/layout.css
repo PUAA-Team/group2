@@ -71,7 +71,7 @@
   .split-layout { grid-template-columns: 1fr; }
   .summary-panel { position: static!important; }
 }
-@media(max-width:699px) {
+@media(max-width:767px) {
   .topbar { padding: 0 12px; }
   .product-name,.topbar-user,.avatar-small { display: none; }
   .topbar-left,.topbar-right { gap: 10px; }

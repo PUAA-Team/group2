@@ -1,5 +1,5 @@
-import { badge, btn, clientAgent, date, dsPageHeader, e, graceDaysFilter, icon, options, pageHeader, pager, raw, sectionCard, table, tag, toolbar } from "../components.js?v=stage58-6";
-import { formatSize } from "./assets.js?v=stage58-6";
+import { badge, btn, clientAgent, date, dsPageHeader, e, graceDaysFilter, icon, options, pageHeader, pager, sectionCard, tag, toolbar } from "../components.js?v=stage58-7";
+import { formatSize } from "./assets.js?v=stage58-7";
 
 // 58-4 管理端页大改：用户/用户组列表由五列/五列表格改为行列表（与 58-3
 // 作业行列表同款：状态点 + 名称行 + 元数据行 + 右侧操作区），密集表格
@@ -53,17 +53,20 @@ export function renderSessions(ctx) {
   const items = ctx.data.data || [];
   const current = items.find(item => item.current);
   const stats = `<section class="live-stat-strip">${[["在线会话", String(items.length)], ["当前会话", current ? `${current.user_display_name}（${current.user_account}）` : "—"]].map(([label, value]) => `<div><span>${label}</span><strong>${e(value)}</strong></div>`).join("")}</section>`;
-  const rows = items.map(item => [
-    raw(`<div><strong>${e(item.user_display_name)}</strong><span class="secondary">${e(item.user_account)}</span></div>`),
-    date(item.created_at),
-    date(item.last_active_at),
-    date(item.expires_at),
-    raw(item.client_ip || item.client_agent
-      ? `<div>${e(item.client_ip || "—")}</div>${item.client_agent ? clientAgent(item.client_agent) : ""}`
-      : "—"),
-    item.current ? raw(tag("当前会话")) : raw(badge("在线")),
-    item.current ? "—" : raw(btn("踢出", "admin-revoke-session", item.id)),
-  ]);
+  // 58-7 会话管理页大改（58-4 残留）：七列表格改为行列表（与 58-4 用户
+  // 管理同款：状态点 + 名称行 + 元数据行 + 右侧操作区），密集表格清理；
+  // 登录时间/最后活跃/过期时间/客户端四项并进元数据行（带标签，缺失
+  // 显示“—”），当前会话只给标签、不出现踢出按钮；筛选栏收进
+  // .ds-filter-bar 白底横条，统计条与空态口径不变。
+  const sessionRow = item => {
+    const client = item.client_ip || item.client_agent
+      ? [item.client_ip || "—", item.client_agent ? clientAgent(item.client_agent) : ""].filter(Boolean).join(" ")
+      : "—";
+    return `<li class="ds-admin-row ${item.current ? "is-ok" : ""}"><span class="ds-admin-row-dot" aria-hidden="true"></span>` +
+      `<div class="ds-admin-row-body"><div class="ds-admin-row-title"><strong>${e(item.user_display_name)}</strong><span class="secondary">${e(item.user_account)}</span>${item.current ? tag("当前会话") : badge("在线")}</div>` +
+      `<div class="ds-admin-row-meta">登录时间 ${date(item.created_at)} · 最后活跃 ${date(item.last_active_at)} · 过期时间 ${date(item.expires_at)} · 客户端 ${client}</div></div>` +
+      `<div class="ds-admin-row-side">${item.current ? '<span class="secondary">—</span>' : btn("踢出", "admin-revoke-session", item.id)}</div></li>`;
+  };
   // 按用户筛选与按账号/姓名搜索（stage 25-2，27-2 改按输入搜索加载）：
   // 用户下拉只放与 user_q 匹配的第一页（20 条），已选中的用户置顶
   // 回显；匹配超出 20 条时提示继续输入缩小范围。user_id 与 q 一起
@@ -77,8 +80,10 @@ export function renderSessions(ctx) {
   const filters = `<input class="input" data-live-filter="user_q" aria-label="搜索用户" placeholder="输入账号或姓名筛选用户" value="${e(user_q)}"/>` +
     `<select class="select filter-select" data-query-filter="user_id" aria-label="用户筛选">${options([["", "全部用户"], ...shown.map(user => [user.id, `${user.display_name}（${user.account}）`])], selectedId)}</select>` +
     ((ctx.sessionUsersTotal || 0) > (ctx.sessionUsers || []).length ? `<span class="secondary">仅显示前 ${(ctx.sessionUsers || []).length} 个匹配用户，继续输入可缩小范围</span>` : "");
-  return pageHeader("会话管理", "", btn("刷新", "refresh")) + stats + toolbar(ctx.q, filters, "搜索用户账号或姓名") +
-    table(["用户", "登录时间", "最后活跃", "过期时间", "客户端", "状态", "操作"], rows, filtered ? "没有符合筛选条件的会话" : "暂无在线会话") + pager(ctx.data.pagination);
+  const rowsHtml = items.length ? `<ul class="ds-admin-rows">${items.map(sessionRow).join("")}</ul>`
+    : `<div class="empty-state"><div class="empty-icon">${icon("data", 24)}</div><h3>${filtered ? "没有符合筛选条件的会话" : "暂无在线会话"}</h3></div>`;
+  return dsPageHeader("会话管理", "", btn("刷新", "refresh")) + stats +
+    `<div class="ds-filter-bar">${toolbar(ctx.q, filters, "搜索用户账号或姓名")}</div>` + rowsHtml + pager(ctx.data.pagination);
 }
 
 // 最近一次清理失败记录 → 对账页的 ctx.storageFailed（stage 32-5，31-3 残留）：
@@ -119,11 +124,21 @@ export function renderStorageReconcile(ctx) {
   if (!result) return pageHeader("存储对账", "", btn("刷新", "refresh")) + `<div class="toolbar">${filters}</div>` + '<div class="empty-state">正在对账…</div>';
   // 孤儿列表分页（stage 28-4）：后端已按每页 100 条返回当前页，
   // 本页直接渲染；翻页走通用 pager（page 参数即孤儿页码）。
+  // 58-7 存储对账页大改（58-4 残留）：孤儿/缺失记账/上次清理失败三张
+  // 密集表格改为行列表（58-4 管理端同款 ds-admin-rows：文件名为标题
+  // 行、大小/失败原因为元数据行）；超 100 个孤儿仍只显示本页 100 个
+  // 并走翻页器，缺失记账仍只显示前 20 条并注明总数；空态文案不变。
   const shown = result.orphans || [];
-  const orphanRows = shown.map(item => [raw(`<span class="live-source" title="${e(item.storage_key)}">${e(item.storage_key)}</span>`), formatSize(item.size_bytes)]);
+  const orphanRowsHtml = shown.length ? `<ul class="ds-admin-rows">${shown.map(item =>
+    `<li class="ds-admin-row"><span class="ds-admin-row-dot" aria-hidden="true"></span>` +
+    `<div class="ds-admin-row-body"><div class="ds-admin-row-title"><span class="live-source" title="${e(item.storage_key)}">${e(item.storage_key)}</span></div>` +
+    `<div class="ds-admin-row-meta">大小 ${formatSize(item.size_bytes)}</div></div></li>`).join("")}</ul>`
+    : `<div class="empty-state"><div class="empty-icon">${icon("data", 24)}</div><h3>暂无孤儿文件</h3></div>`;
   const orphanPager = result.orphan_count > 0 ? pager({ total: result.orphan_count, page: ctx.page || 1, page_size: 100 }, "个") : "";
   const missingSection = missing.length ? `<div class="section-heading"><h2>缺失记账（仅报告，不处理）</h2></div>` +
-    table(["记账文件"], missing.slice(0, 20).map(key => [raw(`<span class="live-source" title="${e(key)}">${e(key)}</span>`)]), "暂无缺失记账") +
+    `<ul class="ds-admin-rows">${missing.slice(0, 20).map(key =>
+      `<li class="ds-admin-row"><span class="ds-admin-row-dot" aria-hidden="true"></span>` +
+      `<div class="ds-admin-row-body"><div class="ds-admin-row-title"><span class="live-source" title="${e(key)}">${e(key)}</span></div></div></li>`).join("")}</ul>` +
     (missingCount > 20 ? `<div class="notice">仅显示前 20 条，共 ${missingCount} 条。</div>` : "") : "";
   const skippedNote = skippedCount ? `<div class="notice">进行中的上传暂存文件 ${skippedCount} 个，已跳过（不清理）；中断上传残留仍由工作空间删除兜底清理。</div>` : "";
   // 上次清理失败（stage 31-3，28-4 残留）：失败清单附异常类型与原因摘要，
@@ -133,7 +148,10 @@ export function renderStorageReconcile(ctx) {
   // 返回的 remaining_orphan_count 已按磁盘现状核对，见 33-2 残留）。
   const failedInfo = ctx.storageFailed?.workspace_id === selectedId && (ctx.storageFailed.failed || []).length
     ? `<div class="section-heading"><h2>上次清理失败（原因附后）</h2></div>` +
-      table(["文件", "失败原因"], ctx.storageFailed.failed.map(failedItem => [raw(`<span class="live-source" title="${e(failedItem.storage_key)}">${e(failedItem.storage_key)}</span>`), `${failedItem.error_type || "—"}${failedItem.reason ? `：${failedItem.reason}` : ""}`]), "暂无失败文件") +
+      `<ul class="ds-admin-rows">${ctx.storageFailed.failed.map(failedItem =>
+        `<li class="ds-admin-row is-bad"><span class="ds-admin-row-dot" aria-hidden="true"></span>` +
+        `<div class="ds-admin-row-body"><div class="ds-admin-row-title"><span class="live-source" title="${e(failedItem.storage_key)}">${e(failedItem.storage_key)}</span></div>` +
+        `<div class="ds-admin-row-meta">${e(failedItem.error_type || "—")}${failedItem.reason ? `：${e(failedItem.reason)}` : ""}</div></div></li>`).join("")}</ul>` +
       ((ctx.storageFailed.skipped_failed || []).length ? `<div class="notice">已跳过上次失败的 ${ctx.storageFailed.skipped_failed.length} 个文件，重复清理时默认不再重试；取消勾选可重新尝试。</div>` : "") +
       ((ctx.storageFailed.remaining_orphan_count || 0) > 0 ? `<div class="notice">上次清理结束时仍剩余 ${ctx.storageFailed.remaining_orphan_count} 个孤儿文件（已按磁盘现状核对）。</div>` : "")
     : "";
@@ -157,6 +175,6 @@ export function renderStorageReconcile(ctx) {
   const cleanup = result.orphan_count > 0 ? btn("确认清理", "admin-reconcile-storage", selectedId, "primary") : "";
   return pageHeader("存储对账", "", btn("刷新", "refresh")) + `<div class="toolbar">${filters}</div>` + stats +
     `<div class="section-heading"><h2>孤儿文件${selected ? ` · ${e(selected.name)}` : ""}</h2>${cleanup}</div>` +
-    table(["文件", "大小"], orphanRows, "暂无孤儿文件") + orphanPager + missingSection + skippedNote + failedInfo + remainingOnly + skippedOnly;
+    orphanRowsHtml + orphanPager + missingSection + skippedNote + failedInfo + remainingOnly + skippedOnly;
 }
 
