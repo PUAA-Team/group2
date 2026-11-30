@@ -136,6 +136,6 @@ test("侧边栏与顶栏不动：layout.css 仍走原有侧边栏口径", () => 
   assert.doesNotMatch(layoutCss, /--text-stat|--space-4/);
 });
 
-test("缓存版本：ASSET_VERSION 已 bump 到 stage58-1", () => {
-  assert.equal(ASSET_VERSION, "stage58-1");
+test("缓存版本：ASSET_VERSION 已 bump 到 stage58-2", () => {
+  assert.equal(ASSET_VERSION, "stage58-2");
 });

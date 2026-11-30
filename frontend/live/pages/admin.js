@@ -1,5 +1,5 @@
-import { badge, btn, clientAgent, date, e, graceDaysFilter, options, pageHeader, pager, raw, table, tag, toolbar } from "../components.js?v=stage58-1";
-import { formatSize } from "./assets.js?v=stage58-1";
+import { badge, btn, clientAgent, date, e, graceDaysFilter, options, pageHeader, pager, raw, table, tag, toolbar } from "../components.js?v=stage58-2";
+import { formatSize } from "./assets.js?v=stage58-2";
 
 export function renderUsers(ctx) {
   const groups = ctx.tab === "groups";

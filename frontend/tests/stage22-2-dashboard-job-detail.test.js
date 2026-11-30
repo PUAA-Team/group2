@@ -36,9 +36,9 @@ test("工作台：进行中统计高亮、最近训练表含数据集与耗时�
       { id: "j2", name: "进行中任务", task_type: "image_classification", status: "running", result: {}, model_name: "模型B", dataset_name: null, created_at: "2026-11-27T00:00:00Z", started_at: "2026-11-27T00:00:00Z" },
     ],
     activity: [], pending_items: [] } });
-  assert.ok(html.includes('href="#/runs?status=running" class="is-active"'), "运行中数量大于 0 应高亮");
+  assert.ok(html.includes('href="#/runs?status=running"') && html.includes("is-active"), "运行中数量大于 0 应高亮");
   assert.ok(!html.includes('href="#/runs?status=queued" class="is-active"'), "排队为 0 不应高亮");
-  assert.ok(html.includes("数据集") && html.includes("耗时"), "最近训练表应有数据集与耗时列");
+  assert.ok(html.includes("ds-dash-job-meta"), "最近训练行应有元数据行（类型 · 模型 · 数据集 · 耗时 · 创建时间）");
   assert.ok(html.includes("数据A") && html.includes("1小时0分"), "已完成任务显示数据集与总耗时");
   assert.ok(html.includes("进行中 "), "运行中任务显示进行中耗时");
   assert.ok(!html.includes("undefined") && !html.includes("NaN"));

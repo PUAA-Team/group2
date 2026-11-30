@@ -91,11 +91,11 @@ test("总览页：页头与统计卡片走新组件，旧口径不变", () => {
     recent_jobs: [], activity: [], pending_items: [{ label: "待审核邀请", count: 2, href: "/admin/users" }] } });
   assert.ok(html.includes('<div class="ds-page-header">'), "总览页头应走 dsPageHeader");
   assert.ok(html.includes('<p class="ds-page-subtitle">研发组</p>'), "副标题应为当前空间名");
-  assert.ok(html.includes('<section class="ds-stat-strip'), "统计卡片应走 statStrip");
+  assert.ok(html.includes('<section class="ds-dash-hero"'), "统计指标应走 58-2 的 hero 带（不再是 statStrip 卡片行）");
   assert.ok(!html.includes('<section class="console-summary"'), "总览页不再用旧 .console-summary");
-  assert.ok(html.includes('href="#/runs?status=running" class="is-active"'), "运行中高亮口径不变");
-  assert.ok(html.includes("待审核邀请") && html.includes("<strong>2</strong>"), "待处理事项同样走 statStrip");
-  assert.ok(html.includes("最近训练") && html.includes("快捷入口") && html.includes("近期操作"), "56-2 起其余区块改为 sectionCard（原“继续操作”改为快捷入口）");
+  assert.ok(html.includes('href="#/runs?status=running"') && html.includes("is-active"), "运行中高亮口径不变");
+  assert.ok(html.includes("待审核邀请") && html.includes("<strong>2</strong>"), "待处理事项改走 58-2 的细长提示条");
+  assert.ok(html.includes("最近训练") && html.includes("快捷入口") && html.includes("近期操作"), "58-2 起其余区块改为 主栏/侧栏仪表盘布局");
   assert.ok(!html.includes("undefined") && !html.includes("NaN"));
 });
 

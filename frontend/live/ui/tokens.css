@@ -78,21 +78,70 @@
 .ds-section{margin-bottom:var(--space-5)}
 .ds-section-card-head{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);margin-bottom:var(--space-4)}
 .ds-section-card-head h2{margin:0;font-size:var(--text-lg)}
-/* 56-2 总览页：底部双栏（快捷入口 + 近期操作）。宽屏两栏，中屏及以下纵向堆叠。 */
-.ds-home-bottom{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-5)}
-@media(max-width:1279px){.ds-home-bottom{grid-template-columns:1fr}}
-/* 56-2 总览页：快捷入口磁贴（两列网格，窄屏单列）。 */
-.ds-quick-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-3)}
-.ds-quick-tile{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);padding:var(--space-3) var(--space-4);border:1px solid var(--line);border-radius:var(--radius-panel);color:var(--ink)}
-.ds-quick-tile:hover{border-color:var(--accent);color:var(--accent-dark)}
-.ds-quick-tile>span{color:var(--muted)}
-@media(max-width:767px){.ds-quick-grid{grid-template-columns:1fr}}
-/* 56-2 总览页：节点健康摘要行（标签在上、数值在下，窄屏纵向堆叠）。 */
-.ds-node-health{display:flex;gap:var(--space-7);margin:0}
-.ds-node-health>div{display:flex;flex-direction:column;gap:var(--space-1)}
-.ds-node-health dt{color:var(--muted);font-size:var(--text-sm)}
-.ds-node-health dd{margin:0;font-size:var(--text-lg);font-weight:600}
-@media(max-width:767px){.ds-node-health{flex-direction:column;gap:var(--space-4)}}
+/* 58-2 总览页仪表盘式布局：指标 hero 带（主次分层）+ 主栏/侧栏两栏网格，
+   取代 56-2 的通栏卡片流（底部双栏、快捷磁贴、节点摘要行规则已删，
+   总览页不再使用）。宽屏主栏 : 侧栏 = 1.6 : 1，中屏及以下单列；
+   主栏最近训练为无框状态点列表，侧栏三张卡片；窄屏 hero 纵向堆叠、
+   最近训练元数据行允许换行。只用 tokens 变量、不引入新色值。 */
+.ds-dash-hero{display:flex;align-items:stretch;margin:4px 0 var(--space-5);background:#fff;border:1px solid var(--line);border-radius:var(--radius-panel)}
+.ds-dash-hero-main{display:flex;flex-direction:column;justify-content:center;gap:var(--space-1);min-width:0;padding:var(--space-5) var(--space-6);color:var(--ink)}
+.ds-dash-hero-main strong{font-size:40px;line-height:1;font-weight:650}
+.ds-dash-hero-main>span{color:var(--muted);font-size:var(--text-base)}
+.ds-dash-hero-rest{display:flex;flex:1;min-width:0}
+.ds-dash-hero-item{display:flex;flex-direction:column;justify-content:center;gap:var(--space-2);flex:1;min-width:0;padding:var(--space-5) var(--space-4);border-left:1px solid var(--line);color:var(--ink)}
+.ds-dash-hero-item strong{font-size:var(--text-stat);font-weight:600}
+.ds-dash-hero-item>span{color:var(--muted);font-size:var(--text-sm)}
+.ds-dash-hero-main.is-active strong,.ds-dash-hero-item.is-active strong{color:var(--accent)}
+.ds-dash-pending{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-4);margin:0 0 var(--space-5);padding:var(--space-3) var(--space-4);background:var(--gray-100);border:1px solid var(--line);border-radius:var(--radius-panel);font-size:var(--text-base)}
+.ds-dash-pending-label{color:var(--muted);font-weight:600}
+.ds-dash-pending a{color:var(--ink)}
+.ds-dash-pending a strong{font-weight:600}
+.ds-dash-pending a:hover{color:var(--accent-dark)}
+.ds-dash-grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(300px,1fr);gap:var(--space-5);align-items:start}
+@media(max-width:1279px){.ds-dash-grid{grid-template-columns:1fr}}
+.ds-dash-section-head{display:flex;align-items:baseline;justify-content:space-between;gap:var(--space-3);margin:0 0 var(--space-3)}
+.ds-dash-section-head h2{margin:0;font-size:var(--text-lg);font-weight:600}
+.ds-dash-jobs{list-style:none;margin:0;padding:0}
+.ds-dash-job{display:flex;gap:var(--space-3);align-items:flex-start;padding:var(--space-3) 0;border-bottom:1px solid var(--line)}
+.ds-dash-job:first-child{padding-top:0}
+.ds-dash-job:last-child{border-bottom:0}
+.ds-dash-job-dot{flex:none;width:8px;height:8px;margin-top:6px;border-radius:50%;background:var(--gray-400)}
+.ds-dash-job.is-running .ds-dash-job-dot{background:var(--accent)}
+.ds-dash-job.is-ok .ds-dash-job-dot{background:var(--green)}
+.ds-dash-job.is-bad .ds-dash-job-dot{background:var(--red)}
+.ds-dash-job-body{flex:1;min-width:0}
+.ds-dash-job-title{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);font-size:var(--text-base);font-weight:500}
+.ds-dash-job-meta{margin-top:2px;color:var(--muted);font-size:var(--text-sm);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ds-dash-job-side{flex:none;text-align:right}
+.ds-dash-job-side strong{display:block;font-size:var(--text-lg);font-weight:600}
+.ds-dash-job-side span{color:var(--muted);font-size:var(--text-sm)}
+.ds-dash-rail{display:flex;flex-direction:column;gap:var(--space-5);min-width:0}
+.ds-dash-rail-section{margin-bottom:0}
+.ds-dash-node-row{padding:var(--space-2) 0}
+.ds-dash-node-row+.ds-dash-node-row{border-top:1px solid var(--line)}
+.ds-dash-node-line{display:flex;justify-content:space-between;gap:var(--space-2);font-size:var(--text-base)}
+.ds-dash-node-line>span{color:var(--muted)}
+.ds-dash-node-line strong{font-weight:600}
+.ds-dash-node-row .live-progress{display:block;width:100%;max-width:none;margin:var(--space-2) 0 0}
+.ds-dash-links{list-style:none;margin:0;padding:0}
+.ds-dash-links li+li{border-top:1px solid var(--line)}
+.ds-dash-links a{display:flex;justify-content:space-between;align-items:center;gap:var(--space-2);padding:10px 0;color:var(--ink)}
+.ds-dash-links a:hover{color:var(--accent-dark)}
+.ds-dash-links span{color:var(--muted)}
+.ds-dash-timeline{list-style:none;margin:0;padding:0}
+.ds-dash-timeline li{display:flex;gap:var(--space-3);padding:var(--space-2) 0}
+.ds-dash-timeline li+li{border-top:1px solid var(--line)}
+.ds-dash-timeline-dot{flex:none;width:7px;height:7px;margin-top:6px;border-radius:50%;background:var(--gray-400)}
+.ds-dash-timeline strong{font-weight:500}
+.ds-dash-timeline span{color:var(--muted)}
+.ds-dash-timeline time{display:block;color:var(--muted);font-size:var(--text-sm)}
+@media(max-width:767px){
+.ds-dash-hero{flex-direction:column}
+.ds-dash-hero-main strong{font-size:32px}
+.ds-dash-hero-rest{flex-direction:column}
+.ds-dash-hero-item{border-left:0;border-top:1px solid var(--line);padding:var(--space-3) var(--space-4)}
+.ds-dash-job-meta{white-space:normal}
+}
 /* 56-3 作业详情：元数据网格（标签在上、值在下，值 15px 中等字重）。
    宽屏四列、中屏两列、窄屏单列；只用 tokens 变量、不引入新色值。 */
 .ds-meta-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--space-4) var(--space-6);margin:0 0 var(--space-5);padding:var(--space-4) var(--space-5);background:#fff;border:1px solid var(--line);border-radius:var(--radius-panel)}
