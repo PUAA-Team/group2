@@ -1,4 +1,4 @@
-import { options } from "./components.js?v=stage30-2";
+import { options } from "./components.js?v=stage30-5";
 
 export function nodeOptions(nodes, jobKind, deviceKind, selected = "", keepSelection = true) {
   const dedicated = jobKind === "service" ? "inference" : "train_eval";

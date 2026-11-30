@@ -1,20 +1,20 @@
-import { errorMessage } from "./api.js?v=stage30-2";
-import { QUOTAS, options } from "./components.js?v=stage30-2";
-import { addExamples, CSV_TEMPLATE, JSONL_TEMPLATE } from "./examples.js?v=stage30-2";
-import { computeAction, saveCompute } from "./compute.js?v=stage30-2";
-import { workflowAction, saveWorkflow, workflowModelChanged, workflowOutputModeChanged } from "./workflows.js?v=stage30-2";
-import { pageAction, pageChanged, syncImport } from "./page-events.js?v=stage30-2";
-import { captureDraft, ensureDraft, persistTraining } from "./training-wizard.js?v=stage30-2";
-import { persistImport } from "./dataset-import.js?v=stage30-2";
-import { administrationAction, saveAdministration } from "./administration.js?v=stage30-2";
-import { captureAnnotation, dataAction, saveAnnotation, saveDataWorkflow, syncProcessing } from "./data-actions.js?v=stage30-2";
-import { assistantAction, saveAssistant } from "./assistant.js?v=stage30-2";
-import { governanceAction, saveGovernance } from './governance.js?v=stage30-2';
-import { parameterTemplateAction, saveParameterTemplate } from './parameter-templates.js?v=stage30-2';
-import { projectAction, saveProject } from './projects.js?v=stage30-2';
-import { keyAction, saveKey } from './key-management.js?v=stage30-2';
-import { queryAction, saveQuery } from './query-controls.js?v=stage30-2';
-import { syncResourceNodes } from './resource-options.js?v=stage30-2';
+import { errorMessage } from "./api.js?v=stage30-5";
+import { QUOTAS, options } from "./components.js?v=stage30-5";
+import { addExamples, CSV_TEMPLATE, JSONL_TEMPLATE } from "./examples.js?v=stage30-5";
+import { computeAction, saveCompute } from "./compute.js?v=stage30-5";
+import { workflowAction, saveWorkflow, workflowModelChanged, workflowOutputModeChanged } from "./workflows.js?v=stage30-5";
+import { pageAction, pageChanged, syncImport } from "./page-events.js?v=stage30-5";
+import { captureDraft, ensureDraft, persistTraining } from "./training-wizard.js?v=stage30-5";
+import { persistImport } from "./dataset-import.js?v=stage30-5";
+import { administrationAction, saveAdministration } from "./administration.js?v=stage30-5";
+import { captureAnnotation, dataAction, saveAnnotation, saveDataWorkflow, syncProcessing } from "./data-actions.js?v=stage30-5";
+import { assistantAction, saveAssistant } from "./assistant.js?v=stage30-5";
+import { governanceAction, saveGovernance } from './governance.js?v=stage30-5';
+import { parameterTemplateAction, saveParameterTemplate } from './parameter-templates.js?v=stage30-5';
+import { projectAction, saveProject } from './projects.js?v=stage30-5';
+import { keyAction, saveKey } from './key-management.js?v=stage30-5';
+import { queryAction, saveQuery } from './query-controls.js?v=stage30-5';
+import { syncResourceNodes } from './resource-options.js?v=stage30-5';
 
 function showError(selector, error) {
   const target = document.querySelector(selector);

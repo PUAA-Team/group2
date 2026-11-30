@@ -1,4 +1,4 @@
-import { badge, btn, can, date, description, e, fieldsInfo, input, link, pageHeader, raw, table } from './components.js?v=stage30-2';
+import { badge, btn, can, date, description, e, fieldsInfo, input, link, pageHeader, raw, table } from './components.js?v=stage30-5';
 
 export function renderProjectDetail(ctx) {
   const item = ctx.data.project, write = can(ctx, 'training.write');
