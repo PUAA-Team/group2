@@ -37,4 +37,5 @@ def history(db, node, device_id, hours):
         'sampling_seconds': 30, 'stride': stride,
         'points': [{'at': aware(at).isoformat(), 'utilization': (metrics or {}).get('utilization'),
                     'used_memory_mb': (metrics or {}).get('used_memory_mb'),
+                    'temperature_c': (metrics or {}).get('temperature_c'),
                     'memory_mb': (metrics or {}).get('memory_mb')} for at, metrics in selected]}

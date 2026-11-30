@@ -65,6 +65,6 @@ test("管理端作业表运行中与已完成行都有克隆按钮", () => {
   assert.ok(html.includes('data-action="admin-job-stop"') && html.includes('data-action="admin-job-retry"'));
 });
 
-test("缓存版本：ASSET_VERSION 已 bump 到 stage57-3", () => {
-  assert.equal(ASSET_VERSION, "stage57-3");
+test("缓存版本：ASSET_VERSION 已 bump 到 stage57-4", () => {
+  assert.equal(ASSET_VERSION, "stage57-4");
 });

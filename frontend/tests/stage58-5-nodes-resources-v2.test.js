@@ -135,6 +135,6 @@ test("新旧对比：hero 与分组取代平铺卡片流，节点卡片与筛选
   assert.ok(html.includes("共 2 个计算节点"), "页头副标题应给节点总数");
 });
 
-test("缓存版本：ASSET_VERSION 已 bump 到 stage57-3", () => {
-  assert.equal(ASSET_VERSION, "stage57-3");
+test("缓存版本：ASSET_VERSION 已 bump 到 stage57-4", () => {
+  assert.equal(ASSET_VERSION, "stage57-4");
 });

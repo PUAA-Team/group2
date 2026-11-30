@@ -1,4 +1,4 @@
-import { NAV_GROUPS } from "./ui/ui.js?v=stage57-3";
+import { NAV_GROUPS } from "./ui/ui.js?v=stage57-4";
 const KEY = "model-platform-live-preferences";
 export function loadPreferences(storage) {
   let saved = {};

@@ -47,6 +47,7 @@
    按色板 + 序号取色，与 SVG 折线 stroke 颜色保持一致。 */
 .chart-legend[data-palette="history"][data-line="0"] { --line:#1664c0; }
 .chart-legend[data-palette="history"][data-line="1"] { --line:#276d62; }
+.chart-legend[data-palette="history"][data-line="2"] { --line:#b26a00; }
 .chart-legend[data-palette="metric"][data-line="0"] { --line:#176bc1; }
 .chart-legend[data-palette="metric"][data-line="1"] { --line:#198a71; }
 .execution-log,.execution-output { font:14px/1.8 Consolas,'Microsoft YaHei',monospace; white-space:pre-wrap; overflow-wrap:anywhere; padding:var(--space-5); background:#f5f7fa; border-radius:var(--radius-panel); max-height:360px; overflow:auto; }
