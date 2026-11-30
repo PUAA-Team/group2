@@ -1,21 +1,21 @@
-import { errorMessage } from "./api.js?v=stage57-2";
-import { rememberFocus } from "./focus-restore.js?v=stage57-2";
-import { QUOTAS, options } from "./components.js?v=stage57-2";
-import { addExamples, CSV_TEMPLATE, JSONL_TEMPLATE } from "./examples.js?v=stage57-2";
-import { computeAction, saveCompute } from "./compute.js?v=stage57-2";
-import { workflowAction, saveWorkflow, workflowModelChanged, workflowOutputModeChanged } from "./workflows.js?v=stage57-2";
-import { pageAction, pageChanged, syncImport } from "./page-events.js?v=stage57-2";
-import { captureDraft, ensureDraft, persistTraining, validateParamValue } from "./training-wizard.js?v=stage57-2";
-import { persistImport } from "./dataset-import.js?v=stage57-2";
-import { administrationAction, saveAdministration } from "./administration.js?v=stage57-2";
-import { captureAnnotation, dataAction, saveAnnotation, saveDataWorkflow, syncProcessing } from "./data-actions.js?v=stage57-2";
-import { assistantAction, saveAssistant } from "./assistant.js?v=stage57-2";
-import { governanceAction, saveGovernance } from './governance.js?v=stage57-2';
-import { parameterTemplateAction, saveParameterTemplate } from './parameter-templates.js?v=stage57-2';
-import { projectAction, saveProject } from './projects.js?v=stage57-2';
-import { keyAction, saveKey } from './key-management.js?v=stage57-2';
-import { queryAction, saveQuery } from './query-controls.js?v=stage57-2';
-import { syncMockNodeHint, syncResourceNodes } from './resource-options.js?v=stage57-2';
+import { errorMessage } from "./api.js?v=stage57-3";
+import { rememberFocus } from "./focus-restore.js?v=stage57-3";
+import { QUOTAS, options } from "./components.js?v=stage57-3";
+import { addExamples, CSV_TEMPLATE, JSONL_TEMPLATE } from "./examples.js?v=stage57-3";
+import { computeAction, saveCompute } from "./compute.js?v=stage57-3";
+import { workflowAction, saveWorkflow, workflowModelChanged, workflowOutputModeChanged } from "./workflows.js?v=stage57-3";
+import { pageAction, pageChanged, syncImport } from "./page-events.js?v=stage57-3";
+import { captureDraft, ensureDraft, persistTraining, validateParamValue } from "./training-wizard.js?v=stage57-3";
+import { persistImport } from "./dataset-import.js?v=stage57-3";
+import { administrationAction, saveAdministration } from "./administration.js?v=stage57-3";
+import { captureAnnotation, dataAction, saveAnnotation, saveDataWorkflow, syncProcessing } from "./data-actions.js?v=stage57-3";
+import { assistantAction, saveAssistant } from "./assistant.js?v=stage57-3";
+import { governanceAction, saveGovernance } from './governance.js?v=stage57-3';
+import { parameterTemplateAction, saveParameterTemplate } from './parameter-templates.js?v=stage57-3';
+import { projectAction, saveProject } from './projects.js?v=stage57-3';
+import { keyAction, saveKey } from './key-management.js?v=stage57-3';
+import { queryAction, saveQuery } from './query-controls.js?v=stage57-3';
+import { syncMockNodeHint, syncResourceNodes } from './resource-options.js?v=stage57-3';
 
 function showError(selector, error) {
   const target = document.querySelector(selector);
@@ -114,6 +114,7 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
     ["session-revoke-others", deps => { const others = (deps.ctx.data.sessions || []).filter(s => !s.current); deps.openModal("session-revoke-others-confirm", { other_count: others.length }); }],
     ["admin-job-stop", async deps => { const [ws, jobId] = String(deps.id).split(":"); await deps.api.request(`/workspaces/${ws}/jobs/${jobId}/stop`, { method: "POST" }); deps.toast("已提交停止/取消"); await deps.load(); }],
     ["admin-job-retry", async deps => { const [ws, jobId] = String(deps.id).split(":"); const res = await deps.api.request(`/workspaces/${ws}/jobs/${jobId}/retry`, { method: "POST" }); deps.toast("已创建重跑草稿"); deps.navigate(`/runs/${res.data.id}?workspace=${ws}`); }],
+    ["admin-job-clone", async deps => { const [ws, jobId] = String(deps.id).split(":"); const res = await deps.api.request(`/workspaces/${ws}/jobs/${jobId}/clone`, { method: "POST" }); deps.toast("已创建副本草稿"); deps.navigate(`/runs/${res.data.id}?workspace=${ws}`); }],
   ]);
 
   document.addEventListener("click", async event => {

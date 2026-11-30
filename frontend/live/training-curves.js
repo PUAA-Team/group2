@@ -1,7 +1,7 @@
-// 训练曲线（stage57-2）：对比页双作业叠加图 + mock 作业确定性曲线。
+// 训练曲线（stage57-3）：对比页双作业叠加图 + mock 作业确定性曲线。
 // 轻量 SVG，不引重型图表库；几何口径与 workflows.js 的 metricChart 一致
 //（600×210、左右边距 52/26、上下边距 29/33），两图并排时视觉统一。
-import { e, tag } from "./components.js?v=stage57-2";
+import { e, tag } from "./components.js?v=stage57-3";
 
 const CHART_COLORS = ["#176bc1", "#198a71"];
 

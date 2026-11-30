@@ -1,8 +1,8 @@
-import { ACTIONS, badge, batchLimitField, btn, can, card, clientAgent, cursorPager, date, dsPageHeader, e, fieldsInfo, icon, input, link, options, pageHeader, pager, QUOTAS, raw, select, table, tag, TASKS, toolbar } from "./components.js?v=stage57-2";
-import { actionLabel } from "./labels.js?v=stage57-2";
-import { formatSize } from "./pages/assets.js?v=stage57-2";
-import { extraJobView, jobTabs, renderExtraJobs } from './admin-workflows.js?v=stage57-2';
-import { filterControls, auditExport } from './query-controls.js?v=stage57-2';
+import { ACTIONS, badge, batchLimitField, btn, can, card, clientAgent, cursorPager, date, dsPageHeader, e, fieldsInfo, icon, input, link, options, pageHeader, pager, QUOTAS, raw, select, table, tag, TASKS, toolbar } from "./components.js?v=stage57-3";
+import { actionLabel } from "./labels.js?v=stage57-3";
+import { formatSize } from "./pages/assets.js?v=stage57-3";
+import { extraJobView, jobTabs, renderExtraJobs } from './admin-workflows.js?v=stage57-3';
+import { filterControls, auditExport } from './query-controls.js?v=stage57-3';
 
 const catalogs = { "/admin/data": "datasets", "/admin/models": "models", "/admin/jobs": "jobs", "/admin/audit": "audit" };
 const titles = { datasets: "数据管理", models: "模型管理", jobs: "作业管理", audit: "操作记录" };
@@ -122,8 +122,9 @@ export function renderManagement(ctx) {
         ? btn(["draft", "queued"].includes(item.status) ? "取消" : "停止", "admin-job-stop", `${item.workspace_id}:${item.id}`)
         : ["succeeded", "failed", "stopped", "cancelled"].includes(item.status)
           ? btn("重跑", "admin-job-retry", `${item.workspace_id}:${item.id}`)
-          : "—";
-      return [raw(link(item.name, href)), raw(tag(kinds[item.kind])), item.workspace_name, item.actor_name, raw(badge(states[item.status] || item.status)), raw(tag(item.device_kind === "cuda" ? "GPU" : "CPU")), date(item.created_at), raw(`<div class="live-row-actions">${op}</div>`)];
+          : "";
+      // 57-3：任意状态都可一键克隆（与重跑只接受已结束作业不同）。
+      return [raw(link(item.name, href)), raw(tag(kinds[item.kind])), item.workspace_name, item.actor_name, raw(badge(states[item.status] || item.status)), raw(tag(item.device_kind === "cuda" ? "GPU" : "CPU")), date(item.created_at), raw(`<div class="live-row-actions">${op}${btn("克隆", "admin-job-clone", `${item.workspace_id}:${item.id}`)}</div>`)];
     }
     return [raw(link(item.name, href)), raw(tag(TASKS[item.task_type])), item.workspace_name, item.actor_name, kind === "datasets" ? item.latest_version ? `v${item.latest_version.number}` : "—" : item.latest_version?.version || "—", kind === "datasets" ? item.latest_version?.sample_count ?? "—" : item.trainer_id, raw(badge(item.archived ? '已归档' : '正常')), `${((item.storage_bytes || 0) / 1024).toFixed(1)} KiB`, date(item.created_at)];
   });

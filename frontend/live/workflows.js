@@ -1,13 +1,13 @@
-import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, icon, input, jobDuration, link, options, pageHeader, pager, raw, sectionCard, select, tableBare, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage57-2";
-import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage57-2";
+import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, icon, input, jobDuration, link, options, pageHeader, pager, raw, sectionCard, select, tableBare, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage57-3";
+import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage57-3";
 import { autoRefreshControl } from "./auto-refresh.js";
-import { renderTrainingDetail, failureSummaryCard } from "./job-detail.js?v=stage57-2";
-import { renderWizard } from "./training-wizard.js?v=stage57-2";
-import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage57-2";
-import { reviewButton } from './governance.js?v=stage57-2';
-import { renderProjectDetail } from './projects.js?v=stage57-2';
-import { renderKeys } from './key-management.js?v=stage57-2';
-import { mockNodeHintText, nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage57-2";
+import { renderTrainingDetail, failureSummaryCard } from "./job-detail.js?v=stage57-3";
+import { renderWizard } from "./training-wizard.js?v=stage57-3";
+import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage57-3";
+import { reviewButton } from './governance.js?v=stage57-3';
+import { renderProjectDetail } from './projects.js?v=stage57-3';
+import { renderKeys } from './key-management.js?v=stage57-3';
+import { mockNodeHintText, nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage57-3";
 
 const routes = { "/runs": "train", "/admin/jobs": "train", "/evaluation": "evaluate", "/services": "service" };
 const titles = { train: "训练任务", evaluate: "模型评估", service: "在线服务" };
@@ -104,7 +104,7 @@ function detail(ctx) {
   const actions = (job.status === "draft" && write ? btn("编辑草稿", "workflow-edit", job.id) + btn("提交", "workflow-submit", job.id, "primary") : "") +
     (job.status === "queued" && can(ctx, "resources.manage") ? btn("调整优先级", "workflow-priority", job.id) : "") +
     (!ended.includes(job.status) && write ? btn(job.status === "draft" || job.status === "queued" ? "取消任务" : "停止", "workflow-stop", job.id, "secondary", job.status === "stopping") : "") +
-    (ended.includes(job.status) && write ? btn("重跑", "workflow-retry", job.id) : "") + reviewButton(ctx, job) + autoRefreshControl(ctx);
+    (ended.includes(job.status) && write ? btn("重跑", "workflow-retry", job.id) : "") + (write ? btn("克隆", "workflow-clone", job.id) : "") + reviewButton(ctx, job) + autoRefreshControl(ctx);
   const result = job.result || {}, events = ctx.data.events || [];
   const languageModel = job.snapshot?.task_type === "llm_sft";
   const source = ctx.data.options?.models.find(item => item.id === job.model_version_id);
@@ -216,7 +216,7 @@ export function renderWorkflow(ctx) {
       `<div class="ds-job-row-body"><div class="ds-job-row-title"><span class="live-source" title="${e(item.name)}">${link(item.name, `/runs/${item.id}`)}</span>${item.is_mock || item.result?.mock ? badge("演示数据") : ""}</div>` +
       `<div class="ds-job-row-meta">${e(meta)}</div></div>` +
       `<div class="ds-job-row-side">${metrics.length ? `<div class="ds-job-row-metrics">${metrics.map(([label, value]) => `<span>${e(label)} <strong>${e(value)}</strong></span>`).join("")}</div>` : ""}` +
-      `<div class="ds-job-row-status"><span class="job-duration">${jobDuration(item)}</span>${badge(JOB_STATUS[item.status])}</div></div></li>`;
+      `<div class="ds-job-row-status"><span class="job-duration">${jobDuration(item)}</span>${badge(JOB_STATUS[item.status])}${write ? btn("克隆", "workflow-clone", item.id) : ""}</div></div></li>`;
   };
   const emptyByKind = { train: "暂无训练任务", evaluate: "暂无评估任务", service: "暂无在线服务" };
   const hasFilter = ctx.q || ["status", "device_kind", "task_type", "project", "failure_type", "mock"].some(key => ctx.params?.get(key));
@@ -320,6 +320,7 @@ export async function workflowAction(action, id, { api, ctx, openModal, render, 
     await api.request(`/workspaces/${ctx.workspace.id}/jobs/${id}/submit`, { method: "POST", revision: job.revision }); await load();
   }
   if (action === "workflow-retry") { const result = (await api.request(`/workspaces/${ctx.workspace.id}/jobs/${id}/retry`, { method: "POST" })).data; navigate(result.kind === "train" ? `/train/new?edit=${result.id}` : `/runs/${result.id}`); }
+  if (action === "workflow-clone") { const result = (await api.request(`/workspaces/${ctx.workspace.id}/jobs/${id}/clone`, { method: "POST" })).data; toast("已创建副本草稿"); navigate(result.kind === "train" ? `/train/new?edit=${result.id}` : `/runs/${result.id}`); }
   if (action === "workflow-deploy" || action === "workflow-evaluate") openModal("job-new", { kind: action === "workflow-deploy" ? "service" : "evaluate", model_version_id: id, dataset_version_id: job.dataset_version_id, device_kind: job.device_kind });
   if (action === "workflow-invoke") openModal("service-invoke", job);
   if (action === "workflow-revoke-key") openModal("key-revoke", ctx.data.data.find(item => item.id === id));

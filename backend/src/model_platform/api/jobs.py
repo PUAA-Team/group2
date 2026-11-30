@@ -14,7 +14,7 @@ from ..schemas import Input, TaskType
 from pydantic import Field
 from ..services.common import audit, commit, find_asset, page_data, revision_update, search_query, serialize
 from ..services.dataset_files import controlled_path
-from ..services.jobs import TERMINAL, action_for, compare_jobs, create_job, get_job, inputs, job_view, stop_job, submit_job, update_job_priority
+from ..services.jobs import TERMINAL, action_for, clone_job, compare_jobs, create_job, get_job, inputs, job_view, stop_job, submit_job, update_job_priority
 from ..services.job_failures import classify_failure_sql, failure_summary, is_known_error_type, mock_condition
 from ..services.presets import seed_presets
 from ..services.inference_contracts import inference_suggestion
@@ -187,6 +187,13 @@ def retry(workspace_id: str, job_id: str, request: Request, actor: Actor, db: Db
         created.snapshot = {**(created.snapshot or {}), "retry_idempotency_key": idempotency_key}
         commit(db)
     return response(request, job_view(db, created))
+
+
+@router.post("/jobs/{job_id}/clone", status_code=201)
+def clone(workspace_id: str, job_id: str, request: Request, actor: Actor, db: Db,
+          idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key", max_length=128)] = None):
+    job = clone_job(db, actor, workspace_id, job_id, idempotency_key)
+    return response(request, job_view(db, job))
 
 
 @router.get("/jobs/{job_id}/events")

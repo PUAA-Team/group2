@@ -70,6 +70,27 @@ def create_job(db, actor, workspace_id, payload):
     return job
 
 
+def clone_job(db, actor, workspace_id, job_id, idempotency_key=None):
+    """一键克隆作业（57-3）：任意状态、任意类型都可按原参数复制为新草稿。
+    与重跑的区别：重跑只接受已结束作业、改名“ · 重跑”；克隆不限制状态、
+    改名“ · 副本”，新草稿不带旧的执行记录、快照与结果，提交前可在向导里
+    改参数；模型/数据集已归档或失效时沿用 create_job 同一校验口径，直接 422。"""
+    job = get_job(db, actor, workspace_id, job_id, True)
+    if idempotency_key:
+        drafts = db.scalars(select(Job).where(Job.workspace_id == workspace_id, Job.created_by == actor.id,
+                                              Job.status == "draft").order_by(Job.created_at.desc()).limit(50)).all()
+        for existing in drafts:
+            if (existing.snapshot or {}).get("clone_idempotency_key") == idempotency_key:
+                return existing
+    payload = JobInput(**{key: getattr(job, key) for key in JobInput.model_fields})
+    payload.name = job.name[:95] + " · 副本"
+    created = create_job(db, actor, workspace_id, payload)
+    if idempotency_key:
+        created.snapshot = {**(created.snapshot or {}), "clone_idempotency_key": idempotency_key}
+        commit(db)
+    return created
+
+
 def source_job(db, workspace_id, version):
     if not version.source_ref.startswith("artifact://"):
         return None

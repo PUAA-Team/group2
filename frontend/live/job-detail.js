@@ -1,7 +1,7 @@
-import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, jobDuration, progressBar, sectionCard, tableBare, tag, TASKS } from "./components.js?v=stage57-2";
+import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, jobDuration, progressBar, sectionCard, tableBare, tag, TASKS } from "./components.js?v=stage57-3";
 import { autoRefreshControl } from "./auto-refresh.js";
-import { reviewButton } from './governance.js?v=stage57-2';
-import { mockCurveEvents } from "./training-curves.js?v=stage57-2";
+import { reviewButton } from './governance.js?v=stage57-3';
+import { mockCurveEvents } from "./training-curves.js?v=stage57-3";
 
 const statusNames = { draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中", stopping: "停止中", stopped: "已停止", cancelled: "已取消", succeeded: "已完成", failed: "失败" };
 const parameterNames = { epochs: "Epochs", batch_size: "Batch size", learning_rate: "Learning rate", validation_ratio: "验证比例", seed: "Seed", max_length: "最大长度", lora_rank: "LoRA rank" };
@@ -29,6 +29,7 @@ export function renderTrainingDetail(ctx, metricChart) {
   const model = ctx.data.options?.models.find(item => item.id === job.model_version_id);
   const dataset = ctx.data.options?.datasets.find(item => item.id === job.dataset_version_id);
   const actions = (write ? `<a class="btn btn-secondary" href="#/train/new?copy=${e(job.id)}">复制配置</a>` : "") +
+    (write ? btn("克隆", "workflow-clone", job.id) : "") +
     (write && job.status === "draft" ? btn("编辑草稿", "workflow-edit", job.id) + btn("提交", "workflow-submit", job.id, "primary") : "") +
     (job.status === "queued" && can(ctx, "resources.manage") ? btn("调整优先级", "workflow-priority", job.id) : "") +
     (write && !final && job.status !== "draft" ? btn(job.status === "queued" ? "取消任务" : "停止", "workflow-stop", job.id, "secondary", job.status === "stopping") : "") +
