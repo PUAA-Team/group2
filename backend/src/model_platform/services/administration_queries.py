@@ -1,7 +1,7 @@
 from collections import Counter
 from datetime import timedelta, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 
 from ..database import aware, utcnow
 from ..job_models import Job
@@ -51,6 +51,38 @@ def global_catalog(db, kind, q, space, status, job_kind, page, page_size, allowe
             latest = db.scalar(select(version_type).where(key == row["id"]).order_by(version_type.created_at.desc(), version_type.id.desc()).limit(1))
             row["latest_version"] = serialize(latest) if latest else None
     return rows, pagination
+
+
+def audit_export_page(db, q, space, status, filters, cursor=None, page_size=1000):
+    """游标分页取一页审计事件（stage 29-5，供审计导出流式输出使用）：与 global_catalog
+    的 audit 分支同一筛选口径（空间 / 对象类型 / 操作代码 / 日期范围 / 关键词 / 结果状态），
+    排序固定为 (created_at DESC, id ASC)，游标为上页末条的 (created_at, id)。
+
+    不再用偏移分页：导出中途如有新审计事件写入，偏移分页会在页边界重复或漏行；
+    游标只取上页末条之后的行，新事件落在游标之前不重取、落在游标之后按序出现。
+    返回 (rows, next_cursor)，取不满一页时 next_cursor 为 None，表示已到末尾。
+    行内同样补 workspace_name / actor_name，与 global_catalog 的 audit 行形状一致。"""
+    query = select(AuditEvent)
+    if space:
+        query = query.where(AuditEvent.workspace_id == space)
+    query = filter_catalog(query, AuditEvent, 'audit', filters)
+    if status:
+        query = query.where(AuditEvent.result == status)
+    if cursor is not None:
+        created_at, event_id = cursor
+        query = query.where(or_(AuditEvent.created_at < created_at,
+            and_(AuditEvent.created_at == created_at, AuditEvent.id > event_id)))
+    query = search_query(query, q, AuditEvent.action).order_by(AuditEvent.created_at.desc(), AuditEvent.id.asc())
+    events = db.scalars(query.limit(page_size)).all()
+    rows = []
+    for event in events:
+        row = serialize(event)
+        workspace = db.get(Workspace, row['workspace_id']) if row.get('workspace_id') else None
+        owner = db.get(User, row.get('actor_id')) if row.get('actor_id') else None
+        row.update(workspace_name=workspace.name if workspace else '全平台', actor_name=owner.display_name if owner else '—')
+        rows.append(row)
+    next_cursor = (events[-1].created_at, events[-1].id) if len(events) == page_size else None
+    return rows, next_cursor
 
 
 def statistics(db, actor, space=None, filters=None):

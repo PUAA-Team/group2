@@ -6,7 +6,7 @@ import math
 from ..errors import Problem
 from ..database import aware
 from ..models import Dataset, DatasetVersion, ModelAsset, ModelVersion
-from .administration_queries import global_catalog
+from .administration_queries import audit_export_page
 from .common import audit, commit
 from .jobs import get_job
 
@@ -31,23 +31,24 @@ def csv_bytes(rows, bom=True):
 
 
 def audit_csv_stream(db, actor, q, space, status, filters):
-    """按页流式导出审计 CSV：先吐带 BOM 的表头，再逐页取数、逐页编码输出。
+    """按游标流式导出审计 CSV：先吐带 BOM 的表头，再按 (created_at, id) 游标逐页取数、逐页编码输出。
 
-    不再全量查询后截断，条数超过旧上限也不再 422；导出本身的 audit.export
-    在全部数据页输出完成后再记，避免把本次导出事件也导进文件里。
+    不再用偏移分页：导出中途如有新审计事件写入，偏移分页会在页边界重复或漏行；
+    游标分页只取上页末条之后的行，新事件落在游标之前不重取、落在游标之后按序出现。
+    条数超过旧上限也不再 422；导出本身的 audit.export 在全部数据页输出完成后再记，
+    避免把本次导出事件也导进文件里。
     """
     header = ['时间', '操作', '操作者', '工作空间', '目标', '结果', '错误码', '请求编号']
     columns = ('created_at', 'action', 'actor_name', 'workspace_name', 'target_id', 'result', 'error_code', 'request_id')
     yield csv_bytes([header])
-    page = 1
+    cursor = None
     while True:
-        rows, pagination = global_catalog(db, 'audit', q, space, status, None, page, AUDIT_EXPORT_PAGE_SIZE, [], filters)
+        rows, cursor = audit_export_page(db, q, space, status, filters, cursor, AUDIT_EXPORT_PAGE_SIZE)
         if not rows:
             break
         yield csv_bytes([[row.get(key) for key in columns] for row in rows], bom=False)
-        if page * AUDIT_EXPORT_PAGE_SIZE >= pagination['total']:
+        if cursor is None:
             break
-        page += 1
     audit(db, actor, 'audit.export', 'audit', space or None); commit(db)
 
 
