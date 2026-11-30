@@ -1,4 +1,5 @@
-import { badge, date, dsMetaGrid, dsPageHeader, e, fieldsInfo, jobDuration, link, options, pager, raw, sectionCard, table, tableBare, tag, TASKS } from "./components.js?v=stage57-1";
+import { badge, date, dsMetaGrid, dsPageHeader, e, fieldsInfo, jobDuration, link, options, pager, raw, sectionCard, table, tableBare, tag, TASKS } from "./components.js?v=stage57-2";
+import { compareChart, mockCurvePoints } from "./training-curves.js?v=stage57-2";
 
 const METRICS = { accuracy: "准确率", macro_f1: "Macro F1", loss: "Loss", validation_loss: "验证 Loss", perplexity: "困惑度", samples: "样本数", training_samples: "训练样本", validation_samples: "验证样本", response_tokens: "响应 Token" };
 const PARAMETERS = { epochs: '训练轮次', batch_size: '批量大小', learning_rate: '学习率', validation_ratio: '验证比例', seed: '随机种子', max_length: '最大序列长度', lora_rank: 'LoRA 秩' };
@@ -96,6 +97,21 @@ export function renderJobCompare(ctx) {
   // 指标最佳值高亮复用评估对比的 bestValues/metricCell 口径（准确率与
   // Macro F1 越高越好、Loss 类越低越好，单值或两值相同时不标注）；
   // 配置差异行：不同的值加粗并在标题行注明，相同行不加粗。
+  // 57-2：新增“训练曲线”卡片（57-1 残留）：两条作业的 loss/准确率曲线画在
+  // 同一张图上叠加对比；后端 curves 取自真实指标事件，mock 作业无事件时
+  // 走确定性曲线并标注“演示曲线”，两条都没有曲线时只给空态。
+  const curves = ctx.data.curves || [];
+  const llmCompare = jobs[0].snapshot?.task_type === "llm_sft" || jobs[0].task_type === "llm_sft";
+  const jobSeries = jobs.map((job, index) => {
+    const real = curves[index] || [];
+    if (real.length) return { points: real, demo: false };
+    const mock = mockCurvePoints(job);
+    return { points: mock, demo: mock.length > 0 };
+  });
+  const curveCard = sectionCard("训练曲线",
+    jobSeries.every(item => !item.points.length)
+      ? '<div class="empty-state"><h3>暂无指标曲线</h3></div>'
+      : `<div class="execution-charts ${llmCompare ? "execution-single-chart" : ""}">${compareChart(jobSeries[0].points, jobSeries[1].points, "loss", "Loss 对比", a.name, b.name, jobSeries[0].demo, jobSeries[1].demo)}${llmCompare ? "" : compareChart(jobSeries[0].points, jobSeries[1].points, "accuracy", "准确率对比", a.name, b.name, jobSeries[0].demo, jobSeries[1].demo)}</div>`, "", false);
   return `<div class="breadcrumb">${link("训练任务", "/runs")} / 作业对比</div>` + dsPageHeader("作业对比", `${a.name} 对比 ${b.name}`) +
     sectionCard("作业信息", table(["", a.name, b.name], [
       identity("作业", jobCell(a), jobCell(b)),
@@ -108,7 +124,7 @@ export function renderJobCompare(ctx) {
     sectionCard("指标对比", table(["指标", a.name, b.name], metrics.map(row => {
       const best = bestValues(row.key, items);
       return [METRICS[row.key] || row.key, metricCell(row.key, row.a, best), metricCell(row.key, row.b, best)];
-    }), "暂无可对比指标"), "", false) +
+    }), "暂无可对比指标"), "", false) + curveCard +
     sectionCard("配置差异", table(["参数", a.name, b.name], config_diff.map(row =>
       [PARAMETERS[row.key] || row.key, diffCell(row.a, row.same), diffCell(row.b, row.same)]), "两份配置完全相同"), tag("加粗表示不同"), false) +
     sectionCard("结果摘要", jobs.map(job => `<div class="section-heading"><h2>${e(job.name)}</h2></div>` + summary(job)).join(""), "", false);

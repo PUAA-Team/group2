@@ -1,4 +1,4 @@
-import { e, icon, input } from "../components.js?v=stage57-1";
+import { e, icon, input } from "../components.js?v=stage57-2";
 
 // Stage 56-4 登录/注册页重做（Smith 2026-11-30：按钮太丑，要高级一点）：
 // 五态（登录/注册/邀请注册/重置密码/初始设置）共用同一版式——左侧品牌区

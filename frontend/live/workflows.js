@@ -1,13 +1,13 @@
-import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, icon, input, jobDuration, link, options, pageHeader, pager, raw, sectionCard, select, tableBare, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage57-1";
-import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage57-1";
+import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, icon, input, jobDuration, link, options, pageHeader, pager, raw, sectionCard, select, tableBare, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage57-2";
+import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage57-2";
 import { autoRefreshControl } from "./auto-refresh.js";
-import { renderTrainingDetail, failureSummaryCard } from "./job-detail.js?v=stage57-1";
-import { renderWizard } from "./training-wizard.js?v=stage57-1";
-import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage57-1";
-import { reviewButton } from './governance.js?v=stage57-1';
-import { renderProjectDetail } from './projects.js?v=stage57-1';
-import { renderKeys } from './key-management.js?v=stage57-1';
-import { mockNodeHintText, nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage57-1";
+import { renderTrainingDetail, failureSummaryCard } from "./job-detail.js?v=stage57-2";
+import { renderWizard } from "./training-wizard.js?v=stage57-2";
+import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage57-2";
+import { reviewButton } from './governance.js?v=stage57-2';
+import { renderProjectDetail } from './projects.js?v=stage57-2';
+import { renderKeys } from './key-management.js?v=stage57-2';
+import { mockNodeHintText, nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage57-2";
 
 const routes = { "/runs": "train", "/admin/jobs": "train", "/evaluation": "evaluate", "/services": "service" };
 const titles = { train: "训练任务", evaluate: "模型评估", service: "在线服务" };
@@ -82,7 +82,7 @@ function metricValues(result = {}) {
     ["Loss", result.validation_loss === undefined && result.loss === undefined ? "—" : Number(result.validation_loss ?? result.loss).toFixed(4)]];
 }
 
-export function metricChart(events, names, title) {
+export function metricChart(events, names, title, note) {
   const rows = events.filter(item => item.type === "metric").map(item => item.payload);
   const values = rows.flatMap(row => names.map(key => row[key]).filter(Number.isFinite));
   if (!values.length) return `<section class="execution-chart"><h2>${e(title)}</h2><div class="empty-state">暂无指标</div></section>`;
@@ -96,7 +96,7 @@ export function metricChart(events, names, title) {
     const points = rows.map((row, position) => Number.isFinite(row[key]) ? `${52 + position / Math.max(1, rows.length - 1) * 522},${177 - (row[key] - min) / (max - min) * 148}` : null).filter(Boolean).join(" ");
     return `<polyline fill="none" stroke="${colors[index]}" stroke-width="2.4" points="${points}"/>` + rows.map((row, position) => Number.isFinite(row[key]) ? `<circle cx="${52 + position / Math.max(1, rows.length - 1) * 522}" cy="${177 - (row[key] - min) / (max - min) * 148}" r="3.2" fill="${colors[index]}"><title>Epoch ${e(row.epoch)} · ${e(key)} ${e(row[key])}</title></circle>` : "").join("");
   }).join("");
-  return `<section class="execution-chart"><div class="section-heading"><h2>${e(title)}</h2><div class="heading-actions">${names.map((name, i) => `<span class="chart-legend" data-palette="metric" data-line="${i}">${e(name)}</span>`).join("")}</div></div>${summaryHtml}<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${e(title)}">${[0, 1, 2, 3].map(i => `<line x1="52" y1="${29 + i * 49.3}" x2="574" y2="${29 + i * 49.3}" stroke="#e6eaf0"/><text x="43" y="${34 + i * 49.3}" text-anchor="end">${(max - (max - min) * i / 3).toFixed(2)}</text>`).join("")}${lines}<text x="52" y="203">Epoch ${e(rows[0].epoch)}</text><text x="574" y="203" text-anchor="end">${e(rows.at(-1).epoch)}</text></svg></section>`;
+  return `<section class="execution-chart"><div class="section-heading"><h2>${e(title)}</h2><div class="heading-actions">${names.map((name, i) => `<span class="chart-legend" data-palette="metric" data-line="${i}">${e(name)}</span>`).join("")}${note ? tag(note) : ""}</div></div>${summaryHtml}<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${e(title)}">${[0, 1, 2, 3].map(i => `<line x1="52" y1="${29 + i * 49.3}" x2="574" y2="${29 + i * 49.3}" stroke="#e6eaf0"/><text x="43" y="${34 + i * 49.3}" text-anchor="end">${(max - (max - min) * i / 3).toFixed(2)}</text>`).join("")}${lines}<text x="52" y="203">Epoch ${e(rows[0].epoch)}</text><text x="574" y="203" text-anchor="end">${e(rows.at(-1).epoch)}</text></svg></section>`;
 }
 
 function detail(ctx) {

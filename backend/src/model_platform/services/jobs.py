@@ -7,7 +7,7 @@ from sqlalchemy import func, select, update
 from ..compute_models import ComputeDevice, ComputeNode
 from ..database import new_id, utcnow
 from ..errors import Problem
-from ..job_models import Execution, Job, Project
+from ..job_models import Execution, ExecutionEvent, Job, Project
 from ..job_schemas import JobInput
 from ..models import Dataset, DatasetVersion, ModelAsset, ModelVersion, User
 from ..permissions import effective_policy, workspace_access, workspace_effective_quota
@@ -280,6 +280,33 @@ def job_view(db, job, settings=None):
 COMPARE_METRICS = ("accuracy", "macro_f1", "loss", "validation_loss", "perplexity",
                    "samples", "training_samples", "validation_samples", "response_tokens")
 CONFIG_ORDER = ("epochs", "batch_size", "learning_rate", "validation_ratio", "seed", "max_length", "lora_rank")
+CURVE_KEYS = ("loss", "val_loss", "accuracy", "val_accuracy")
+
+
+def _job_curve(db, job):
+    """一条作业的训练曲线（57-2）：取执行记录里 type=metric 的事件 payload，
+    只留 epoch 与已知数值指标（非有限值记 null、不补零），按 epoch 升序；
+    无执行记录或无指标事件时返回空数组——后端不编造曲线，mock 作业的
+    确定性曲线由前端按 worker mock_curve 同形状合成（见 training-curves.js）。"""
+    execution = db.scalar(select(Execution).where(Execution.job_id == job.id))
+    if not execution:
+        return []
+    rows = db.scalars(select(ExecutionEvent).where(
+        ExecutionEvent.execution_id == execution.id,
+        ExecutionEvent.type == "metric").order_by(ExecutionEvent.seq)).all()
+    points = []
+    for row in rows:
+        payload = row.payload or {}
+        epoch = payload.get("epoch")
+        if type(epoch) not in (int, float) or not math.isfinite(epoch):
+            continue
+        point = {"epoch": epoch}
+        for key in CURVE_KEYS:
+            value = payload.get(key)
+            point[key] = value if type(value) in (int, float) and math.isfinite(value) else None
+        points.append(point)
+    points.sort(key=lambda point: point["epoch"])
+    return points
 
 
 def _compare_number(result, key):
@@ -308,4 +335,5 @@ def compare_jobs(db, actor, workspace_id, job_ids, settings=None):
     metrics = [{"key": key, "a": _compare_number(jobs[0].result, key),
                 "b": _compare_number(jobs[1].result, key)} for key in metric_keys]
     return {"jobs": [job_view(db, job, settings) for job in jobs],
-            "config_diff": config_diff, "metrics": metrics}
+            "config_diff": config_diff, "metrics": metrics,
+            "curves": [_job_curve(db, job) for job in jobs]}

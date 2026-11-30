@@ -1,6 +1,7 @@
-import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, jobDuration, progressBar, sectionCard, tableBare, tag, TASKS } from "./components.js?v=stage57-1";
+import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, jobDuration, progressBar, sectionCard, tableBare, tag, TASKS } from "./components.js?v=stage57-2";
 import { autoRefreshControl } from "./auto-refresh.js";
-import { reviewButton } from './governance.js?v=stage57-1';
+import { reviewButton } from './governance.js?v=stage57-2';
+import { mockCurveEvents } from "./training-curves.js?v=stage57-2";
 
 const statusNames = { draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中", stopping: "停止中", stopped: "已停止", cancelled: "已取消", succeeded: "已完成", failed: "失败" };
 const parameterNames = { epochs: "Epochs", batch_size: "Batch size", learning_rate: "Learning rate", validation_ratio: "验证比例", seed: "Seed", max_length: "最大长度", lora_rank: "LoRA rank" };
@@ -41,8 +42,18 @@ export function renderTrainingDetail(ctx, metricChart) {
   const totalEpochs = Number(config.epochs);
   const progress = latestEpoch != null && Number.isFinite(totalEpochs) && totalEpochs > 0
     ? `${progressBar(Math.min(100, Math.round(latestEpoch / totalEpochs * 100)))}第 ${latestEpoch} / ${totalEpochs} 轮` : "—";
+  // 57-2：mock 作业无指标事件时走确定性曲线（与 worker mock_curve 同形状，
+  // 仅已完成的 mock 作业；真实作业无事件时仍显示“暂无指标”，不编造）。
+  const demoCurve = !metricRows.length && mockCurveEvents(job).length > 0;
+  const chartEvents = demoCurve ? mockCurveEvents(job) : events;
+  const curveNote = demoCurve ? "演示曲线" : "";
+  // 57-2：概况 tab 也给训练曲线（不用切到指标页就能看到走势）；
+  // 有指标事件（含 mock 确定性曲线）时才渲染，无数据时不占位。
+  const curveSection = chartEvents.some(event => event.type === "metric")
+    ? `<section class="ds-job-section"><div class="ds-dash-section-head"><h2>训练曲线</h2></div><div class="execution-charts ${llm ? "execution-single-chart" : ""}">${metricChart(chartEvents, ["loss", "val_loss"], "训练损失", curveNote)}${llm ? "" : metricChart(chartEvents, ["accuracy", "val_accuracy"], "准确率", curveNote)}</div></section>`
+    : "";
   let panel;
-  if (tab === "metrics") panel = `<div class="execution-charts ${llm ? "execution-single-chart" : ""}">${metricChart(events, ["loss", "val_loss"], "训练损失")}${llm ? "" : metricChart(events, ["accuracy", "val_accuracy"], "准确率")}</div>` +
+  if (tab === "metrics") panel = `<div class="execution-charts ${llm ? "execution-single-chart" : ""}">${metricChart(chartEvents, ["loss", "val_loss"], "训练损失", curveNote)}${llm ? "" : metricChart(chartEvents, ["accuracy", "val_accuracy"], "准确率", curveNote)}</div>` +
     (events.some(event => event.type === "metric") ? sectionCard("指标明细", tableBare(["Epoch", "Loss", "验证 Loss", ...(llm ? [] : ["准确率", "验证准确率"])], events.filter(event => event.type === "metric").map(({ payload: row }) => [row.epoch, ...["loss", "val_loss", ...(llm ? [] : ["accuracy", "val_accuracy"])].map(key => row[key] == null ? "—" : Number(row[key]).toFixed(4))])), "", false) : "");
   else if (tab === "logs") {
     const search = ctx.params?.get("log_q") || "";
@@ -64,7 +75,7 @@ export function renderTrainingDetail(ctx, metricChart) {
     (job.status === "succeeded" ? sectionCard("执行结果", `<section class="console-summary console-summary-three">${outcomes.map(([label, value]) => `<div><span>${e(label)}</span><strong>${e(value)}</strong></div>`).join("")}</section>` +
       (([["训练样本", result.training_samples], ["验证样本", result.validation_samples], ["响应 Token", result.response_tokens], ["困惑度", result.perplexity]].filter(([, value]) => value != null).length)
         ? fieldsInfo([["训练样本", result.training_samples], ["验证样本", result.validation_samples], ["响应 Token", result.response_tokens], ["困惑度", result.perplexity]].filter(([, value]) => value != null).map(([key, value]) => [key, e(value)])) : "") +
-      (result.confusion_matrix && Array.isArray(result.labels) ? `<div class="section-heading"><h2>混淆矩阵</h2>${tag("行：实际 / 列：预测")}</div>${tableBare(["类别", ...result.labels], result.confusion_matrix.map((row, index) => [result.labels[index], ...row]))}` : ""), result.mock ? badge("演示数据") : "") : "");
+      (result.confusion_matrix && Array.isArray(result.labels) ? `<div class="section-heading"><h2>混淆矩阵</h2>${tag("行：实际 / 列：预测")}</div>${tableBare(["类别", ...result.labels], result.confusion_matrix.map((row, index) => [result.labels[index], ...row]))}` : ""), result.mock ? badge("演示数据") : "") : "") + curveSection;
   // 58-3：详情页头副标题并入 hero 事实行（与评估/服务详情同一口径），
   // hero 在标签页下方：左侧状态徽标 + 事实行，右侧已完成时给准确率/
   // F1/Loss 三个大数字，运行中时给已用时长；概况 tab 的执行信息仍保留
