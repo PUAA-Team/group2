@@ -10,7 +10,7 @@
 4. 以上都没有且 ``error`` 为空：未记录原因（空错误兜底）；
 5. 以上都没有但 ``error`` 非空：未分类。
 """
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 
 from ..database import aware
 from ..job_models import Execution, Job
@@ -75,6 +75,43 @@ def failure_code_prefilter(error_type):
         return None
     code = Job.result["failure_code"].as_string()
     return or_(code.is_(None), ~code.in_(other_codes))
+
+
+# SQL 的 trim() 只认显式给出的空白字符：Python 的 str.strip() 还会去掉
+# \xa0/\u3000 等 Unicode 空白，SQL 侧不判空；Worker 错误文本来自日志行，
+# 实际未出现含这类空白的纯空白错误串，见 stage29-3 残留。
+_SQL_STRIP_CHARS = " \t\n\r\x0b\x0c"
+
+
+def _like_escape(keyword):
+    """LIKE 模式转义：关键字本身不含 %/_/\\，仍做防御性转义，避免后续加关键
+    字时把通配符带进模式。"""
+    return keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def classify_failure_sql():
+    """classify_failure 的 SQL 等价表达式：按同一固定口径在数据库里算出错误
+    类型代码（code > stage > 空错误 > 文本关键字 > 未分类），供作业列表接口
+    直接在 WHERE 里按目标类型过滤，计数与分页都在数据库里完成，不再把全部
+    候选作业加载到 Python 侧逐条分类后手动切片。
+
+    口径对照：code/stage 取值走与 26-4 同一 JSON 提取写法（SQLite 编译为
+    JSON_EXTRACT，PostgreSQL 编译为 ->>）；文本关键字先 lower() 再 LIKE
+    匹配，与 Python 侧小写后子串匹配一致；空错误判空白串，与 strip() 等价
+    的范围见 _SQL_STRIP_CHARS 注释。"""
+    code = Job.result["failure_code"].as_string()
+    stage = Job.result["failure_stage"].as_string()
+    error = func.coalesce(Job.error, "")
+    error_lower = func.lower(error)
+    whens = [(code == code_value, code_type)
+             for code_value, (code_type, _) in CODE_TYPES.items()]
+    whens += [(stage == stage_value, stage_type)
+              for stage_value, (stage_type, _) in STAGE_TYPES.items()]
+    whens.append((func.trim(error, _SQL_STRIP_CHARS) == "", EMPTY_TYPE[0]))
+    for keywords, (text_type, _) in TEXT_TYPES:
+        whens.append((or_(*[error_lower.like(f"%{_like_escape(keyword)}%", escape="\\")
+                            for keyword in keywords]), text_type))
+    return case(*whens, else_=UNKNOWN_TYPE[0])
 
 MAX_ERROR_LINE = 200
 

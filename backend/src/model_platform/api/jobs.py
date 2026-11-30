@@ -2,7 +2,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Header, Query, Request
 from fastapi.responses import FileResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from ..database import new_id
 from ..errors import Problem, response
@@ -15,7 +15,7 @@ from pydantic import Field
 from ..services.common import audit, commit, find_asset, page_data, revision_update, search_query, serialize
 from ..services.dataset_files import controlled_path
 from ..services.jobs import TERMINAL, action_for, create_job, get_job, inputs, job_view, stop_job, submit_job, update_job_priority
-from ..services.job_failures import classify_failure, failure_code_prefilter, failure_summary, is_known_error_type
+from ..services.job_failures import classify_failure_sql, failure_summary, is_known_error_type
 from ..services.presets import seed_presets
 from ..services.inference_contracts import inference_suggestion
 from ..services.console import job_summary
@@ -74,28 +74,27 @@ def jobs(workspace_id: str, request: Request, actor: Actor, db: Db, kind: Litera
     if failure_type is not None and not is_known_error_type(failure_type):
         raise Problem(422, "VALIDATION_ERROR", "未知的失败原因类型")
     if failure_type is not None:
-        # 失败原因分类仍在 Python 侧按固定口径精筛（failure_code/stage/错误文本），
-        # 但先按 result.failure_code 在 SQL 层预筛候选：failure_code 已明确映射到
-        # 其他错误类型的作业不可能归为目标类型，直接不加载；无 code 或未知 code
-        # 的作业仍保留候选，避免 stage/文本/空错误口径被误筛。
+        # 失败原因分类已下推 SQL：classify_failure_sql() 与 Python 侧
+        # classify_failure 同口径（code > stage > 空错误 > 文本关键字 > 未分类），
+        # 列表接口直接在 WHERE 里按目标类型过滤，计数与分页都在数据库里完成，
+        # 不再把全部候选作业加载到 Python 侧逐条分类后手动切片。
         # 与非失败状态求交集为空，直接返回空页。
         if status is not None and status != "failed":
             return response(request, [], pagination={"page": page, "page_size": page_size, "total": 0})
-        query = select(Job).where(Job.workspace_id == workspace_id, Job.kind == kind, Job.status == "failed")
-        prefilter = failure_code_prefilter(failure_type)
-        if prefilter is not None:
-            query = query.where(prefilter)
+        query = select(Job).where(Job.workspace_id == workspace_id, Job.kind == kind, Job.status == "failed",
+                                  classify_failure_sql() == failure_type)
         if project_id:
             query = query.where(Job.project_id == project_id)
         if device_kind:
             query = query.where(Job.device_kind == device_kind)
         if task_type:
             query = query.join(ModelVersion, ModelVersion.id == Job.model_version_id).join(ModelAsset, ModelAsset.id == ModelVersion.model_id).where(ModelAsset.task_type == task_type)
-        matched = [job for job in db.scalars(search_query(query, q, Job.name)).all() if classify_failure(job)[0] == failure_type]
-        matched.sort(key=lambda job: (job.created_at, job.id), reverse=(sort == "newest"))
-        total = len(matched)
-        items = [job_summary(db, job) for job in matched[(page - 1) * page_size:page * page_size]]
-        return response(request, items, pagination={"page": page, "page_size": page_size, "total": total})
+        query = search_query(query, q, Job.name)
+        total = db.scalar(select(func.count()).select_from(query.subquery()))
+        order = [Job.created_at.desc(), Job.id.desc()] if sort == "newest" else [Job.created_at.asc(), Job.id.asc()]
+        jobs_page = db.scalars(query.order_by(*order).offset((page - 1) * page_size).limit(page_size)).all()
+        return response(request, [job_summary(db, job) for job in jobs_page],
+                        pagination={"page": page, "page_size": page_size, "total": total})
     query = select(Job).where(Job.workspace_id == workspace_id, Job.kind == kind)
     if project_id:
         query = query.where(Job.project_id == project_id)
