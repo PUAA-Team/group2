@@ -54,7 +54,7 @@ test("最后一批清完后提示不再报剩余数，失败数仍如实报", as
   const api = { async request() { return { data: { deleted_count: 49, failed: [{ storage_key: "ws_1/bad.bin", reason: "权限不足" }], remaining_orphan_count: 1 } }; } };
   const checked = new FormData(); checked.set("confirm_reconcile", "on");
   const result = await saveAdministration(api, { kind: "storage-reconcile-confirm", item: { workspace_id: "ws_1" } }, checked, ctx);
-  assert.equal(result.toast, "已清理 49 个孤儿文件，1 个失败，还剩 1 个");
+  assert.equal(result.toast, "已清理 49 个孤儿文件，1 个失败（原因见下方），还剩 1 个");
   const done = { async request() { return { data: { deleted_count: 1, failed: [], remaining_orphan_count: 0 } }; } };
   const cleared = await saveAdministration(done, { kind: "storage-reconcile-confirm", item: { workspace_id: "ws_1" } }, checked, ctx);
   assert.equal(cleared.toast, "已清理 1 个孤儿文件");

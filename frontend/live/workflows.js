@@ -1,13 +1,13 @@
-import { badge, btn, can, date, e, fieldsInfo, input, jobDuration, link, options, pageHeader, pager, raw, select, table, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage30-5";
-import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage30-5";
+import { badge, btn, can, date, dsMetaGrid, dsPageHeader, e, fieldsInfo, input, jobDuration, link, options, pageHeader, pager, raw, sectionCard, select, table, tableBare, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage58-1";
+import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage58-1";
 import { autoRefreshControl } from "./auto-refresh.js";
-import { renderTrainingDetail, failureSummaryCard } from "./job-detail.js?v=stage30-5";
-import { renderWizard } from "./training-wizard.js?v=stage30-5";
-import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage30-5";
-import { reviewButton } from './governance.js?v=stage30-5';
-import { renderProjectDetail } from './projects.js?v=stage30-5';
-import { renderKeys } from './key-management.js?v=stage30-5';
-import { nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage30-5";
+import { renderTrainingDetail, failureSummaryCard } from "./job-detail.js?v=stage58-1";
+import { renderWizard } from "./training-wizard.js?v=stage58-1";
+import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage58-1";
+import { reviewButton } from './governance.js?v=stage58-1';
+import { renderProjectDetail } from './projects.js?v=stage58-1';
+import { renderKeys } from './key-management.js?v=stage58-1';
+import { mockNodeHintText, nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage58-1";
 
 const routes = { "/runs": "train", "/admin/jobs": "train", "/evaluation": "evaluate", "/services": "service" };
 const titles = { train: "训练任务", evaluate: "模型评估", service: "在线服务" };
@@ -60,7 +60,7 @@ export async function loadWorkflow(api, ctx, signal) {
   }
   else {
     const filters = new URLSearchParams();
-    for (const key of ["status", "device_kind", "task_type", "sort", "failure_type"]) if (ctx.params?.get(key)) filters.set(key, ctx.params.get(key));
+    for (const key of ["status", "device_kind", "task_type", "sort", "failure_type", "mock"]) if (ctx.params?.get(key)) filters.set(key, ctx.params.get(key));
     data = await api.request(`${base}/jobs?kind=${routes[ctx.path] || "train"}&${query}&${filters}${ctx.params?.get("project") ? `&project_id=${encodeURIComponent(ctx.params.get("project"))}` : ""}`, { signal });
     // 失败原因聚合与列表同页加载：接口失败不阻塞列表（后端与前端同版发布时恒有该接口）。
     try { data.failureSummary = (await api.request(`${base}/jobs/failure-summary?kind=${routes[ctx.path] || "train"}`, { signal })).data; } catch { data.failureSummary = null; }
@@ -113,31 +113,73 @@ function detail(ctx) {
     ["模型版本", e(source ? `${source.name} / ${source.version}` : job.model_version_id)], ["数据版本", e(dataset ? `${dataset.name} / v${dataset.number}` : job.dataset_version_id || "—")],
     ["执行设备", tag(job.device_kind === "cuda" ? "GPU" : "CPU")], ["优先级", e(job.priority ?? 0)], ["创建时间", e(date(job.created_at))]];
   if (job.kind === "service" && (job.snapshot?.trainer_id === "qwen-lora-v1" || source?.trainer_id === "qwen-lora-v1")) meta.push(["输出方式", tag(job.config.inference?.mode === "label" ? "标签分类" : "自由生成")], ...(job.config.inference?.mode === "label" ? [["输出标签", job.config.inference.labels.map(tag).join(" ")]] : []));
-  const configuration = `<div class="section-heading"><h2>训练配置</h2></div>` + fieldsInfo([["Epochs", e(job.config.epochs)], ["Batch size", e(job.config.batch_size)], ["Learning rate", e(job.config.learning_rate)], ["验证比例", e(job.config.validation_ratio)], ["Seed", e(job.config.seed)], ...(job.snapshot?.trainer_id === "qwen-lora-v1" ? [["最大长度", e(job.config.max_length)], ["LoRA rank", e(job.config.lora_rank)]] : [])]);
-  const outcome = job.status === "succeeded" ? `<div class="section-heading"><h2>执行结果</h2><div class="heading-actions">${job.artifact_sha256 ? `<a class="btn btn-secondary" href="/api/v1/workspaces/${e(ctx.workspace.id)}/jobs/${e(job.id)}/artifact">下载产物</a>` : ""}${job.output_model_version_id && can(ctx, "training.write") ? btn("创建评估", "workflow-evaluate", job.output_model_version_id) : ""}${job.output_model_version_id && can(ctx, "services.write") ? btn("部署服务", "workflow-deploy", job.output_model_version_id, "primary") : ""}</div></div>` + fieldsInfo([...metricValues(result).map(([key, value]) => [key, e(value)]), ...["samples", "training_samples", "validation_samples", "response_tokens", "perplexity"].filter(key => result[key] !== undefined).map(key => [({ samples: "样本数", training_samples: "训练样本", validation_samples: "验证样本", response_tokens: "响应 Token", perplexity: "困惑度" })[key], e(Number(result[key]).toFixed(key === "perplexity" ? 3 : 0))])]) +
-    (result.confusion_matrix ? `<div class="section-heading"><h2>混淆矩阵</h2>${tag("行：实际 / 列：预测")}</div>` + table(["类别", ...result.labels], result.confusion_matrix.map((row, i) => [result.labels[i], ...row])) : "") : "";
+  const configuration = sectionCard("训练配置", fieldsInfo([["Epochs", e(job.config.epochs)], ["Batch size", e(job.config.batch_size)], ["Learning rate", e(job.config.learning_rate)], ["验证比例", e(job.config.validation_ratio)], ["Seed", e(job.config.seed)], ...(job.snapshot?.trainer_id === "qwen-lora-v1" ? [["最大长度", e(job.config.max_length)], ["LoRA rank", e(job.config.lora_rank)]] : [])]));
+  const outcomeActions = `${job.artifact_sha256 ? `<a class="btn btn-secondary" href="/api/v1/workspaces/${e(ctx.workspace.id)}/jobs/${e(job.id)}/artifact">下载产物</a>` : ""}${job.output_model_version_id && can(ctx, "training.write") ? btn("创建评估", "workflow-evaluate", job.output_model_version_id) : ""}${job.output_model_version_id && can(ctx, "services.write") ? btn("部署服务", "workflow-deploy", job.output_model_version_id, "primary") : ""}`;
+  const outcome = job.status === "succeeded" ? sectionCard("执行结果", fieldsInfo([...metricValues(result).map(([key, value]) => [key, e(value)]), ...["samples", "training_samples", "validation_samples", "response_tokens", "perplexity"].filter(key => result[key] !== undefined).map(key => [({ samples: "样本数", training_samples: "训练样本", validation_samples: "验证样本", response_tokens: "响应 Token", perplexity: "困惑度" })[key], e(Number(result[key]).toFixed(key === "perplexity" ? 3 : 0))])]) +
+    (result.confusion_matrix ? `<div class="section-heading"><h2>混淆矩阵</h2>${tag("行：实际 / 列：预测")}</div>` + tableBare(["类别", ...result.labels], result.confusion_matrix.map((row, i) => [result.labels[i], ...row])) : ""), outcomeActions) : "";
   const prediction = ctx.callResult?.job_id === job.id ? ctx.callResult.result : null;
   const predictionHtml = prediction?.label ? fieldsInfo([["分类结果", tag(prediction.label)]]) : prediction ? `<pre class="execution-output">${e(typeof prediction.text === "string" ? prediction.text : JSON.stringify(prediction, null, 2))}</pre>` : "";
-  const invoke = job.kind === "service" && can(ctx, "services.invoke") ? `<div class="section-heading"><h2>调用测试</h2>${btn("发送请求", "workflow-invoke", job.id, "primary", job.status !== "ready")}</div>${predictionHtml}` : "";
-  return `<div class="breadcrumb"><a href="#${job.kind === "train" ? "/runs" : job.kind === "service" ? "/services" : "/evaluation"}">${titles[job.kind]}</a><span>/</span>${e(job.name)}</div>` + pageHeader(job.name, "", actions) +
-    fieldsInfo(meta) + (job.queue_reason ? `<div class="notice">${e(job.queue_reason)}</div>` : "") +
+  const invoke = job.kind === "service" && can(ctx, "services.invoke") ? sectionCard("调用测试", predictionHtml, btn("发送请求", "workflow-invoke", job.id, "primary", job.status !== "ready")) : "";
+  // 56-3 详情页头：标题 + 副标题（任务类型 · 模型 / 数据版本 · 设备）+ 操作区；
+  // 关键元数据改走 dsMetaGrid（标签在上、值在下），与 fieldsInfo 的纵向
+  // 定义列表区分开；各分段区块（执行结果 / 调用测试 / 训练配置 / 运行日志）
+  // 各自进 sectionCard，视觉上彼此区分。
+  const subtitle = [TASKS[job.snapshot?.task_type || source?.task_type] || "待提交",
+    source ? `${source.name} / ${source.version}` : "", dataset ? `${dataset.name} / v${dataset.number}` : "",
+    job.device_kind === "cuda" ? "GPU" : "CPU"].filter(Boolean).join(" · ");
+  return `<div class="breadcrumb"><a href="#${job.kind === "train" ? "/runs" : job.kind === "service" ? "/services" : "/evaluation"}">${titles[job.kind]}</a><span>/</span>${e(job.name)}</div>` + dsPageHeader(job.name, subtitle, actions) +
+    dsMetaGrid(meta) + (job.queue_reason ? `<div class="notice">${e(job.queue_reason)}</div>` : "") +
     (job.status === "failed" && job.failure ? failureSummaryCard(job) : "") +
     (job.error ? `<div class="notice notice-danger" role="alert">${e(job.error)}</div>` : "") + outcome + invoke +
     (job.kind === "train" ? `<div class="execution-charts ${languageModel ? "execution-single-chart" : ""}">${metricChart(events, ["loss", "val_loss"], "Loss")}${languageModel ? "" : metricChart(events, ["accuracy", "val_accuracy"], "准确率")}</div>${configuration}` : "") +
-    `<div class="section-heading"><h2>运行日志</h2>${btn("刷新", "refresh")}</div><pre class="execution-log">${e(events.filter(item => item.type === "log").map(item => item.payload.message).join("\n") || "暂无日志" )}</pre>`;
+    sectionCard("运行日志", `<pre class="execution-log">${e(events.filter(item => item.type === "log").map(item => item.payload.message).join("\n") || "暂无日志" )}</pre>`, btn("刷新", "refresh"), false);
+}
+
+function failureGroupLink(ctx, group, href, active) {
+  return `<a href="${href}"${active ? ` class="is-active" aria-current="true"` : ""} title="${e(group.latest_error || "无错误文本")}"><span>${e(group.error_label)}</span><strong>${group.count} 次</strong><span>首次出现 ${date(group.first_seen_at)}</span>${group.latest_error ? `<span class="live-source">${e(group.latest_error)}</span>` : ""}</a>`;
 }
 
 export function failureSummaryStrip(ctx) {
   const summary = ctx.data.failureSummary;
   if (!summary || !summary.total_failed) return "";
   const activeType = ctx.params?.get("failure_type") || "";
+  const mockOnly = ctx.params?.get("mock") === "true";
   const groups = summary.groups.map(group => {
-    // 点击分组条按该错误类型筛选列表；已选中的分组再点一次取消该类型筛选。
-    const active = activeType === group.error_type;
-    const href = active ? `#${e(ctx.path)}?status=failed` : `#${e(ctx.path)}?status=failed&failure_type=${encodeURIComponent(group.error_type)}`;
-    return `<a href="${href}"${active ? ` class="is-active" aria-current="true"` : ""} title="${e(group.latest_error || "无错误文本")}"><span>${e(group.error_label)}</span><strong>${group.count} 次</strong><span>首次出现 ${date(group.first_seen_at)}</span>${group.latest_error ? `<span class="live-source">${e(group.latest_error)}</span>` : ""}</a>`;
+    // 真实分组代表（类型 X，mock=false）：类型与 mock 同时匹配才高亮；
+    // 点击时保留当前已选的 mock=true，进组合筛选；已选中时再点一次回到仅失败状态筛选。
+    const active = activeType === group.error_type && !mockOnly;
+    const href = active ? `#${e(ctx.path)}?status=failed`
+      : `#${e(ctx.path)}?status=failed&failure_type=${encodeURIComponent(group.error_type)}${mockOnly ? "&mock=true" : ""}`;
+    return failureGroupLink(ctx, group, href, active);
   }).join("");
-  return `<div class="section-heading"><h2>失败原因</h2><span>${summary.total_failed} 个失败任务</span></div><section class="console-summary" aria-label="失败原因汇总">${groups}</section>`;
+  // mock 组代表（mock=true）：mock=true 且未选类型、或所选类型恰为 mock 组
+  // 自身的类型（error_type 为 "mock"，实际筛选里不会出现）时高亮；点击时
+  // 保留当前已选的 failure_type，进组合筛选；已选中时再点一次回到仅失败
+  // 状态筛选；无 mock 失败作业时后端返回 null，不渲染。
+  const mockGroup = summary.mock_group;
+  const mockActive = mockOnly && (activeType === "" || activeType === mockGroup?.error_type);
+  const mockHref = mockActive ? `#${e(ctx.path)}?status=failed`
+    : `#${e(ctx.path)}?status=failed${activeType ? `&failure_type=${encodeURIComponent(activeType)}` : ""}&mock=true`;
+  const mockHtml = mockGroup ? failureGroupLink(ctx, mockGroup, mockHref, mockActive) : "";
+  // 组合态/单筛选态下给一键回到仅失败状态筛选的入口（stage 47-2，46-2
+  // 残留）：任一分组链接被点中后都会带上筛选参数，组合态下两处链接都指向
+  // 组合态本身；标题行追加“仅失败任务”链接（?status=failed，不带任何筛
+  // 选参数），未选任何筛选时不出现。
+  const resetHtml = (activeType || mockOnly) ? `<a class="entity-link" href="#${e(ctx.path)}?status=failed">仅失败任务</a>` : "";
+  // 标题行计数（stage 47-5，45-3 残留）：有 mock 失败作业时总数里含演示作业，
+  // 追加“其中真实 Y 个”加以区分；无 mock 失败时 real_failed 等于总数，不重复；
+  // 旧响应缺 real_failed 字段时回落只显示总数。
+  const realFailed = summary.real_failed;
+  const countHtml = typeof realFailed === "number" && realFailed < summary.total_failed
+    ? `<span>${summary.total_failed} 个失败任务（其中真实 ${realFailed} 个）</span>`
+    : `<span>${summary.total_failed} 个失败任务</span>`;
+  // 56-3：失败原因分组条进 sectionCard（标题行放计数与“仅失败任务”入口，
+  // 分组链接改走横向平铺卡片 .ds-failure-groups）；外层仍保留
+  // .console-summary 类名与 aria-label（47-2/24-5 测试钉住该结构），
+  // 分组链接 href / 高亮 / 组合筛选口径（45-3/46-2/47-2/47-5）一律不变。
+  return sectionCard("失败原因",
+    `<section class="console-summary ds-failure-groups" aria-label="失败原因汇总">${groups}${mockHtml}</section>`,
+    `${countHtml}${resetHtml}`);
 }
 
 export function renderWorkflow(ctx) {
@@ -151,20 +193,30 @@ export function renderWorkflow(ctx) {
   if (ctx.path === "/api-keys") return renderKeys(ctx);
   const kind = routes[ctx.path] || "train", write = can(ctx, kind === "service" ? "services.write" : "training.write");
   // 列表行：名称超长省略（悬停看全名）、数据集与耗时两列与工作台最近训练表一致。
-  let rows = (ctx.data.data || []).map(item => [raw(`<span class="live-source" title="${e(item.name)}">${link(item.name, `/runs/${item.id}`)}</span>`),
+  // mock 作业在名称旁打“演示数据”徽标（判定走列表行已有的 job_summary.is_mock，
+  // 46-1 的节点判定口径现已进列表行；result.mock 保留作旧响应/无 is_mock 字段时
+  // 的回落；失败作业的 result 恒为空，靠 is_mock 也能打上徽标，见 47-4）。
+  let rows = (ctx.data.data || []).map(item => [raw(`<span class="live-source" title="${e(item.name)}">${link(item.name, `/runs/${item.id}`)}</span>${item.is_mock || item.result?.mock ? badge("演示数据") : ""}`),
     item.model_name || "—", item.dataset_name ? `${item.dataset_name}${item.dataset_number ? ` / v${item.dataset_number}` : ""}` : "—",
     raw(tag(TASKS[item.task_type] || "—")), raw(badge(JOB_STATUS[item.status])), raw(tag(item.device_kind === "cuda" ? "GPU" : "CPU")),
     ...metricValues(item.result).map(([, value]) => value), raw(`<span class="job-duration">${jobDuration(item)}</span>`), date(item.created_at)]);
   const add = write ? btn(kind === "train" ? "新建训练" : kind === "evaluate" ? "创建评估" : "部署服务", "workflow-new", kind, "primary") : "";
   const filters = taskFilter(ctx) + `<select class="select filter-select" data-query-filter="status" aria-label="任务状态">${options([["", "全部状态"], ...Object.entries(JOB_STATUS)], ctx.params?.get("status") || "")}</select>` +
     `<select class="select filter-select" data-query-filter="device_kind" aria-label="设备">${options([["", "全部设备"], ["cpu", "CPU"], ["cuda", "GPU"]], ctx.params?.get("device_kind") || "")}</select>` +
+    `<select class="select filter-select" data-query-filter="mock" aria-label="来源">${options([["", "全部来源"], ["false", "真实"], ["true", "演示"]], ctx.params?.get("mock") || "")}</select>` +
     ((ctx.data.projects || []).length ? `<select class="select filter-select" data-query-filter="project" aria-label="训练项目">${options([["", "全部项目"], ...(ctx.data.projects || []).map(project => [project.id, project.name])], ctx.params?.get("project") || "")}</select>` : "") +
     `<select class="select filter-select" data-query-filter="sort" aria-label="排序">${options([["newest", "最新在前"], ["oldest", "最早在前"]], ctx.params?.get("sort") || "newest")}</select>`;
   if (kind === "evaluate") rows = rows.map((row, index) => [raw(`<input type="checkbox" name="ids" value="${e(ctx.data.data[index].id)}" aria-label="选择 ${e(ctx.data.data[index].name)}" ${ctx.data.data[index].status === "succeeded" ? "" : "disabled"}/>`), ...row]);
   const emptyByKind = { train: "暂无训练任务", evaluate: "暂无评估任务", service: "暂无在线服务" };
-  const hasFilter = ctx.q || ["status", "device_kind", "task_type", "project", "failure_type"].some(key => ctx.params?.get(key));
+  const hasFilter = ctx.q || ["status", "device_kind", "task_type", "project", "failure_type", "mock"].some(key => ctx.params?.get(key));
   const results = table([...(kind === "evaluate" ? ["选择"] : []), "名称", "模型", "数据集", "任务类型", "状态", "资源", "准确率", "Macro F1", "Loss", "耗时", "创建时间"], rows, hasFilter ? "没有符合筛选条件的任务" : emptyByKind[kind]);
-  return pageHeader(title, "", add) + toolbar(ctx.q, filters, "搜索任务") + failureSummaryStrip(ctx) + (kind === "evaluate" ? `<form data-form="evaluation-compare"><div class="toolbar"><button type="submit" class="btn btn-secondary">对比所选评估</button></div>${results}</form>` : results) + pager(ctx.data.pagination);
+  // 56-3：列表页头改走 dsPageHeader，副标题给出任务总数；表格包一层
+  // .ds-job-list（行高 48px → 44px，状态徽标列不换行），列结构与筛选、
+  // 空态、mock 徽标口径（22-5/45-2/46-3/47-4）一律不变。
+  const total = ctx.data.pagination?.total;
+  const subtitle = total == null ? "" : { train: `共 ${total} 个训练任务`, evaluate: `共 ${total} 个评估任务`, service: `共 ${total} 个在线服务` }[kind];
+  const listBody = kind === "evaluate" ? `<form data-form="evaluation-compare"><div class="toolbar"><button type="submit" class="btn btn-secondary">对比所选评估</button></div>${results}</form>` : results;
+  return dsPageHeader(title, subtitle, add) + toolbar(ctx.q, filters, "搜索任务") + failureSummaryStrip(ctx) + `<div class="ds-job-list">${listBody}</div>` + pager(ctx.data.pagination);
 }
 
 export function workflowDialog(modal, ctx) {
@@ -175,9 +227,12 @@ export function workflowDialog(modal, ctx) {
     const model = models.find(model => model.id === item.model_version_id) || models[0];
     const deviceKind = item.device_kind || (model?.task_type === "llm_sft" ? "cuda" : "cpu");
     const config = { epochs: model?.task_type === "llm_sft" ? 1 : 5, batch_size: model?.task_type === "llm_sft" ? 1 : 8, learning_rate: model?.task_type === "llm_sft" ? 0.0002 : 0.01, validation_ratio: 0.2, seed: 42, max_length: 128, lora_rank: 4, ...(item.config || {}) };
+    // 演示节点提示（stage 51-3）：显式指定 mock 节点且设备为 cuda 时，提交前即提示结果为演示数据；与新建训练向导同一口径，改选节点/设备时由 change 联动实时刷新显隐。
+    const mockHint = mockNodeHintText(ctx.data.nodes || [], item.node_id || "", deviceKind);
     let fields = input("名称", "name", item.name || "", 'required maxlength="100"') +
       `<div class="live-field-grid">${select("模型版本", "model_version_id", options(models.map(m => [m.id, `${m.name} / ${m.version}`]), model?.id), "required data-job-model")}${kind === "service" ? "" : select("数据版本", "dataset_version_id", options(choices.datasets.filter(data => data.task_type === model?.task_type).map(data => [data.id, `${data.name} / v${data.number}`]), item.dataset_version_id), "required")}</div>` +
-      `<div class="live-field-grid">${select("设备", "device_kind", options([["cpu", "CPU"], ["cuda", "GPU"]], deviceKind), `data-resource-kind="${e(kind)}"`)}${select("节点", "node_id", nodeOptions(ctx.data.nodes || [], kind, deviceKind, item.node_id || ""))}</div>`;
+      `<div class="live-field-grid">${select("设备", "device_kind", options([["cpu", "CPU"], ["cuda", "GPU"]], deviceKind), `data-resource-kind="${e(kind)}"`)}${select("节点", "node_id", nodeOptions(ctx.data.nodes || [], kind, deviceKind, item.node_id || ""))}</div>` +
+      `<div class="notice" data-mock-node-hint ${mockHint ? "" : "hidden"}>${e(mockHint)}</div>`;
     if (kind === "service") fields += `<div class="stack" data-inference-settings>${model?.trainer_id === "qwen-lora-v1" ? inferenceFields(config.inference || model.inference_suggestion) : ""}</div>`;
     if (kind === "train") fields += select("项目", "project_id", options([["", "未分组"], ...(ctx.data.projects || []).map(project => [project.id, project.name])], item.project_id || ctx.params?.get("project"))) +
       `<div class="section-heading"><h2>训练参数</h2></div><div class="live-field-grid">${[["epochs", "Epochs", 1, 100, 1], ["batch_size", "Batch size", 1, 64, 1], ["learning_rate", "Learning rate", 0.000001, 1, "any"], ["validation_ratio", "验证比例", 0.1, 0.5, 0.05], ["seed", "Seed", 0, 2147483647, 1], ["max_length", "最大长度", 32, 512, 1]].map(([key, title, min, max, step]) => input(title, key, config[key], `required type="number" min="${min}" max="${max}" step="${step}"`)).join("")}${select("LoRA rank", "lora_rank", options([[4, "4"], [8, "8"], [16, "16"]], config.lora_rank))}</div>`;

@@ -18,7 +18,7 @@ router = APIRouter(prefix="/api/v1/workspaces/{workspace_id}", tags=["控制台�
 
 @router.get("/overview")
 def workspace_overview(workspace_id: str, request: Request, actor: Actor, db: Db):
-    return response(request, overview(db, actor, workspace_id))
+    return response(request, overview(db, actor, workspace_id, getattr(request.app.state, "settings", None)))
 
 
 @router.get("/my-jobs")

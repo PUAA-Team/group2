@@ -7,6 +7,7 @@ import time
 
 from .journal import read_json, write_json
 from .client import WorkerError
+from .probe import mock_gpu_enabled
 from .transfers import download, upload
 
 EXECUTION_CONTRACT_VERSION = 1
@@ -95,10 +96,13 @@ class Executor:
         task = journal["assignment"]; snapshot = task["snapshot"]
         spec = {**task, "run_dir": str(path), "dataset_path": None, "model_path": None}
         prefix = f"/executions/{task['execution_id']}"
-        if snapshot.get("dataset_sha256"):
-            spec["dataset_path"] = str(download(self.client, prefix + "/input", snapshot["dataset_sha256"], self.agent.root / "cache/objects"))
-        if snapshot.get("model_sha256"):
-            spec["model_path"] = str(download(self.client, prefix + "/model", snapshot["model_sha256"], self.agent.root / "cache/objects"))
+        # mock 模式：训练/评估/在线服务都不读真实数据与模型，不下载、不因输入
+        # 未就绪而失败；mock 推理不加载权重，模型产物同样不用下载。
+        if not (mock_gpu_enabled() and task.get("kind") in {"train", "evaluation", "service"}):
+            if snapshot.get("dataset_sha256"):
+                spec["dataset_path"] = str(download(self.client, prefix + "/input", snapshot["dataset_sha256"], self.agent.root / "cache/objects"))
+            if snapshot.get("model_sha256"):
+                spec["model_path"] = str(download(self.client, prefix + "/model", snapshot["model_sha256"], self.agent.root / "cache/objects"))
         write_json(path / "spec.json", spec)
         journal["phase"] = "launching"; write_json(path / "journal.json", journal)
         environment = os.environ.copy()

@@ -18,7 +18,7 @@ def test_web_assets_do_not_expose_workspace_files(app):
         assert entry, "真实前端入口必须带内容哈希或缓存版本"
         script = client.get(entry.group(1))
         assert script.status_code == 200 and 'javascript' in script.headers['content-type']
-        for path in ["/live/app.js", "/styles/base.css", "/js/ui.js"]:
+        for path in ["/live/app.js", "/styles/base.css"]:
             assert client.get(path).status_code == 200
         for path in ["/backend/src/model_platform/config.py", "/docs/stage5/ReadMe.md", "/storage/file", "/live/../backend/requirements.txt", "/assets/../package.json"]:
             assert client.get(path).status_code == 404

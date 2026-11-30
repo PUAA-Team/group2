@@ -38,9 +38,14 @@ def test_csrf_and_origin(app, admin):
     admin.headers["X-CSRF-Token"] = "wrong"
     assert admin.post("/api/v1/workspaces", json={"name": "x"}).status_code == 403
     admin.headers["X-CSRF-Token"] = token
-    allowed = admin.post("/api/v1/workspaces", json={"name": "x"}, headers={"Origin": "http://127.0.0.1:8765"})
+    allowed = admin.post("/api/v1/workspaces", json={"name": "x"}, headers={"Origin": "http://127.0.0.1:8000"})
     assert allowed.status_code == 201
-    assert allowed.headers["access-control-allow-origin"] == "http://127.0.0.1:8765"
+    assert allowed.headers["access-control-allow-origin"] == "http://127.0.0.1:8000"
+    # stage 41-3（40-5 残留）：默认值已去掉 8765 演示原型的两个源，
+    # 原型不发任何后端请求，该来源的写请求现在应被拒绝。
+    dropped = admin.post("/api/v1/workspaces", json={"name": "y"}, headers={"Origin": "http://127.0.0.1:8765"})
+    assert dropped.status_code == 403
+    assert dropped.json()["error"]["code"] == "FORBIDDEN"
 
 
 @pytest.mark.parametrize("account", ["owner", "unknown"])

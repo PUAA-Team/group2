@@ -51,3 +51,14 @@ class StorageReconcileInput(Input):
     # 重复调用推进（每次都从剩余孤儿的头部取下一批）。
     limit: int = Field(default=100, ge=1, le=1000)
     offset: int = Field(default=0, ge=0)
+    # 跳过上次失败的文件（stage 31-3，28-4 残留）：清理时不重试这些
+    # storage_key，改由前端在确认弹窗勾选（默认勾选）后随请求传回；
+    # 干跑预览时忽略，不影响预览结果；空串与超长项直接 422。
+    skip_keys: list[str] = Field(default_factory=list, max_length=1000)
+
+    @field_validator("skip_keys")
+    @classmethod
+    def skip_keys_valid(cls, values):
+        if any(not value or len(value) > 1000 for value in values) or len(values) != len(set(values)):
+            raise ValueError("跳过文件无效或重复")
+        return values

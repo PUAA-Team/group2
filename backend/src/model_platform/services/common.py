@@ -19,9 +19,12 @@ def serialize(obj, *, exclude=()):
     return result
 
 
-def audit(db, user, action, target_id, workspace_id=None):
+def audit(db, user, action, target_id, workspace_id=None, details=None, result='success'):
+    # 事件详情（stage 32-5）：可选 JSON，如存储对账清理的失败清单；
+    # 不传时留空，旧调用不受影响。
+    # 结果（stage 53-3）：默认 success；审计导出中途断开时记 partial。
     db.add(AuditEvent(id=new_id("evt"), actor_id=user.id, action=action,
-                      target_id=target_id, workspace_id=workspace_id))
+                      target_id=target_id, workspace_id=workspace_id, details=details, result=result))
 
 
 def commit(db):
@@ -32,13 +35,13 @@ def commit(db):
         raise Problem(409, "CONFLICT", "名称、版本或关联对象存在冲突") from None
 
 
-def page_data(db, query, page, page_size):
+def page_data(db, query, page, page_size, exclude=()):
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     model = query.column_descriptions[0]["entity"]
     if hasattr(model, "created_at"):
         query = query.order_by(model.created_at, model.id)
     items = db.scalars(query.offset((page - 1) * page_size).limit(page_size)).all()
-    return [serialize(item) for item in items], {"page": page, "page_size": page_size, "total": total}
+    return [serialize(item, exclude=exclude) for item in items], {"page": page, "page_size": page_size, "total": total}
 
 
 def search_query(query, q, *columns):

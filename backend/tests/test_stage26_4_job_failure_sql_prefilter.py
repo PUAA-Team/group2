@@ -1,10 +1,15 @@
 """Stage 26-4 失败原因分类 SQL 预筛：列表 failure_type 与聚合 error_type 先按
 result.failure_code 在 SQL 层排除已明确映射到其他类型的作业，再按固定口径在
-Python 侧精筛；预筛与精筛结果一致，未知类型仍 422。"""
+Python 侧精筛；预筛与精筛结果一致，未知类型仍 422。
+
+31-1：生产路径（列表、聚合、单条摘要）已全部改走完整 SQL 分类
+（classify_failure_sql），failure_code_prefilter 已无生产调用，随本轮删除；
+直接覆盖预筛的用例改为直接覆盖完整 SQL 分类口径（与 Python 侧分类逐一对照），
+接口级行为断言保留。"""
 from sqlalchemy import select
 
 from model_platform.job_models import Job
-from model_platform.services.job_failures import failure_code_prefilter
+from model_platform.services.job_failures import classify_failure, classify_failure_sql
 from test_jobs import prepare
 from test_stage24_5_job_failures import data, seed_failed
 
@@ -52,23 +57,22 @@ def test_jobs_failure_type_prefilter_matches_fine_filter(app, admin, workspace):
                      params={"failure_type": "no_such_type"}).status_code == 422
 
 
-def test_failure_code_prefilter_keeps_text_stage_empty_candidates(app, admin, workspace):
-    """直接对 SQL 预筛断言：只排除 failure_code 已映射到其他类型的作业，无 code /
-    未知 code / 只有 stage 的作业仍保留候选。"""
+def test_classify_failure_sql_matches_python_classifier(app, admin, workspace):
+    """直接对完整 SQL 分类断言：classify_failure_sql() 给每条种子作业算出的错误
+    类型与 Python 侧 classify_failure 逐一一致（26-4 的预筛语义已由完整 SQL
+    分类取代，failure_code_prefilter 随 31-1 删除）。种子覆盖 code 优先于文本、
+    未知 code 落到文本、stage、空错误兜底、未分类五路口径。"""
     _, payload = prepare(app, admin, workspace)
     seed_failed(app, workspace, payload["model_version_id"], payload["dataset_version_id"], SEED)
     with app.state.sessions() as db:
-        kept = db.scalars(select(Job).where(
-            Job.workspace_id == workspace, Job.status == "failed",
-            failure_code_prefilter("out_of_memory"))).all()
-        assert sorted(job.name for job in kept) == sorted([
-            "码胜文本-显存", "纯文本-显存", "未知码-显存",
-            "空错误-无码", "阶段-产物上传", "未分类"])
-        kept = db.scalars(select(Job).where(
-            Job.workspace_id == workspace, Job.status == "failed",
-            failure_code_prefilter("empty_error"))).all()
-        assert sorted(job.name for job in kept) == sorted([
-            "纯文本-显存", "未知码-显存", "空错误-无码", "阶段-产物上传", "未分类"])
+        jobs = {job.name: job for job in db.scalars(select(Job).where(
+            Job.workspace_id == workspace, Job.status == "failed"))}
+        rows = db.execute(select(
+            Job.name, classify_failure_sql().label("error_type")).where(
+            Job.workspace_id == workspace, Job.status == "failed")).all()
+        assert len(rows) == len(SEED)
+        for name, error_type in rows:
+            assert error_type == classify_failure(jobs[name])[0]
 
 
 def test_failure_summary_error_type_prefilter_matches(app, admin, workspace):

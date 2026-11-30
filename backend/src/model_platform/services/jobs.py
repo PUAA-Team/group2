@@ -3,7 +3,7 @@ import json
 
 from sqlalchemy import func, select, update
 
-from ..compute_models import ComputeNode
+from ..compute_models import ComputeDevice, ComputeNode
 from ..database import new_id, utcnow
 from ..errors import Problem
 from ..job_models import Execution, Job, Project
@@ -16,7 +16,7 @@ from .file_storage import read_verified, resolve_key
 from .asset_lifecycle import ensure_active, lock_active
 from .budgets import allocation_allowed
 from .platform_settings import platform_config
-from .resource_policies import configured_devices, device_fits, node_accepts_tasks, purpose_matches, runtime_fits
+from .resource_policies import configured_devices, device_fits, node_accepts_tasks, node_is_mock, purpose_matches, runtime_fits
 
 ACTIVE = {"preparing", "running", "ready", "stopping"}
 TERMINAL = {"succeeded", "failed", "stopped", "cancelled"}
@@ -185,7 +185,11 @@ def queue_reason(db, job, settings):
     slots_used = {}
     for node, device in matching:
         runtime = node.inventory.get("runtime", {})
-        if not device_fits(job, device, runtime):
+        # 显式指定到 mock 节点的 cuda 作业：该节点的 mock cuda 设备算匹配，
+        # 与 scheduler.claim 的认领口径一致；未指定节点时不放行，排队原因
+        # 仍报无可用设备。
+        if not device_fits(job, device, runtime,
+                           mock_cuda_ok=node_is_mock(node, [device]) and job.node_id == node.id):
             continue
         if not node_accepts_tasks(node, settings, now):
             if progress < 1:
@@ -213,11 +217,57 @@ def queue_reason(db, job, settings):
     return "waiting", "等待可用资源或执行额度"
 
 
+def job_is_mock(db, job, execution=None):
+    """作业是否跑在演示（mock）节点上：执行节点的节点名以 mock- 开头，
+    或该节点任一设备型号以 mock 开头（与前端 isMockNode 同一口径）。
+    失败作业的 result 不带 mock 标记（executor 失败三路只写空 result 或
+    failure_stage），详情页徽标判定只能走执行节点；无执行记录或节点
+    已删时返回 False。"""
+    node_id = (execution.node_id if execution else None) or job.node_id
+    if not node_id:
+        return False
+    node = db.get(ComputeNode, node_id)
+    if node is None:
+        return False
+    if node.name.startswith("mock-"):
+        return True
+    return db.scalar(select(func.count()).select_from(ComputeDevice).where(
+        ComputeDevice.node_id == node.id,
+        ComputeDevice.name.startswith("mock", autoescape=True))) > 0
+
+
+def job_mock_flags(db, jobs, executions=None):
+    """批量判定一批作业是否跑在演示节点上：与 job_is_mock 同一口径
+    （执行节点名以 mock- 开头，或该节点任一设备型号以 mock 开头），
+    一次取齐执行记录、节点与 mock 设备归属，避免列表每行多查；
+    无执行记录时回落 job.node_id，节点已删或无节点时为 False。"""
+    jobs = list(jobs)
+    if not jobs:
+        return {}
+    if executions is None:
+        executions = {}
+        for execution in db.scalars(select(Execution).where(Execution.job_id.in_([job.id for job in jobs]))):
+            executions.setdefault(execution.job_id, execution)
+    node_ids = {}
+    for job in jobs:
+        execution = executions.get(job.id)
+        node_ids[job.id] = (execution.node_id if execution else None) or job.node_id
+    ids = {node_id for node_id in node_ids.values() if node_id}
+    nodes = {node.id: node for node in db.scalars(select(ComputeNode).where(ComputeNode.id.in_(ids)))} if ids else {}
+    mock_device_nodes = {row[0] for row in db.execute(select(ComputeDevice.node_id).where(
+        ComputeDevice.node_id.in_(ids), ComputeDevice.name.startswith("mock", autoescape=True)).distinct())} if ids else {}
+    flags = {}
+    for job in jobs:
+        node = nodes.get(node_ids[job.id])
+        flags[job.id] = bool(node) and (node.name.startswith("mock-") or node_ids[job.id] in mock_device_nodes)
+    return flags
+
+
 def job_view(db, job, settings=None):
     from .console import job_summary
     from .job_failures import failure_detail
-    view = job_summary(db, job)
     execution = db.scalar(select(Execution).where(Execution.job_id == job.id))
+    view = job_summary(db, job, execution=execution)
     view["execution"] = serialize(execution) if execution else None
     view["queue_reason_code"], view["queue_reason"] = queue_reason(db, job, settings)
     if job.status == "failed":

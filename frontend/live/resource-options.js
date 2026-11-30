@@ -1,4 +1,33 @@
-import { options } from "./components.js?v=stage30-5";
+import { options } from "./components.js?v=stage58-1";
+import { isMockNode } from "./compute.js?v=stage58-1";
+
+// 演示（mock）节点判定（stage 51-3，52-1 起复用 compute.js 的 isMockNode）：
+// 与后端 node_is_mock / job_is_mock 同一口径——节点名以 mock- 开头，或任一
+// 设备型号以 mock 开头；判定逻辑只留一份，改口径时只改 compute.js。
+export function isMockNodeId(nodes, nodeId) {
+  const node = (nodes || []).find(item => item.id === nodeId);
+  return node ? isMockNode(node) : false;
+}
+
+// 演示节点提示文案（stage 51-3）：显式指定 mock 节点且设备种类为 cuda
+// 时提示该作业将跑在演示节点上、结果为演示数据；只提示、不拦截，
+// 不改创建口径；其他情形返回空串。
+export function mockNodeHintText(nodes, nodeId, deviceKind) {
+  return deviceKind === "cuda" && isMockNodeId(nodes, nodeId)
+    ? "该作业将跑在演示节点上，结果为演示数据。" : "";
+}
+
+// 创建表单里的演示节点提示联动（stage 51-3）：按表单当前设备种类与所选
+// 节点刷新提示显隐；表单里没有提示元素时不做任何事。
+export function syncMockNodeHint(form, nodes) {
+  const hint = form?.querySelector("[data-mock-node-hint]");
+  if (!hint) return;
+  const deviceKind = form.elements.namedItem("device_kind")?.value || "";
+  const nodeId = form.elements.namedItem("node_id")?.value || "";
+  const text = mockNodeHintText(nodes, nodeId, deviceKind);
+  hint.hidden = !text;
+  if (text) hint.textContent = text;
+}
 
 export function nodeOptions(nodes, jobKind, deviceKind, selected = "", keepSelection = true) {
   const dedicated = jobKind === "service" ? "inference" : "train_eval";

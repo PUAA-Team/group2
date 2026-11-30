@@ -1,5 +1,5 @@
-import { btn, can, card, e, fieldsInfo, input, options, pageHeader, select, tag, TASKS, workspaceRequired } from "./components.js?v=stage30-5";
-import { nodeOptions } from "./resource-options.js?v=stage30-5";
+import { btn, can, dsMetaGrid, dsPageHeader, e, input, options, pageHeader, sectionCard, select, tag, TASKS, workspaceRequired } from "./components.js?v=stage58-1";
+import { mockNodeHintText, nodeOptions } from "./resource-options.js?v=stage58-1";
 
 const steps = ["任务与模型", "数据集", "参数与资源", "核对提交"];
 // 核对页不直接显示 epochs/validation_ratio 这类配置键，统一用表单同款中文标签。
@@ -41,7 +41,30 @@ export function updateTask(draft, choices, task, selected) {
 }
 
 export function parameterFields(values, llm) {
-  return `<div class="live-field-grid">${[["epochs", "Epochs", 1, 100, 1], ["batch_size", "Batch size", 1, 64, 1], ["learning_rate", "Learning rate", 0.000001, 1, "any"], ["validation_ratio", "验证比例", 0.1, 0.5, 0.05], ["seed", "Seed", 0, 2147483647, 1], ...(llm ? [["max_length", "最大长度", 32, 512, 1]] : [])].map(([key, title, min, max, step]) => input(title, key, values[key], `required type="number" min="${min}" max="${max}" step="${step}"`)).join("")}${llm ? select("LoRA rank", "lora_rank", options([[4, "4"], [8, "8"], [16, "16"]], values.lora_rank)) : ""}</div>`;
+  return `<div class="live-field-grid">${[["epochs", "Epochs", 1, 100, 1], ["batch_size", "Batch size", 1, 64, 1], ["learning_rate", "Learning rate", 0.000001, 1, "any"], ["validation_ratio", "验证比例", 0.1, 0.5, 0.05], ["seed", "Seed", 0, 2147483647, 1], ...(llm ? [["max_length", "最大长度", 32, 512, 1]] : [])].map(([key, title, min, max, step]) =>
+    // 56-3：数值参数输入框旁加 inline 提示位（53-4 口径收口），输入时由
+    // events.js 实时校验范围并写提示，不导航、不改值；空值不提示，提交时
+    // 仍走 wizard-next 的 form.reportValidity() 原生校验。
+    `<div class="field"><label for="live-${e(key)}">${e(title)}</label><input id="live-${e(key)}" class="input" name="${e(key)}" value="${e(values[key])}" required type="number" min="${min}" max="${max}" step="${step}" data-param-range="${e(key)}" /><span class="field-hint" data-param-hint="${e(key)}" hidden></span></div>`).join("")}${llm ? select("LoRA rank", "lora_rank", options([[4, "4"], [8, "8"], [16, "16"]], values.lora_rank)) : ""}</div>`;
+}
+
+// 向导数值参数的范围口径（56-3，与 parameterFields 的 min/max 同源）：
+// [最小值, 最大值, 是否整数]。lora_rank 是下拉选择，不走数值校验。
+const PARAM_BOUNDS = { epochs: [1, 100, true], batch_size: [1, 64, true], learning_rate: [0.000001, 1, false],
+  validation_ratio: [0.1, 0.5, false], seed: [0, 2147483647, true], max_length: [32, 512, true] };
+// 数值参数输入过程实时校验（56-3，53-4 同一口径）：合法或空值返回 ""（不提示），
+// 非数字、非整数（整数项）或超范围返回提示文案；只做格式校验，不改值。
+export function validateParamValue(key, value) {
+  const bounds = PARAM_BOUNDS[key];
+  if (!bounds) return "";
+  const text = String(value ?? "").trim();
+  if (text === "") return "";
+  const [min, max, integer] = bounds;
+  const num = Number(text);
+  if (!Number.isFinite(num) || (integer && !Number.isInteger(num)) || num < min || num > max) {
+    return `请输入 ${min}–${max} 之间的${integer ? "整数" : "数值"}`;
+  }
+  return "";
 }
 
 export function renderWizard(ctx) {
@@ -57,17 +80,26 @@ export function renderWizard(ctx) {
     `<div class="heading-actions">${btn("样本预览", "wizard-preview", "", "secondary", !v.dataset_version_id)}<a class="entity-link" href="#/datasets/new">导入数据集</a></div>` + (draft.preview ? `<pre class="template-preview">${e(JSON.stringify(draft.preview.samples, null, 2))}</pre>` : "") + (!compatible.length ? '<div class="notice">当前任务尚无可训练的数据版本。</div>' : "");
   if (draft.step === 2) {
     const templates = (ctx.data.parameterTemplates || []).filter(item => !item.archived && item.task_type === v.task_type && item.trainer_id === model?.trainer_id);
+    // 演示节点提示（stage 51-3）：显式指定 mock 节点且设备为 cuda 时，提交前即提示结果为演示数据；改选节点/设备时由 change 联动实时刷新显隐。
+    const mockHint = mockNodeHintText(ctx.data.nodes || [], v.node_id, v.device_kind);
     fields = `<div class="live-field-grid">${select('参数模板', 'parameter_template', options([['', '选择模板'], ...templates.map(item => [item.id, item.name])], draft.templateId), 'data-parameter-template')}<div class="heading-actions">${btn('应用', 'param-apply', '', 'secondary', !draft.templateId)}${btn('另存模板', 'param-new', '', 'secondary', !model)}${btn('管理模板', 'param-manage')}</div></div>` +
-      parameterFields(v, v.task_type === 'llm_sft') + `<div class="section-heading"><h2>计算资源</h2></div><div class="live-field-grid">${select('设备', 'device_kind', options(v.task_type === 'llm_sft' ? [['cuda', 'GPU']] : [['cpu', 'CPU'], ['cuda', 'GPU']], v.device_kind), 'required data-resource-kind="train"')}${select('计算节点', 'node_id', nodeOptions(ctx.data.nodes || [], 'train', v.device_kind, v.node_id))}${input('最低显存 / MiB', 'min_memory_mb', v.min_memory_mb, 'type="number" min="0" max="1048576" required')}${input('优先级', 'priority', v.priority, 'type="number" min="0" max="10" required')}</div>`;
+      parameterFields(v, v.task_type === 'llm_sft') + `<div class="section-heading"><h2>计算资源</h2></div><div class="live-field-grid">${select('设备', 'device_kind', options(v.task_type === 'llm_sft' ? [['cuda', 'GPU']] : [['cpu', 'CPU'], ['cuda', 'GPU']], v.device_kind), 'required data-resource-kind="train"')}${select('计算节点', 'node_id', nodeOptions(ctx.data.nodes || [], 'train', v.device_kind, v.node_id))}${input('最低显存 / MiB', 'min_memory_mb', v.min_memory_mb, 'type="number" min="0" max="1048576" required')}${input('优先级', 'priority', v.priority, 'type="number" min="0" max="10" required')}</div>` +
+      `<div class="notice" data-mock-node-hint ${mockHint ? "" : "hidden"}>${e(mockHint)}</div>`;
   }
   if (draft.step === 3) {
     const dataset = compatible.find(item => item.id === v.dataset_version_id);
-    fields = fieldsInfo([["任务名称", e(v.name)], ["任务类型", tag(TASKS[v.task_type])], ["模型", e(model ? `${model.name} / ${model.version}` : "—")], ["数据集", e(dataset ? `${dataset.name} / v${dataset.number}${dataset.sample_count == null ? "" : ` · ${dataset.sample_count} 条`}` : "—")], ["设备", tag(v.device_kind === "cuda" ? "GPU" : "CPU")], ["节点", e(ctx.data.nodes?.find(node => node.id === v.node_id)?.name || "自动选择")], ...numbers.filter(key => v.task_type === "llm_sft" || !["max_length", "lora_rank"].includes(key)).map(key => [PARAM_LABELS[key], e(v[key])])]);
+    const mockHint = mockNodeHintText(ctx.data.nodes || [], v.node_id, v.device_kind);
+    // 56-3：核对页改走 dsMetaGrid（与详情页头同一元数据网格口径）。
+    fields = dsMetaGrid([["任务名称", e(v.name)], ["任务类型", tag(TASKS[v.task_type])], ["模型", e(model ? `${model.name} / ${model.version}` : "—")], ["数据集", e(dataset ? `${dataset.name} / v${dataset.number}${dataset.sample_count == null ? "" : ` · ${dataset.sample_count} 条`}` : "—")], ["设备", tag(v.device_kind === "cuda" ? "GPU" : "CPU")], ["节点", e(ctx.data.nodes?.find(node => node.id === v.node_id)?.name || "自动选择")], ...numbers.filter(key => v.task_type === "llm_sft" || !["max_length", "lora_rank"].includes(key)).map(key => [PARAM_LABELS[key], e(v[key])])]) +
+      `<div class="notice" data-mock-node-hint ${mockHint ? "" : "hidden"}>${e(mockHint)}</div>`;
   }
   const archivedProject = (ctx.data.projects || []).find(item => item.id === v.project_id)?.archived;
-  return `<div class="breadcrumb"><a href="#/runs">训练任务</a><span>/</span><span>${draft.editId ? "编辑草稿" : "新建训练"}</span></div>` + pageHeader(draft.editId ? "编辑训练草稿" : "新建训练") + (archivedProject ? '<div class="notice">项目已归档，请先恢复项目或选择其他项目。</div>' : '') +
+  // 56-3：向导页头改走 dsPageHeader，副标题给出当前步骤（第 X 步 / 共 4 步）；
+  // 表单面板改走 sectionCard（步骤名进卡头，“智能参数”按钮进卡头操作区），
+  // 步骤条、页脚与 mock 提示口径不变。
+  return `<div class="breadcrumb"><a href="#/runs">训练任务</a><span>/</span><span>${draft.editId ? "编辑草稿" : "新建训练"}</span></div>` + dsPageHeader(draft.editId ? "编辑训练草稿" : "新建训练", `第 ${draft.step + 1} 步 / 共 4 步 · ${steps[draft.step]}`) + (archivedProject ? '<div class="notice">项目已归档，请先恢复项目或选择其他项目。</div>' : '') +
     `<ol class="console-stepper">${steps.map((name, index) => `<li class="${index === draft.step ? "active" : index < draft.step ? "complete" : ""}" ${index === draft.step ? 'aria-current="step"' : ""}><span>${index < draft.step ? "✓" : index + 1}</span><strong>${name}</strong></li>`).join("")}</ol>` +
-    `<form data-form="training-wizard" class="console-wizard-form"><div class="notice notice-danger" data-wizard-error role="alert" ${draft.error ? "" : "hidden"}>${e(draft.error || "")}</div>${card(`<div class="card-header"><h2>${steps[draft.step]}</h2>${draft.step === 2 && can(ctx, "assistants.use") ? btn("智能参数", "assistant-parameters-new") : ""}</div><div class="stack">${fields}</div>`, "console-form-panel")}<div class="console-wizard-footer"><a class="btn btn-secondary" href="#/runs">返回列表</a><div class="heading-actions">${draft.step ? btn("上一步", "wizard-back") : ""}${draft.step < 3 ? btn("下一步", "wizard-next", "", "primary") : '<button class="btn btn-secondary" type="submit" name="intent" value="draft">保存草稿</button><button class="btn btn-primary" type="submit" name="intent" value="submit">提交训练</button>'}</div></div></form>`;
+    `<form data-form="training-wizard" class="console-wizard-form"><div class="notice notice-danger" data-wizard-error role="alert" ${draft.error ? "" : "hidden"}>${e(draft.error || "")}</div>${sectionCard(steps[draft.step], `<div class="stack">${fields}</div>`, draft.step === 2 && can(ctx, "assistants.use") ? btn("智能参数", "assistant-parameters-new") : "")}<div class="console-wizard-footer"><a class="btn btn-secondary" href="#/runs">返回列表</a><div class="heading-actions">${draft.step ? btn("上一步", "wizard-back") : ""}${draft.step < 3 ? btn("下一步", "wizard-next", "", "primary") : '<button class="btn btn-secondary" type="submit" name="intent" value="draft">保存草稿</button><button class="btn btn-primary" type="submit" name="intent" value="submit">提交训练</button>'}</div></div></form>`;
 }
 
 export function jobPayload(v) {

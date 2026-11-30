@@ -1,4 +1,4 @@
-ARG NODE_IMAGE=node:22-alpine
+ARG NODE_IMAGE=node:22.23.5-alpine
 ARG PYTHON_IMAGE=python:3.12-slim-bookworm
 
 FROM ${NODE_IMAGE} AS web-builder
@@ -34,7 +34,9 @@ RUN if [ -n "$(find /wheels -name '*.whl' -print -quit)" ]; then \
 COPY backend /app/backend
 COPY frontend/live /app/frontend/live
 COPY frontend/styles /app/frontend/styles
-COPY frontend/js /app/frontend/js
+# 演示原型 frontend/js/ 不再拷进镜像（stage 41-1，见 40-5 残留）：
+# 原型走本地 `http.server 8765 --directory frontend`，不走 api，
+# 镜像里留它只会让演示文件随 /js 挂载在生产上可单个取到。
 COPY --from=web-builder /src/frontend/web/dist /app/frontend/web/dist
 COPY worker/src /app/worker/src
 COPY deploy/server/entrypoint.py /app/deploy/server/entrypoint.py

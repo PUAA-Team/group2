@@ -1,7 +1,8 @@
-import { reactive, ref } from "vue";
+import { nextTick, reactive, ref } from "vue";
 import { ApiClient, errorMessage } from "@/api/client";
 import type { AccessPolicy, ModalState, SessionData, SetupState, UiPreferences, WorkspaceSummary } from "@/types/platform";
 import { loadPreferences, savePreferences } from "@live/preferences.js";
+import { restoreFocus } from "@live/focus-restore.js";
 import { installStatusTooltip } from "@live/ui/status-tooltip.js";
 import { isComputePage, loadCompute } from "@live/compute.js";
 import { isWorkflowPage, loadWorkflow } from "@live/workflows.js";
@@ -93,6 +94,10 @@ export function triggerRender() {
   renderTick.value += 1;
   if (typeof document !== "undefined") {
     document.body.classList.toggle("modal-open", !!ctx.ui.modal);
+    // 防抖输入框导航后恢复焦点与光标（stage 39-2）：Vue 重渲染是异步的，
+    // 等本轮 DOM 更新完再恢复；加载态尚无该元素时留待下次渲染；弹窗打开
+    // 时以弹窗内聚焦为准，不恢复页面输入框。
+    if (!ctx.ui.modal) nextTick(() => restoreFocus(ctx, document));
   }
 }
 
@@ -335,8 +340,6 @@ export async function load() {
       data.invites = invites.data;
       data.joinRequests = joinRequests.data;
       data.governanceSummary = governanceSummary.data;
-    } else if (!ctx.forbidden && ctx.workspace && ctx.path === "/admin/audit") {
-      data = await api.request(`${base}/audit?page=${ctx.page}&page_size=20`, { signal });
     } else if (!ctx.forbidden && ctx.workspace && ["/home", "/admin/stats"].includes(ctx.path)) {
       data = (await api.request(`${base}/overview`, { signal })).data;
     }

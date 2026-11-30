@@ -156,13 +156,3 @@ class TemplateOut(Output):
     task_type: str
     name: str
     execution_available: bool
-
-
-class AuditOut(Entity):
-    actor_id: str
-    workspace_id: str | None
-    action: str
-    target_id: str
-    result: str
-    error_code: str | None = None
-    request_id: str | None = None

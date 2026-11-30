@@ -32,7 +32,8 @@ def inventory_update(db, node, inventory):
             device = ComputeDevice(id=new_id("dev"), node_id=node.id, hardware_id=hardware, kind=reported.kind)
             db.add(device)
         device.name, device.memory_mb, device.present = reported.name, reported.memory_mb, True
-        device.metrics = {"utilization": reported.utilization, "used_memory_mb": reported.used_memory_mb, "driver": reported.driver}
+        device.metrics = {"utilization": reported.utilization, "used_memory_mb": reported.used_memory_mb, "driver": reported.driver,
+                          "temperature_c": reported.temperature_c}
 
 
 def create_enrollment(db, settings, actor, payload, *, local=False):
@@ -143,7 +144,8 @@ def heartbeat(db, node, payload, settings):
         for reported in payload.metrics:
             hardware = f"cpu:{node.machine_id}" if reported.kind == "cpu" else f"nvidia:{reported.uuid}"
             if hardware in by_hardware:
-                by_hardware[hardware].metrics = {"utilization": reported.utilization, "used_memory_mb": reported.used_memory_mb, "driver": reported.driver}
+                by_hardware[hardware].metrics = {"utilization": reported.utilization, "used_memory_mb": reported.used_memory_mb, "driver": reported.driver,
+                                                  "temperature_c": reported.temperature_c}
         from .monitoring import save_sample
         save_sample(db, node, list(by_hardware.values()))
     commit(db)

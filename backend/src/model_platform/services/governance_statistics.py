@@ -10,6 +10,7 @@ from ..governance_models import StoredObject
 from ..job_models import Execution, Job
 from ..models import DatasetVersion, ModelVersion, User
 from .catalog_filters import BUSINESS_ZONE, filter_catalog
+from .jobs import job_mock_flags
 
 
 def asset_bytes(db, kind, identifier):
@@ -61,7 +62,15 @@ def resource_totals(db, actions, space, kinds, filters=None):
     executions = filter_catalog(executions, Job, 'jobs', filters)
     now = utcnow()
     seconds = 0
-    for row in db.scalars(executions):
+    rows = db.scalars(executions).all()
+    # mock 节点上的执行不计入 GPU 预留时长：50-1 放行后 mock cuda 作业也会
+    # 跑满时长，与 42-5“mock 任务不计入 GPU 预留时长”口径一致（当时只钉住
+    # CPU 作业）；演示标记批量判定（46-1/47-4 口径），不逐行多查。
+    jobs = db.scalars(select(Job).where(Job.id.in_([row.job_id for row in rows]))).all() if rows else []
+    mock_flags = job_mock_flags(db, jobs, {row.job_id: row for row in rows})
+    for row in rows:
+        if mock_flags.get(row.job_id):
+            continue
         start = aware(row.started_at or row.created_at)
         end = aware(row.finished_at) if row.finished_at else now
         end = min(end, now)

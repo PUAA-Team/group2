@@ -13,7 +13,7 @@ from ..schemas import Login, PasswordReset, PasswordResetCodeIssue
 from ..security import digest, hash_password, hmac_digest, verify_password
 from ..services.common import audit, commit
 from ..services.identity import session_data
-from .deps import Actor, Db
+from .deps import Actor, Db, client_ip
 
 router = APIRouter(prefix="/api/v1/auth", tags=["身份认证"])
 # 未知用户也执行同等成本的密码验证。
@@ -68,7 +68,7 @@ def _record_failure(db, key, now, threshold, lock_seconds, window_seconds=None):
 def login(payload: Login, request: Request, output: Response, db: Db):
     settings = request.app.state.settings
     account = payload.account.strip().lower()
-    client = request.client.host if request.client else "unknown"
+    client = client_ip(request)
     # 单 IP 桶：沿用旧语义；账号桶：纯账号维度全局滑动计数，轮换 IP 也无法绕过。
     ip_key = digest(f"{account}|{client}")
     account_key = digest(f"account|{account}")
@@ -169,7 +169,8 @@ def reset_password_by_code(payload: PasswordReset, request: Request, db: Db):
         password_hash=hash_password(payload.password),
         revision=User.revision + 1).execution_options(synchronize_session=False))
     db.execute(delete(SessionToken).where(SessionToken.user_id == user.id))
-    client = request.client.host if request.client else "unknown"
+    # 清桶键须与登录时同一口径（client_ip()），否则单 IP 桶清不到。
+    client = client_ip(request)
     for key in (digest(f"account|{account}"), digest(f"{account}|{client}")):
         attempt = db.get(LoginAttempt, key)
         if attempt is not None:

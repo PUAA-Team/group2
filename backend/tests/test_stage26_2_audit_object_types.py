@@ -26,7 +26,7 @@ def seed(app, workspace, action='newthing.create'):
 KNOWN_CODES = ['annotations', 'assistants', 'audit', 'auth', 'data_operations',
                'dataset_versions', 'datasets', 'groups', 'invitations', 'jobs',
                'members', 'model_connections', 'model_versions', 'models',
-               'parameter_templates', 'presets', 'projects', 'resources',
+               'parameter_templates', 'presets', 'projects', 'requests', 'resources',
                'service_keys', 'services', 'settings', 'storage', 'system',
                'users', 'workspaces']
 
@@ -50,7 +50,7 @@ def test_audit_object_types_includes_unlisted_prefix_from_log(app, admin, worksp
     assert by_code['newthing'] == 'newthing'
     # 同一首段多条事件只出现一次，且已知清单顺序不变
     assert [row['code'] for row in rows].count('newthing') == 1
-    assert [row['code'] for row in rows][:25] == KNOWN_CODES
+    assert [row['code'] for row in rows][:26] == KNOWN_CODES
 
 
 def test_audit_object_types_requires_admin(app, admin):

@@ -41,7 +41,10 @@ def legacy_failure_summary(db, workspace_id, kind=None):
     ordered = sorted(groups.values(), key=lambda group: (-group["count"], group["last_seen_at"] or ""))
     for group in ordered:
         del group["_latest_at"]
-    return {"total_failed": sum(group["count"] for group in ordered), "groups": ordered}
+    # 对照种子里没有 mock 作业，mock 组恒为 None（stage 45-3 同步响应形状），
+    # real_failed 与 total_failed 相等（stage 47-5 同步响应形状）。
+    total = sum(group["count"] for group in ordered)
+    return {"total_failed": total, "real_failed": total, "groups": ordered, "mock_group": None}
 
 
 def legacy_failure_detail(db, job):

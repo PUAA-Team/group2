@@ -1,24 +1,34 @@
-import { errorMessage } from "./api.js?v=stage30-5";
-import { QUOTAS, options } from "./components.js?v=stage30-5";
-import { addExamples, CSV_TEMPLATE, JSONL_TEMPLATE } from "./examples.js?v=stage30-5";
-import { computeAction, saveCompute } from "./compute.js?v=stage30-5";
-import { workflowAction, saveWorkflow, workflowModelChanged, workflowOutputModeChanged } from "./workflows.js?v=stage30-5";
-import { pageAction, pageChanged, syncImport } from "./page-events.js?v=stage30-5";
-import { captureDraft, ensureDraft, persistTraining } from "./training-wizard.js?v=stage30-5";
-import { persistImport } from "./dataset-import.js?v=stage30-5";
-import { administrationAction, saveAdministration } from "./administration.js?v=stage30-5";
-import { captureAnnotation, dataAction, saveAnnotation, saveDataWorkflow, syncProcessing } from "./data-actions.js?v=stage30-5";
-import { assistantAction, saveAssistant } from "./assistant.js?v=stage30-5";
-import { governanceAction, saveGovernance } from './governance.js?v=stage30-5';
-import { parameterTemplateAction, saveParameterTemplate } from './parameter-templates.js?v=stage30-5';
-import { projectAction, saveProject } from './projects.js?v=stage30-5';
-import { keyAction, saveKey } from './key-management.js?v=stage30-5';
-import { queryAction, saveQuery } from './query-controls.js?v=stage30-5';
-import { syncResourceNodes } from './resource-options.js?v=stage30-5';
+import { errorMessage } from "./api.js?v=stage58-1";
+import { rememberFocus } from "./focus-restore.js?v=stage58-1";
+import { QUOTAS, options } from "./components.js?v=stage58-1";
+import { addExamples, CSV_TEMPLATE, JSONL_TEMPLATE } from "./examples.js?v=stage58-1";
+import { computeAction, saveCompute } from "./compute.js?v=stage58-1";
+import { workflowAction, saveWorkflow, workflowModelChanged, workflowOutputModeChanged } from "./workflows.js?v=stage58-1";
+import { pageAction, pageChanged, syncImport } from "./page-events.js?v=stage58-1";
+import { captureDraft, ensureDraft, persistTraining, validateParamValue } from "./training-wizard.js?v=stage58-1";
+import { persistImport } from "./dataset-import.js?v=stage58-1";
+import { administrationAction, saveAdministration } from "./administration.js?v=stage58-1";
+import { captureAnnotation, dataAction, saveAnnotation, saveDataWorkflow, syncProcessing } from "./data-actions.js?v=stage58-1";
+import { assistantAction, saveAssistant } from "./assistant.js?v=stage58-1";
+import { governanceAction, saveGovernance } from './governance.js?v=stage58-1';
+import { parameterTemplateAction, saveParameterTemplate } from './parameter-templates.js?v=stage58-1';
+import { projectAction, saveProject } from './projects.js?v=stage58-1';
+import { keyAction, saveKey } from './key-management.js?v=stage58-1';
+import { queryAction, saveQuery } from './query-controls.js?v=stage58-1';
+import { syncMockNodeHint, syncResourceNodes } from './resource-options.js?v=stage58-1';
 
 function showError(selector, error) {
   const target = document.querySelector(selector);
   if (target) { target.textContent = typeof error === "string" ? error : errorMessage(error); target.hidden = false; target.scrollIntoView({ block: "nearest" }); }
+}
+// 自定义数值输入框输入过程实时校验的 inline 提示（stage 53-4）：只改提示
+// 元素的显隐与文案，不导航、不改 URL、不动输入框里的值；提示元素不存在
+// 时静默跳过；空值不提示（清空由防抖分支按回落默认处理，不提示）。
+function syncInlineHint(selector, message) {
+  const hint = document.querySelector(selector);
+  if (!hint) return;
+  hint.textContent = message || "";
+  hint.hidden = !message;
 }
 function policy(form) {
   return { allow_actions: form.getAll("allow_actions"), deny_actions: form.getAll("deny_actions"), quota: Object.fromEntries(
@@ -81,6 +91,20 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
     ["transfer-owner", deps => deps.openModal("transfer-owner", deps.ctx.data.members.data.find(item => item.user_id === deps.id))],
     ["toggle-user", deps => deps.openModal("toggle-user", deps.ctx.data.data.find(item => item.id === deps.id))],
     ["page", deps => changedQuery({ page: Number(deps.id) })],
+    ["audit-page", deps => {
+      // 审计列表游标翻页（stage 31-2，29-5 残留）：上一页栈只记在内存里
+      // （ctx.auditCursors）；下一页把当前页游标入栈（第 1 页入 null），上一页
+      // 出栈；栈空时回到第 1 页（不带游标）。筛选/搜索会把 page 置 1 并清空栈，
+      // 陈旧游标不会带进新筛选的请求。
+      const stack = deps.ctx.auditCursors || (deps.ctx.auditCursors = []);
+      if (deps.id === "prev") {
+        const cursor = stack.pop();
+        changedQuery(cursor ? { cursor, page: Math.max(1, deps.ctx.page - 1) } : { cursor: "", page: 1 });
+      } else {
+        stack.push(deps.ctx.page > 1 ? deps.ctx.params.get("cursor") || null : null);
+        changedQuery({ cursor: deps.id, page: deps.ctx.page + 1 });
+      }
+    }],
     ["clear-search", () => changedQuery({ page: 1, q: "" })],
     ["template", deps => template(deps.id)],
     ["select-workspace", deps => { deps.ctx.ui.workspaceId = deps.id; deps.persist(); deps.navigate("/home"); }],
@@ -114,18 +138,14 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
       const custom = document.querySelector("[data-grace-days-custom]");
       if (event.target.value === "custom") { if (custom) { custom.hidden = false; custom.focus(); } return; }
       if (custom) custom.hidden = true;
+      syncInlineHint("[data-grace-days-hint]", "");
       changedQuery({ grace_days: event.target.value, page: 1 });
     }
-    if (event.target.matches("[data-grace-days-custom]")) {
-      // 自定义天数输入（stage 30-2）：0–365 的整数才生效并写 URL 刷新；
-      // 非法值提示并回落默认 7 天（删 URL 参数，后端默认 7 天）。
-      const value = String(event.target.value ?? "").trim();
-      if (/^\d+$/.test(value) && Number(value) <= 365) { changedQuery({ grace_days: value, page: 1 }); return; }
-      toast("请输入 0–365 的整数天数，已恢复默认宽限期（7 天）");
-      changedQuery({ grace_days: "", page: 1 });
-    }
     if (event.target.matches("[data-job-model]")) workflowModelChanged(event.target.form, ctx);
-    if (event.target.matches("[data-resource-kind]")) syncResourceNodes(event.target, ctx.data.nodes || []);
+    if (event.target.matches("[data-resource-kind]")) { syncResourceNodes(event.target, ctx.data.nodes || []); syncMockNodeHint(event.target.form, ctx.data.nodes || []); }
+    // 演示节点提示联动（stage 51-3）：改选节点或设备种类时刷新提示显隐；
+    // 设备变化还会重建节点下拉，提示同样要跟着刷新。
+    if (event.target.matches('[name="node_id"]')) syncMockNodeHint(event.target.form, ctx.data.nodes || []);
     if (event.target.matches("[data-inference-mode]")) workflowOutputModeChanged(event.target.form);
     if (event.target.matches("[data-enroll-platform]")) {
       const form = event.target.form, mode = event.target.value;
@@ -143,8 +163,14 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
       document.querySelector('[name="trainer_id"]').innerHTML = options(ctx.templates.filter(item => item.task_type === event.target.value).map(item => [item.id, item.name]));
     }
     if (event.target.matches("[data-batch-limit]")) {
-      // 存储对账确认清理的批大小联动（stage 29-4）：分批提示按所选批大小
-      // 更新文案，孤儿数不超过所选批大小时隐藏提示。
+      // 存储对账确认清理的批大小联动（stage 29-4，32-4 改下拉 + 自定义
+      // 输入）：选“自定义数量”时只展开输入框并聚焦，不改提示；选预设时
+      // 隐藏输入框，分批提示按所选批大小更新文案，孤儿数不超过所选批大小
+      // 时隐藏提示。
+      const custom = document.querySelector("[data-batch-limit-custom]");
+      if (event.target.value === "custom") { if (custom) { custom.hidden = false; custom.focus(); } return; }
+      if (custom) custom.hidden = true;
+      syncInlineHint("[data-batch-limit-hint]", "");
       const notice = document.querySelector("[data-batch-notice]");
       if (notice) {
         const limit = Number(event.target.value);
@@ -154,7 +180,120 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
     }
   });
 
-  document.addEventListener("input", event => captureAnnotation(event.target, ctx));
+  // 会话页用户搜索框实时搜索（stage 31-4，27-2 残留）：输入后 300ms 防抖
+  // 再写 URL 刷新，输入过程中不发请求；该输入框不再挂 data-query-filter，
+  // change 事件（回车/失焦）不再触发它，避免与防抖重复导航。
+  let liveFilterTimer = null;
+  let graceDaysTimer = null;
+  let batchLimitTimer = null;
+  document.addEventListener("input", event => {
+    captureAnnotation(event.target, ctx);
+    if (event.target.matches("[data-grace-days-custom]")) {
+      // 宽限期自定义天数实时校验（stage 32-2，30-2/31-4 残留；39-3 清空
+      // 回落默认）：输入后 300ms 防抖再校验并写 URL，输入过程中不发请求；
+      // change 事件不再处理它，避免回车/失焦时与防抖重复导航；清空输入时
+      // 写回默认宽限期（7 天，删 grace_days 参数）并刷新列表，不再停在空
+      // 值按旧宽限期展示；清空是主动操作，不提示。
+      clearTimeout(graceDaysTimer);
+      const target = event.target;
+      // 输入过程实时校验（stage 53-4）：输入时即时给 inline 提示，不导航、
+      // 不改 URL、不冲掉输入中的值；防抖后仍按原口径写 URL 或回落默认。
+      const immediate = String(target.value ?? "").trim();
+      syncInlineHint("[data-grace-days-hint]", immediate === "" || (/^\d+$/.test(immediate) && Number(immediate) <= 365) ? "" : "请输入 0–365 的整数天数");
+      graceDaysTimer = setTimeout(() => {
+        const value = String(target.value ?? "").trim();
+        if (value === "") {
+          // 清空回落默认（stage 39-3；40-2）：导航后自定义输入框已隐藏，
+          // 焦点交回宽限期下拉（与批大小清空时焦点交回下拉同一口径），
+          // 不再记自定义输入框（恢复时按 hidden 丢弃，焦点自然丢失）。
+          const select = document.querySelector("[data-grace-days-select]");
+          if (select) rememberFocus(ctx, "[data-grace-days-select]", select);
+          changedQuery({ grace_days: "", page: 1 });
+          return;
+        }
+        if (/^\d+$/.test(value) && Number(value) <= 365) {
+          // 导航后恢复焦点与光标（stage 39-2）：先记下目标再改 URL。
+          rememberFocus(ctx, "[data-grace-days-custom]", target);
+          changedQuery({ grace_days: value, page: 1 });
+          return;
+        }
+        // 非法值回落默认（stage 40-2，39-3 残留）：与清空分支同一口径，
+        // 焦点交回宽限期下拉，不再记已隐藏的自定义输入框。
+        toast("请输入 0–365 的整数天数，已恢复默认宽限期（7 天）");
+        const select = document.querySelector("[data-grace-days-select]");
+        if (select) rememberFocus(ctx, "[data-grace-days-select]", select);
+        changedQuery({ grace_days: "", page: 1 });
+      }, 300);
+      return;
+    }
+    if (event.target.matches("[data-batch-limit-custom]")) {
+      // 批大小自定义数量实时校验（stage 32-4，29-4 残留；与 32-2 的宽限期
+      // 自定义同一模式；39-3 清空回落默认）：输入后 300ms 防抖再校验并
+      // 更新分批提示，输入过程中不发请求；change 事件不处理它，避免回车/
+      // 失焦时重复动作；清空输入时写回默认批大小 100（下拉选回 100、输入
+      // 框清空隐藏、提示按 100 更新、焦点交回下拉），不再停在空值按旧批
+      // 大小展示；清空是主动操作，不提示；非法值提示并回落默认 100（下拉
+      // 选回 100、输入框清空隐藏，提示按 100 更新）。
+      clearTimeout(batchLimitTimer);
+      const target = event.target;
+      // 输入过程实时校验（stage 53-4，与宽限期自定义同一口径）：输入时即时
+      // 给 inline 提示，不导航、不改 URL、不冲掉输入中的值；防抖后仍按原
+      // 口径更新分批提示或回落默认。
+      const immediate = String(target.value ?? "").trim();
+      syncInlineHint("[data-batch-limit-hint]", immediate === "" || (/^\d+$/.test(immediate) && Number(immediate) >= 1 && Number(immediate) <= 1000) ? "" : "请输入 1–1000 的整数批大小");
+      batchLimitTimer = setTimeout(() => {
+        const value = String(target.value ?? "").trim();
+        if (value === "") {
+          const notice = document.querySelector("[data-batch-notice]");
+          const select = document.querySelector("[data-batch-limit]");
+          const orphanCount = Number(select?.dataset.orphanCount || 0);
+          if (select) { select.value = "100"; select.focus?.({ preventScroll: true }); }
+          target.value = ""; target.hidden = true;
+          syncInlineHint("[data-batch-limit-hint]", "");
+          if (notice) {
+            notice.hidden = orphanCount <= 100;
+            notice.textContent = "孤儿文件较多，本次最多清理前 100 个，清理后可继续下一批。";
+          }
+          return;
+        }
+        const notice = document.querySelector("[data-batch-notice]");
+        const select = document.querySelector("[data-batch-limit]");
+        const orphanCount = Number(select?.dataset.orphanCount || 0);
+        if (/^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= 1000) {
+          if (notice) {
+            const limit = Number(value);
+            notice.hidden = orphanCount <= limit;
+            notice.textContent = `孤儿文件较多，本次最多清理前 ${limit} 个，清理后可继续下一批。`;
+          }
+          return;
+        }
+        toast("请输入 1–1000 的整数批大小，已恢复默认批大小（100 个）");
+        if (select) { select.value = "100"; select.focus?.({ preventScroll: true }); }
+        target.value = ""; target.hidden = true;
+        syncInlineHint("[data-batch-limit-hint]", "");
+        if (notice) {
+          notice.hidden = orphanCount <= 100;
+          notice.textContent = "孤儿文件较多，本次最多清理前 100 个，清理后可继续下一批。";
+        }
+      }, 300);
+      return;
+    }
+    if (event.target.matches("[data-param-range]")) {
+      // 训练向导数值参数输入过程实时校验（stage 56-3，53-4 口径收口）：
+      // 输入时即时给输入框旁的 inline 提示，不导航、不改值、不触发重渲染；
+      // 空值不提示，提交时仍走 wizard-next 的 form.reportValidity() 原生校验。
+      syncInlineHint(`[data-param-hint="${event.target.dataset.paramRange}"]`, validateParamValue(event.target.dataset.paramRange, event.target.value));
+      return;
+    }
+    if (!event.target.matches("[data-live-filter]")) return;
+    clearTimeout(liveFilterTimer);
+    const target = event.target;
+    liveFilterTimer = setTimeout(() => {
+      // 导航后恢复焦点与光标（stage 39-2）：先记下目标再改 URL。
+      rememberFocus(ctx, `[data-live-filter="${target.dataset.liveFilter}"]`, target);
+      changedQuery({ [target.dataset.liveFilter]: target.value, page: 1 });
+    }, 300);
+  });
 
   document.addEventListener("submit", async event => {
     const form = event.target.closest("[data-form]");
@@ -176,7 +315,10 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
     }
     if (["setup", "register", "reset-password"].includes(type) && data.get("password") !== data.get("confirm")) { showError("[data-auth-error]", "两次输入的密码不一致"); return; }
     busy = true;
-    const submit = event.submitter || form.querySelector('[type="submit"]'); submit.disabled = true; const caption = submit.textContent; submit.textContent = "正在保存…";
+    // 提交加载态（56-4）：禁用按钮并换成“正在保存…”；文案用 innerHTML
+    // 存取，按钮里的箭头图标在失败恢复后仍在（此前用 textContent 存取，
+    // 恢复时图标会被永久抹掉，直到整页重渲染）。
+    const submit = event.submitter || form.querySelector('[type="submit"]'); submit.disabled = true; const caption = submit.innerHTML; submit.innerHTML = "正在保存…";
     try {
       if (type === "annotation-result") {
         await saveAnnotation(api, ctx, form, event.submitter?.value === "submit");
@@ -250,7 +392,7 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
       if (type === "dataset-import") ctx.importDraft.error = errorMessage(error);
       showError(type === "dialog" ? "[data-modal-error]" : type === "annotation-result" ? "[data-annotation-error]" : type === "training-wizard" ? "[data-wizard-error]" : type === "dataset-import" ? "[data-import-error]" : "[data-auth-error]", error);
     }
-    finally { busy = false; if (submit.isConnected) { submit.disabled = false; submit.textContent = caption; } }
+    finally { busy = false; if (submit.isConnected) { submit.disabled = false; submit.innerHTML = caption; } }
   });
 
   document.addEventListener("keydown", event => {

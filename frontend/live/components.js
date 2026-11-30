@@ -1,5 +1,8 @@
-import { ADMIN_NAV, badge, card, escapeHtml as e, icon, NAV_GROUPS, pageHeader } from "./ui/ui.js?v=stage30-5";
+import { ADMIN_NAV, badge, card, escapeHtml as e, icon, NAV_GROUPS, pageHeader } from "./ui/ui.js?v=stage58-1";
 export { badge, card, e, icon, pageHeader };
+// Stage 56-1 设计基座：共享组件（页面头 / 统计卡片行 / 区块卡片 / 元数据网格）统一经此 re-export，
+// 各页面仍从 ../components.js 导入，导入路径不变。
+export { dsMetaGrid, dsNodeCard, dsPageHeader, sectionCard, statStrip } from "./ui/components.js?v=stage58-1";
 export const pageTitle = path => [...NAV_GROUPS.flatMap(group => group.children), ...ADMIN_NAV].find(([, href]) => path === href || path.startsWith(`${href}/`))?.[0] || "工作空间";
 
 export const TASKS = { text_classification: "文本分类", image_classification: "图像分类", llm_sft: "指令微调" };
@@ -90,20 +93,63 @@ export const graceDaysCustomValue = (graceDays, fallback = "") => {
 export const graceDaysFilter = (graceDays, fallback = "") => {
   const selected = graceDaysSelected(graceDays, fallback);
   const custom = graceDaysCustomValue(graceDays, fallback);
-  return `<span class="grace-days-filter"><select class="select filter-select" data-grace-days-select aria-label="过期宽限期">${options([["", "默认宽限期（7 天）"], ["0", "无宽限期（0 天）"], ["30", "宽限期 30 天"], ["custom", "自定义天数…"]], selected)}</select><input class="input grace-days-custom" type="number" min="0" max="365" step="1" inputmode="numeric" data-grace-days-custom aria-label="自定义宽限期天数" placeholder="输入 0–365 天" value="${e(custom)}" ${selected === "custom" ? "" : "hidden"} /></span>`;
+  return `<span class="grace-days-filter"><select class="select filter-select" data-grace-days-select aria-label="过期宽限期">${options([["", "默认宽限期（7 天）"], ["0", "无宽限期（0 天）"], ["30", "宽限期 30 天"], ["custom", "自定义天数…"]], selected)}</select><input class="input grace-days-custom" type="number" min="0" max="365" step="1" inputmode="numeric" data-grace-days-custom aria-label="自定义宽限期天数" placeholder="输入 0–365 天" value="${e(custom)}" ${selected === "custom" ? "" : "hidden"} /><span class="field-hint" data-grace-days-hint hidden></span></span>`;
+};
+// 存储对账批大小解析（stage 32-4，29-4 残留）：预设 50/100/200 直接用，
+// 1–1000 的非预设整数走自定义输入，其余（缺失/非法）回落默认 100。
+const resolveBatchLimit = batchLimit => {
+  const value = Number(batchLimit);
+  return Number.isInteger(value) && value >= 1 && value <= 1000 ? value : null;
+};
+// 批大小选择器回显（stage 32-4）：预设值选中对应档，非预设有效值选中
+// “自定义数量”，缺失/非法回落默认 100。
+export const batchLimitSelected = batchLimit => {
+  const value = resolveBatchLimit(batchLimit);
+  if (value === null || value === 100) return "100";
+  if (value === 50 || value === 200) return String(value);
+  return "custom";
+};
+// 自定义批大小输入框的回显值（stage 32-4）：仅当有效批大小为非预设值时
+// 返回该数量，其余情况返回空字符串（输入框隐藏或为空）。
+export const batchLimitCustomValue = batchLimit => {
+  const value = resolveBatchLimit(batchLimit);
+  if (value === null || value === 50 || value === 100 || value === 200) return "";
+  return String(value);
+};
+// 批大小选择控件（stage 32-4，29-4 残留）：三档预设下拉 + 自定义数量
+// 输入框（1–1000，后端 limit 上限）；输入框仅在选中“自定义数量”时显示，
+// 值由 batchLimitCustomValue 回显；分批提示联动见 events.js。
+export const batchLimitField = (batchLimit, orphanCount = 0) => {
+  const selected = batchLimitSelected(batchLimit);
+  const custom = batchLimitCustomValue(batchLimit);
+  return `<div class="field"><label for="live-batch_limit">每批清理数量</label><span class="batch-limit-filter"><select id="live-batch_limit" class="select" name="batch_limit" data-batch-limit data-orphan-count="${e(orphanCount)}">${options([["50", "50 个"], ["100", "100 个"], ["200", "200 个"], ["custom", "自定义数量…"]], selected)}</select><input class="input batch-limit-custom" type="number" min="1" max="1000" step="1" inputmode="numeric" name="batch_limit_custom" data-batch-limit-custom aria-label="自定义每批清理数量" placeholder="输入 1–1000 个" value="${e(custom)}" ${selected === "custom" ? "" : "hidden"} /><span class="field-hint" data-batch-limit-hint hidden></span></span></div>`;
 };
 export const taskOptions = selected => options(Object.entries(TASKS), selected);
 export const input = (label, name, value = "", attrs = "") => `<div class="field"><label for="live-${e(name)}">${e(label)}</label><input id="live-${e(name)}" class="input" name="${e(name)}" value="${e(value)}" ${attrs} /></div>`;
 export const select = (label, name, content, attrs = "") => `<div class="field"><label for="live-${e(name)}">${e(label)}</label><select id="live-${e(name)}" class="select" name="${e(name)}" ${attrs}>${content}</select></div>`;
 export const description = value => `<div class="field"><label for="live-description">说明</label><textarea id="live-description" class="textarea" name="description" rows="3" maxlength="2000">${e(value || "")}</textarea></div>`;
 export function table(headings, rows, empty = "暂无记录") {
-  return rows.length ? card(`<div class="table-scroll"><table class="table"><thead><tr>${headings.map(head => `<th>${e(head)}</th>`).join("")}</tr></thead><tbody>${rows.map(cells => `<tr>${cells.map(cell => `<td>${cellHtml(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`, "live-table")
+  return rows.length ? card(tableBare(headings, rows), "live-table")
     : `<div class="empty-state"><div class="empty-icon">${icon("data", 24)}</div><h3>${e(empty)}</h3></div>`;
+}
+// 无框表格体（56-3）：只输出 .table-scroll 包裹的 <table>，不套 .card 外框，
+// 供 sectionCard 内的表格使用，避免卡片嵌套卡片；空态仍走 table() 的口径，
+// 调用方自行在无行时渲染空态。table() 内部复用同一实现，输出逐字不变。
+export function tableBare(headings, rows) {
+  return `<div class="table-scroll"><table class="table"><thead><tr>${headings.map(head => `<th>${e(head)}</th>`).join("")}</tr></thead><tbody>${rows.map(cells => `<tr>${cells.map(cell => `<td>${cellHtml(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
 export function pager(pagination, unit = "条") {
   if (!pagination) return "";
   const { total, page, page_size: size } = pagination;
   return `<div class="live-pager"><span>共 ${total} ${e(unit)}</span>${btn("上一页", "page", page - 1, "secondary", page <= 1)}<span>${page} / ${Math.max(1, Math.ceil(total / size))}</span>${btn("下一页", "page", page + 1, "secondary", page * size >= total)}</div>`;
+}
+// 游标翻页器（stage 31-2，审计列表）：不含 total——游标分页不做全量计数；
+// 只显示当前页码与每页条数，下一页按钮的 data-id 即后端返回的不透明游标，
+// 上一页走内存里的游标栈（events.js 的 audit-page 处理），无总页数概念。
+export function cursorPager(pagination) {
+  if (!pagination) return "";
+  const { page, page_size: size, next_cursor: next, has_more: more } = pagination;
+  return `<div class="live-pager"><span>每页 ${size} 条</span>${btn("上一页", "audit-page", "prev", "secondary", page <= 1)}<span>第 ${page} 页</span>${btn("下一页", "audit-page", next || "", "secondary", !more)}</div>`;
 }
 export function toolbar(q = "", extra = "", placeholder = "搜索名称或账号") {
   return `<div class="toolbar"><form class="toolbar-left live-search" data-form="search"><div class="search-field">${icon("search", 16)}<input class="input" name="q" type="search" maxlength="100" aria-label="${e(placeholder)}" placeholder="${e(placeholder)}" value="${e(q)}" /></div><button class="btn btn-secondary" type="submit">搜索</button>${q ? btn("清空", "clear-search") : ""}</form><div class="heading-actions">${extra}${btn("刷新", "refresh")}</div></div>`;

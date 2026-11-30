@@ -44,14 +44,14 @@ def _with_stage(exc, stage="delete"):
     (_db_error(OperationalError, "could not connect to server: Connection refused"),
      "SWEEP_DB_CONN_REFUSED"),
     (_db_error(OperationalError, "no route to host"), "SWEEP_DB_CONN_REFUSED"),
-    # 连接超时：消息关键字（连接超时/语句超时）。
+    # 连接超时：消息关键字（34-5：连接超时与语句超时分记，旧 SWEEP_DB_TIMEOUT 已拆分）。
     (_db_error(OperationalError, "connection to server failed: timeout expired"),
-     "SWEEP_DB_TIMEOUT"),
+     "SWEEP_DB_CONN_TIMEOUT"),
     (_db_error(OperationalError, "canceling statement due to statement timeout"),
-     "SWEEP_DB_TIMEOUT"),
-    # 仅凭错误码区分：消息无关键字时，SQLSTATE 57014（查询取消/语句超时）仍判超时。
+     "SWEEP_DB_STMT_TIMEOUT"),
+    # 仅凭错误码区分：消息无关键字时，SQLSTATE 57014（查询取消/语句超时）仍判语句超时。
     (OperationalError("SELECT 1", None, _PgError("ERROR", sqlstate="57014")),
-     "SWEEP_DB_TIMEOUT"),
+     "SWEEP_DB_STMT_TIMEOUT"),
     # pgcode 路径不破坏关键字判定：08001 + 拒绝消息仍为连接被拒。
     (OperationalError("SELECT 1", None, _PgError("connection refused", pgcode="08001")),
      "SWEEP_DB_CONN_REFUSED"),

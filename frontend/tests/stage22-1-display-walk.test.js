@@ -6,7 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { renderHome, renderPending, renderSpace } from "../live/pages/overview.js";
 import { renderAssets, renderAssetDetail } from "../live/pages/assets.js";
-import { renderUsers, renderAudit } from "../live/pages/admin.js";
+import { renderUsers } from "../live/pages/admin.js";
 import { renderAssetCatalog, renderProjectCatalog } from "../live/catalog.js";
 import { renderTrainingDetail } from "../live/job-detail.js";
 import { renderCompute } from "../live/compute.js";
@@ -169,7 +169,7 @@ test("管理端与弹窗：对抗名称、空统计与全部弹窗种类均可�
   const stats = { ...base, path: "/admin/stats", data: { counts: { users: 1, datasets: 0, models: 0, jobs: 1, active: 0, failed: 0 }, trend: [], states: {}, resources: { storage_bytes: 0, gpu_reserved_seconds: 0, confirmed_assistant_requests: 0, reported_assistant_tokens: null }, failure_stages: {}, workspaces: [{ id: "w1", name: XSS, jobs: 1 }] } };
   check(renderManagement(stats), "管理端统计面板");
   check(renderUsers({ ...base, data: { data: [{ id: "u2", account: XSS, display_name: XSS, is_admin: false, group_id: null, active: true }] } }), "用户管理");
-  check(renderAudit({ ...base, data: { data: [{ id: "e1", action: XSS, actor_name: XSS, created_at: null }] } }), "操作记录");
+  check(renderManagement({ ...base, path: "/admin/audit", data: { data: [{ id: "e1", action: XSS, actor_name: XSS, workspace_name: XSS, target_id: XSS, created_at: null, result: "success", error_code: null, request_id: XSS }], pagination: { total: 1, page: 1, page_size: 20, next_cursor: null, has_more: false } } }), "操作记录");
   check(renderKeys({ ...base, data: { data: [{ id: "k1", name: XSS, job_id: "s1", status: "active", created_at: null, expires_at: "2027-01-01T00:00:00Z", last_called_at: null, recorded_calls: null }], services: [{ id: "s1", name: "服务" }] } }), "密钥管理");
   for (const kind of ["workspace-new", "model-new", "dataset-new", "user-new", "user-edit", "group-new", "group-edit", "member", "toggle-user", "examples", "password-own", "password-reset", "workspace-delete", "user-access", "settings-edit", "connection-edit", "gov-workspace-budget", "gov-review", "gov-archive", "gov-delete", "node-edit", "enroll-new", "assistant-annotation-new"]) {
     const item = { display_name: XSS, name: XSS, account: XSS, access: { actions: ["training.read"], quota: {} }, budget: { usage: { concurrent_jobs: 0, gpu_count: 0, storage_bytes: 0 } }, job: { name: XSS }, node: { name: XSS, last_seen_at: null, enabled: false, active_executions: [] }, execution: { id: "e1", finished_at: null } };

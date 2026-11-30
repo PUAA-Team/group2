@@ -60,7 +60,7 @@ cd frontend/web && npm run build
 | --- | --- | --- |
 | `MT_RUNTIME_DIR` | 运行数据目录（数据库、存储、日志），**必须为绝对路径** | `D:/model-training-demo/backend-runtime`（Windows 历史默认值，Linux 请显式设置） |
 | `MT_DATABASE_URL` | 数据库连接串（未设置时用 `MT_RUNTIME_DIR` 下的 SQLite） | SQLite |
-| `MT_ALLOWED_ORIGINS` | 允许的跨域来源，逗号分隔 | `http://127.0.0.1:8000,http://localhost:8000,http://127.0.0.1:8765,http://localhost:8765` |
+| `MT_ALLOWED_ORIGINS` | 允许的跨域来源，逗号分隔 | `http://127.0.0.1:8000,http://localhost:8000` |
 | `MT_SECURE_COOKIE` | 设为 `1` 时 Cookie 仅 HTTPS | `0` |
 | `MT_CSRF_SECRET` | CSRF 与密码重置码 HMAC 密钥（生产必须设置） | 空 |
 | `MT_ALLOW_BROWSER_SETUP` | 设为 `1` 时允许浏览器端初始化 | `0` |
@@ -109,7 +109,7 @@ cd frontend/web && npm run build
               └──────────────────────────┘
 ```
 
-- `api`（`127.0.0.1:18000` 映射容器内 `8000`）、`operations`、`migrate` 共用控制端镜像（`deploy/server/Dockerfile` 多阶段构建：`node:22-alpine` 编译前端 + Python 运行）；`db` 为 PostgreSQL 17，应用库 `model_platform`。
+- `api`（`127.0.0.1:18000` 映射容器内 `8000`）、`operations`、`migrate` 共用控制端镜像（`deploy/server/Dockerfile` 多阶段构建：`node:22.23.5-alpine` 编译前端 + Python 运行）；`db` 为 PostgreSQL 17，应用库 `model_platform`。
 - `db` / `gateway` 均 `cap_drop: [ALL]` + `no-new-privileges`（按需保留最小能力），网关配置为 `.template` 经 envsubst 渲染。
 - 备份：`deploy/server/backup.sh`（每日 03:00 systemd 定时器，见 `model-platform-backup.service/.timer`），恢复用 `deploy/server/restore.sh`（摘要校验、逐表行数与存储文件数校验，通过后才重启）。证书续期见 `model-platform-certificate.service/.timer`。
 - **部署规则**：生产端口 `5488` 不动；新版本先在本地跑通测试，合并 main 与上线均须逐次确认；Demo 版可用独立端口 `5489`、独立 compose 项目名、独立 runtime 目录与数据库卷，与生产隔离，在服务器上用仓库源码本地 `docker build`（不走 GitHub 镜像）。

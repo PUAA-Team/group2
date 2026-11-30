@@ -2,6 +2,9 @@
 Description=Sweep expired model platform invitations
 Requires=docker.service
 After=docker.service network-online.target
+# 38-5：失败时拉起 OnFailure 兜底单元（主机侧 curl 调 WxPusher 告警），覆盖
+# api 容器未运行时 exec 本身失败、CLI 没跑到的情形（37-4 的 CLI 内告警覆盖不到）。
+OnFailure=model-platform-invite-sweep-failure.service
 
 [Service]
 Type=oneshot
@@ -10,5 +13,9 @@ User=root
 # api 未运行时本次执行失败并由 systemd 记录，需先恢复 api 服务。
 # 26-3：清理默认保留 7 天宽限期（--grace-days 未传时生效），过期超过宽限期才删；
 # 清理失败时 CLI 记一条 invitations.sweep_failed 失败审计并以非零码退出。
+# 37-4：失败时 CLI 另经 WxPusher 告警（原因码与审计同一口径），需在 .env 配
+# MT_SWEEP_ALERT_WXPUSHER_APP_TOKEN 与 MT_SWEEP_ALERT_WXPUSHER_UID，未配不告警；
+# 告警失败不改变退出码。api 容器未运行时 exec 本身失败、CLI 没跑到，本路告警
+# 不覆盖该情形，改由 38-5 的 OnFailure 单元兜底。
 ExecStart=/usr/bin/docker compose --env-file /srv/model-platform/current/deploy/server/.env -f /srv/model-platform/current/deploy/server/compose.yaml exec -T api python -B -m model_platform.cli sweep-expired-invites
 TimeoutStartSec=600

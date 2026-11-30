@@ -56,11 +56,11 @@ def test_failure_summary_error_type_filter(app, admin, workspace):
     # 该类型无失败作业时返回空分组，总数为 0
     summary = data(admin.get(f"/api/v1/workspaces/{workspace}/jobs/failure-summary",
                              params={"error_type": "disk_full"}))
-    assert summary == {"total_failed": 0, "groups": []}
+    assert summary == {"total_failed": 0, "real_failed": 0, "groups": [], "mock_group": None}
     # 与 kind 组合过滤
     summary = data(admin.get(f"/api/v1/workspaces/{workspace}/jobs/failure-summary",
                              params={"kind": "evaluate", "error_type": "out_of_memory"}))
-    assert summary == {"total_failed": 0, "groups": []}
+    assert summary == {"total_failed": 0, "real_failed": 0, "groups": [], "mock_group": None}
     # 未知类型 422
     assert admin.get(f"/api/v1/workspaces/{workspace}/jobs/failure-summary",
                      params={"error_type": "no_such_type"}).status_code == 422

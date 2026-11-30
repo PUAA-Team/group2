@@ -1,0 +1,158 @@
+/* Stage 56-1 设计基座：设计变量（tokens）与共享组件样式。
+   口径：中性克制（Linear / Vercel / GitHub Primer 一类的 muted 配色与留白），
+   不用花哨颜色、不引入新主色；现有深青绿 --blue #276d62 仍为主色。
+   变量只做加法：frontend/styles/base.css 已有的 --bg/--ink/--muted/--subtle/--line/
+   --blue/--blue-dark/--blue-light/--link/--green/--amber/--red 与圆角变量原样保留，
+   本文件只新增灰阶、间距、字号、阴影变量；旧变量名不改、不改值。
+   响应式断点三档：>=1280 / 768-1280 / <768。CSS 变量不能用于 @media 条件，
+   --bp-wide/--bp-mid 仅作口径记录，媒体查询用字面值 1279px/767px。
+   侧边栏与顶栏不动：本文件只作用于主区域（.ds- 前缀组件）。 */
+:root {
+  /* 中性灰阶：以现有 --bg #f4f5f7、--line #e3e5e8、--muted #515862、--ink #252525 为锚点。 */
+  --gray-50: #f8f9fa;
+  --gray-100: #f4f5f7;
+  --gray-200: #eef1f4;
+  --gray-300: #e3e5e8;
+  --gray-400: #c9cdd3;
+  --gray-500: #8a94a0;
+  --gray-600: #737780;
+  --gray-700: #515862;
+  --gray-800: #3a3f47;
+  --gray-900: #252525;
+  /* 主色别名：与 base.css 的 --blue/--blue-dark/--blue-light 同值，组件统一用 --accent。 */
+  --accent: #276d62;
+  --accent-dark: #205b52;
+  --accent-soft: #edf4f1;
+  /* 间距阶梯（4px 基数）。 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 40px;
+  /* 字号阶梯（14px 基线）。 */
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-md: 15px;
+  --text-lg: 16px;
+  --text-xl: 18px;
+  --text-2xl: 22px;
+  --text-stat: 24px;
+  /* 克制阴影：卡片默认无阴影，只用于悬浮与浮层。 */
+  --shadow-sm: 0 1px 2px rgba(37, 37, 37, .06);
+  --shadow-md: 0 4px 12px rgba(37, 37, 37, .08);
+  /* 响应式断点口径记录（仅作记录，不可用于 @media）。 */
+  --bp-wide: 1280px;
+  --bp-mid: 768px;
+}
+/* 共享组件：页面头（标题 + 副标题 + 操作区）。 */
+.ds-page-header{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--space-4);margin-bottom:var(--space-5)}
+.ds-page-head-text{min-width:0}
+.ds-page-header h1{margin:0;font-size:var(--text-2xl)}
+.ds-page-subtitle{margin:4px 0 0;color:var(--muted);font-size:var(--text-base);line-height:1.5;overflow-wrap:anywhere}
+.ds-page-header .heading-actions{flex:none}
+/* 共享组件：统计卡片行。>=1280 五列；768-1280 三列；<768 纵向堆叠。 */
+.ds-stat-strip{grid-template-columns:repeat(5,minmax(0,1fr));display:grid;margin:4px 0 28px;padding:20px 0;background:#fff;border:1px solid var(--line);border-radius:var(--radius-panel)}
+.ds-stat-strip>a{display:flex;flex-direction:column;gap:12px;min-width:0;padding:0 24px;border-right:1px solid var(--line);color:var(--ink)}
+.ds-stat-strip>a:last-child{border:0}
+.ds-stat-strip>a>span{font-size:var(--text-sm);color:var(--muted)}
+.ds-stat-strip strong{font-size:var(--text-stat);font-weight:600;line-height:1.2}
+.ds-stat-strip>a:hover strong{color:var(--link)}
+.ds-stat-strip>a.is-active strong{color:var(--blue)}
+@media(max-width:1279px){.ds-stat-strip{grid-template-columns:repeat(3,minmax(0,1fr));gap:24px 0}.ds-stat-strip>a{padding:0 16px}.ds-stat-strip>a:nth-child(3n){border:0}}
+@media(max-width:767px){.ds-stat-strip{grid-template-columns:1fr;gap:20px 0;padding:20px 0}.ds-stat-strip>a{border:0;gap:10px;padding:0 18px}.ds-stat-strip strong{font-size:21px}.ds-page-header{flex-wrap:wrap}}
+/* 56-2：统计卡片按实际项数定列，宽屏 1–4 项分别占满整行（5 项及以上仍为五列）。
+   中屏档四项改两列（2×2 行尾不再留白，56-1 残留）；两列时第 2/4 项去右边框，
+   第 3 项恢复右边框（与通用三列规则同优先级、后出现者胜）。 */
+.ds-stat-strip--n4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.ds-stat-strip--n3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.ds-stat-strip--n2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.ds-stat-strip--n1{grid-template-columns:repeat(1,minmax(0,1fr))}
+@media(max-width:1279px){.ds-stat-strip--n4{grid-template-columns:repeat(2,minmax(0,1fr))}.ds-stat-strip--n4>a:nth-child(3n){border-right:1px solid var(--line)}.ds-stat-strip--n4>a:nth-child(2n){border:0}.ds-stat-strip--n2{grid-template-columns:repeat(2,minmax(0,1fr))}.ds-stat-strip--n1{grid-template-columns:1fr}}
+/* 共享组件：区块卡片（标题行 + 内容）。复用 base.css 的 .card，只补标题行。 */
+.ds-section-card{padding:var(--space-5);margin-bottom:var(--space-5)}
+/* 56-2：无框区块（标题行 + 自带外框的内容，如 table()），间距与卡片一致。 */
+.ds-section{margin-bottom:var(--space-5)}
+.ds-section-card-head{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);margin-bottom:var(--space-4)}
+.ds-section-card-head h2{margin:0;font-size:var(--text-lg)}
+/* 56-2 总览页：底部双栏（快捷入口 + 近期操作）。宽屏两栏，中屏及以下纵向堆叠。 */
+.ds-home-bottom{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-5)}
+@media(max-width:1279px){.ds-home-bottom{grid-template-columns:1fr}}
+/* 56-2 总览页：快捷入口磁贴（两列网格，窄屏单列）。 */
+.ds-quick-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-3)}
+.ds-quick-tile{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);padding:var(--space-3) var(--space-4);border:1px solid var(--line);border-radius:var(--radius-panel);color:var(--ink)}
+.ds-quick-tile:hover{border-color:var(--accent);color:var(--accent-dark)}
+.ds-quick-tile>span{color:var(--muted)}
+@media(max-width:767px){.ds-quick-grid{grid-template-columns:1fr}}
+/* 56-2 总览页：节点健康摘要行（标签在上、数值在下，窄屏纵向堆叠）。 */
+.ds-node-health{display:flex;gap:var(--space-7);margin:0}
+.ds-node-health>div{display:flex;flex-direction:column;gap:var(--space-1)}
+.ds-node-health dt{color:var(--muted);font-size:var(--text-sm)}
+.ds-node-health dd{margin:0;font-size:var(--text-lg);font-weight:600}
+@media(max-width:767px){.ds-node-health{flex-direction:column;gap:var(--space-4)}}
+/* 56-3 作业详情：元数据网格（标签在上、值在下，值 15px 中等字重）。
+   宽屏四列、中屏两列、窄屏单列；只用 tokens 变量、不引入新色值。 */
+.ds-meta-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--space-4) var(--space-6);margin:0 0 var(--space-5);padding:var(--space-4) var(--space-5);background:#fff;border:1px solid var(--line);border-radius:var(--radius-panel)}
+.ds-meta-grid>div{display:flex;flex-direction:column;gap:var(--space-1);min-width:0}
+.ds-meta-grid dt{color:var(--muted);font-size:var(--text-sm)}
+.ds-meta-grid dd{margin:0;font-size:var(--text-md);font-weight:500;overflow-wrap:anywhere}
+@media(max-width:1279px){.ds-meta-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:767px){.ds-meta-grid{grid-template-columns:1fr}}
+/* 56-3 作业列表：行密度收紧（行高 48px → 44px）与状态列不换行。
+   tokens.css 在 console.css 之前加载，复合选择器保证覆盖旧规则。 */
+.ds-job-list .live-table .table td{height:44px}
+/* 56-3 失败原因分组：仍保留 .console-summary 的外层类名（47-2 测试钉住
+   该结构），但改走横向平铺的分组卡片——每组带边框、圆角与留白，标签、
+   次数、首次出现与最近错误纵向排布；窄屏单列。复合选择器保证覆盖
+   console.css 里 .console-summary 的五列网格规则。 */
+.console-summary.ds-failure-groups{display:flex;flex-wrap:wrap;gap:var(--space-3);margin:0;padding:0;background:none;border:0}
+.console-summary.ds-failure-groups>a{flex:1 1 220px;display:flex;flex-direction:column;gap:var(--space-1);min-width:0;padding:var(--space-3) var(--space-4);border:1px solid var(--line);border-radius:var(--radius-panel);color:var(--ink)}
+.console-summary.ds-failure-groups>a>span{font-size:var(--text-base)}
+.console-summary.ds-failure-groups>a>strong{font-size:var(--text-lg)}
+.console-summary.ds-failure-groups>a>span:nth-child(3){color:var(--muted);font-size:var(--text-sm)}
+.console-summary.ds-failure-groups>a .live-source{color:var(--muted);font-size:var(--text-sm)}
+.console-summary.ds-failure-groups>a:hover{border-color:var(--accent)}
+.console-summary.ds-failure-groups>a.is-active{border-color:var(--accent)}
+.console-summary.ds-failure-groups>a.is-active strong{color:var(--accent-dark)}
+/* 56-3 详情页双栏网格里的 sectionCard 不再另加下边距（网格 gap 已分隔）。 */
+.console-detail-grid .ds-section-card{margin-bottom:0}
+/* 56-5 节点与资源页重做：节点卡片、资源目录表格行密度、筛选行、资产卡片
+   密度与资产详情汇总条；只用 tokens 变量、不引入新色值；侧边栏不动。 */
+/* 节点卡片：标题行（节点名链接 + 状态/演示徽标 + 操作区）+ 元数据网格 +
+   设备卡片；卡内设备网格不再另加下边距，避免卡片底部留白过大。 */
+.ds-node-card{margin-bottom:var(--space-5)}
+.ds-node-card-head{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);margin-bottom:var(--space-4)}
+.ds-node-card-head h2{margin:0;font-size:var(--text-lg);min-width:0;overflow-wrap:anywhere}
+.ds-node-card-head h2 a{color:var(--ink)}
+.ds-node-card-head h2 a:hover{color:var(--link)}
+.ds-node-card-head .badge{margin-left:var(--space-2);vertical-align:middle}
+.ds-node-card .device-cards{margin-bottom:0}
+.ds-node-card .ds-meta-grid{margin-bottom:var(--space-4)}
+.ds-section .device-cards{margin-bottom:0}
+@media(max-width:767px){.ds-node-card-head{flex-wrap:wrap}}
+/* 历史监控图：标题行走 ds-section-card-head 后，沿用旧 .section-heading
+   的上边距口径（live.css 里 .execution-chart .section-heading 的规则
+   不再命中，改由这里补齐）。 */
+.execution-chart .ds-section-card-head{margin-top:0}
+/* 资源目录表格：行密度与作业列表一致（44px），状态列不换行。 */
+.ds-resource-table .table td{height:44px}
+/* 筛选行：搜索框 + 筛选下拉 + 视图切换收进一条白底横条，与下方内容拉开
+   间距；只作用于包了 .ds-filter-bar 的工具栏，不动全站 .toolbar。 */
+.ds-filter-bar{margin-bottom:var(--space-5);padding:var(--space-3) var(--space-4);background:#fff;border:1px solid var(--line);border-radius:var(--radius-panel)}
+.ds-filter-bar .toolbar{margin-bottom:0}
+/* 资产与项目目录卡片：信息密度收紧（内边距 20px → 16px，标题 17px →
+   16px、字段行距 12px → 8px），底部操作条随内边距同步收口；卡片
+   顶部标签行改为横向排布可换行。 */
+.catalog-grid.console-catalog .catalog-card{padding:var(--space-4) var(--space-4) 0}
+.catalog-grid.console-catalog .catalog-card h3{font-size:var(--text-lg);margin:var(--space-3) 0}
+.catalog-grid.console-catalog .catalog-card .project-foot{margin:var(--space-4) calc(var(--space-4) * -1) 0;padding:var(--space-3) var(--space-4);min-height:0}
+.catalog-grid.console-catalog .console-card-fields{gap:var(--space-2) var(--space-3)}
+.catalog-grid.console-catalog .catalog-top{display:flex;gap:var(--space-2);flex-wrap:wrap}
+/* 资产详情汇总条：保留 .console-summary-three 结构与三列数字，只补边框
+   与卡片间距，数字由 27px 收至 24px（与 ds-stat-strip 同口径）。 */
+.console-summary.ds-asset-summary{border:1px solid var(--line);border-radius:var(--radius-panel);padding:var(--space-4) 0;margin:4px 0 var(--space-5)}
+.console-summary.ds-asset-summary strong{font-size:var(--text-stat)}
+@media(max-width:700px){.console-summary.ds-asset-summary strong{font-size:21px}}

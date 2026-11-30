@@ -1,5 +1,5 @@
-import { badge, btn, clientAgent, date, e, graceDaysFilter, options, pageHeader, pager, raw, table, tag, toolbar } from "../components.js?v=stage30-5";
-import { formatSize } from "./assets.js?v=stage30-5";
+import { badge, btn, clientAgent, date, e, graceDaysFilter, options, pageHeader, pager, raw, table, tag, toolbar } from "../components.js?v=stage58-1";
+import { formatSize } from "./assets.js?v=stage58-1";
 
 export function renderUsers(ctx) {
   const groups = ctx.tab === "groups";
@@ -52,12 +52,29 @@ export function renderSessions(ctx) {
   const selected = ctx.selectedSessionUser;
   const shown = [...(ctx.sessionUsers || [])];
   if (selected && !shown.some(user => user.id === selected.id)) shown.unshift(selected);
-  const filters = `<input class="input" data-query-filter="user_q" aria-label="搜索用户" placeholder="输入账号或姓名筛选用户" value="${e(user_q)}"/>` +
+  const filters = `<input class="input" data-live-filter="user_q" aria-label="搜索用户" placeholder="输入账号或姓名筛选用户" value="${e(user_q)}"/>` +
     `<select class="select filter-select" data-query-filter="user_id" aria-label="用户筛选">${options([["", "全部用户"], ...shown.map(user => [user.id, `${user.display_name}（${user.account}）`])], selectedId)}</select>` +
     ((ctx.sessionUsersTotal || 0) > (ctx.sessionUsers || []).length ? `<span class="secondary">仅显示前 ${(ctx.sessionUsers || []).length} 个匹配用户，继续输入可缩小范围</span>` : "");
   return pageHeader("会话管理", "", btn("刷新", "refresh")) + stats + toolbar(ctx.q, filters, "搜索用户账号或姓名") +
     table(["用户", "登录时间", "最后活跃", "过期时间", "客户端", "状态", "操作"], rows, filtered ? "没有符合筛选条件的会话" : "暂无在线会话") + pager(ctx.data.pagination);
 }
+
+// 最近一次清理失败记录 → 对账页的 ctx.storageFailed（stage 32-5，31-3 残留）：
+// 失败清单持久化在 storage.reconcile 审计事件详情里，对账页进页时经
+// latest-failures 接口读回；无记录、最近一次清理无失败且剩余数为 0、或
+// 空间不符时返回 null；失败与跳过清单均为空、但核对后的剩余数仍大于 0
+// 时仍返回记录（stage 40-3，34-2 残留），供对账页单独展示剩余数提示；
+// 只认同一空间的记录。
+export const storageFailedFromLatest = (record, workspaceId) => {
+  if (!record || record.workspace_id !== workspaceId) return null;
+  const failed = Array.isArray(record.failed) ? record.failed : [];
+  const skipped = Array.isArray(record.skipped_failed) ? record.skipped_failed : [];
+  const remaining = record.remaining_orphan_count || 0;
+  if (!failed.length && !skipped.length && remaining <= 0) return null;
+  return { workspace_id: workspaceId, failed, skipped_failed: skipped,
+    deleted_count: record.deleted_count || 0,
+    remaining_orphan_count: remaining };
+};
 
 export function renderStorageReconcile(ctx) {
   // 存储对账管理页（stage 25-5，24-1 残留）：管理端调用已有
@@ -69,31 +86,55 @@ export function renderStorageReconcile(ctx) {
   const result = ctx.storageReconcile || null;
   if (!spaces.length) return pageHeader("存储对账", "", btn("刷新", "refresh")) + '<div class="empty-state">暂无工作空间</div>';
   const filters = `<select class="select filter-select" data-query-filter="workspace" aria-label="工作空间选择">${options(spaces.map(space => [space.id, space.name]), selectedId)}</select>`;
-  const stats = result ? `<section class="live-stat-strip">${[["孤儿文件", String(result.orphan_count)], ["孤儿占用空间", formatSize(result.orphan_size_bytes)], ["缺失记账", String(result.missing_count)], ["跳过暂存文件", String((result.skipped || []).length)]].map(([label, value]) => `<div><span>${label}</span><strong>${e(value)}</strong></div>`).join("")}</section>` : "";
+  // 跳过暂存数（stage 36-3）：后端只返回前 100 条 skipped 清单并另附
+  // skipped_count 全量总数，统计条与提示都读总数；旧响应无该字段时回落列表长度。
+  const skippedCount = result.skipped_count ?? (result.skipped || []).length;
+  const missing = result ? (result.missing || []) : [];
+  // 缺失记账数（stage 37-1）：后端只返回前 100 条 missing 清单并另附
+  // missing_count 全量总数，统计条与提示都读总数；旧响应无该字段时回落列表长度。
+  const missingCount = result ? (result.missing_count ?? missing.length) : 0;
+  const stats = result ? `<section class="live-stat-strip">${[["孤儿文件", String(result.orphan_count)], ["孤儿占用空间", formatSize(result.orphan_size_bytes)], ["缺失记账", String(missingCount)], ["跳过暂存文件", String(skippedCount)]].map(([label, value]) => `<div><span>${label}</span><strong>${e(value)}</strong></div>`).join("")}</section>` : "";
   if (!result) return pageHeader("存储对账", "", btn("刷新", "refresh")) + `<div class="toolbar">${filters}</div>` + '<div class="empty-state">正在对账…</div>';
   // 孤儿列表分页（stage 28-4）：后端已按每页 100 条返回当前页，
   // 本页直接渲染；翻页走通用 pager（page 参数即孤儿页码）。
   const shown = result.orphans || [];
   const orphanRows = shown.map(item => [raw(`<span class="live-source" title="${e(item.storage_key)}">${e(item.storage_key)}</span>`), formatSize(item.size_bytes)]);
   const orphanPager = result.orphan_count > 0 ? pager({ total: result.orphan_count, page: ctx.page || 1, page_size: 100 }, "个") : "";
-  const missing = result.missing || [];
   const missingSection = missing.length ? `<div class="section-heading"><h2>缺失记账（仅报告，不处理）</h2></div>` +
     table(["记账文件"], missing.slice(0, 20).map(key => [raw(`<span class="live-source" title="${e(key)}">${e(key)}</span>`)]), "暂无缺失记账") +
-    (missing.length > 20 ? `<div class="notice">仅显示前 20 条，共 ${missing.length} 条。</div>` : "") : "";
-  const skippedNote = (result.skipped || []).length ? `<div class="notice">进行中的上传暂存文件 ${result.skipped.length} 个，已跳过（不清理）；中断上传残留仍由工作空间删除兜底清理。</div>` : "";
+    (missingCount > 20 ? `<div class="notice">仅显示前 20 条，共 ${missingCount} 条。</div>` : "") : "";
+  const skippedNote = skippedCount ? `<div class="notice">进行中的上传暂存文件 ${skippedCount} 个，已跳过（不清理）；中断上传残留仍由工作空间删除兜底清理。</div>` : "";
+  // 上次清理失败（stage 31-3，28-4 残留）：失败清单附异常类型与原因摘要，
+  // 与提示里的“本次失败 N 个”区分；跳过的失败文件单列说明，重复清理
+  // 默认不再重试；只认同一空间的上次结果，换空间后不显示。
+  // stage 34-2：分区下方附上次清理结束时的剩余孤儿数（latest-failures
+  // 返回的 remaining_orphan_count 已按磁盘现状核对，见 33-2 残留）。
+  const failedInfo = ctx.storageFailed?.workspace_id === selectedId && (ctx.storageFailed.failed || []).length
+    ? `<div class="section-heading"><h2>上次清理失败（原因附后）</h2></div>` +
+      table(["文件", "失败原因"], ctx.storageFailed.failed.map(failedItem => [raw(`<span class="live-source" title="${e(failedItem.storage_key)}">${e(failedItem.storage_key)}</span>`), `${failedItem.error_type || "—"}${failedItem.reason ? `：${failedItem.reason}` : ""}`]), "暂无失败文件") +
+      ((ctx.storageFailed.skipped_failed || []).length ? `<div class="notice">已跳过上次失败的 ${ctx.storageFailed.skipped_failed.length} 个文件，重复清理时默认不再重试；取消勾选可重新尝试。</div>` : "") +
+      ((ctx.storageFailed.remaining_orphan_count || 0) > 0 ? `<div class="notice">上次清理结束时仍剩余 ${ctx.storageFailed.remaining_orphan_count} 个孤儿文件（已按磁盘现状核对）。</div>` : "")
+    : "";
+  // stage 40-3（34-2 残留）：失败清单为空时不渲染“上次清理失败”分区，
+  // 但核对后的剩余数仍大于 0 时单独展示一行剩余数提示（失败文件经其他
+  // 路径被删后分区消失，剩余数也不应跟着消失）；剩余数为 0 时不显示。
+  const remainingOnly = ctx.storageFailed?.workspace_id === selectedId
+    && !(ctx.storageFailed.failed || []).length
+    && (ctx.storageFailed.remaining_orphan_count || 0) > 0
+    ? `<div class="notice">上次清理结束时仍剩余 ${ctx.storageFailed.remaining_orphan_count} 个孤儿文件（已按磁盘现状核对）。</div>`
+    : "";
+  // stage 41-2（40-3 残留）：失败清单为空时不渲染“上次清理失败”分区，
+  // 但跳过清单非空时单独展示一行跳过说明（失败文件经其他路径被删后
+  // 分区消失，跳过说明也不应跟着消失）；失败仍在时跳过说明仍在分区
+  // 内展示、不重复。确认清理弹窗的跳过选项仍只读 failed 列表。
+  const skippedOnly = ctx.storageFailed?.workspace_id === selectedId
+    && !(ctx.storageFailed.failed || []).length
+    && (ctx.storageFailed.skipped_failed || []).length
+    ? `<div class="notice">已跳过上次失败的 ${ctx.storageFailed.skipped_failed.length} 个文件，重复清理时默认不再重试；取消勾选可重新尝试。</div>`
+    : "";
   const cleanup = result.orphan_count > 0 ? btn("确认清理", "admin-reconcile-storage", selectedId, "primary") : "";
   return pageHeader("存储对账", "", btn("刷新", "refresh")) + `<div class="toolbar">${filters}</div>` + stats +
     `<div class="section-heading"><h2>孤儿文件${selected ? ` · ${e(selected.name)}` : ""}</h2>${cleanup}</div>` +
-    table(["文件", "大小"], orphanRows, "暂无孤儿文件") + orphanPager + missingSection + skippedNote;
+    table(["文件", "大小"], orphanRows, "暂无孤儿文件") + orphanPager + missingSection + skippedNote + failedInfo + remainingOnly + skippedOnly;
 }
 
-const actions = {
-  "workspaces.create": "创建空间", "members.update": "调整空间成员", "models.create": "登记模型", "models.update": "修改模型",
-  "model_versions.create": "登记模型版本", "datasets.create": "登记数据集", "datasets.update": "修改数据集", "dataset_versions.create": "导入数据版本",
-};
-export function renderAudit(ctx) {
-  return pageHeader("操作记录", "", btn("刷新", "refresh")) + table(["时间", "操作", "操作者", "目标", "结果"], (ctx.data.data || []).map(item => [
-    date(item.created_at), actions[item.action] || item.action, item.actor_id === ctx.session.user.id ? ctx.session.user.display_name : item.actor_id,
-    raw(`<span class="live-source" title="${e(item.target_id)}">${e(item.target_id)}</span>`), raw(badge(item.result === "success" ? "已保存" : "失败")),
-  ]), "暂无操作记录") + pager(ctx.data.pagination);
-}

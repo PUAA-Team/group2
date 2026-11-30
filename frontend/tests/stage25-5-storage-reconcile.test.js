@@ -96,5 +96,5 @@ test("清理有单个文件失败时提示如实报失败数", async () => {
   const api = { async request() { return { data: { deleted_count: 1, failed: [{ storage_key: "ws_1/bad.bin", reason: "权限不足" }] } }; } };
   const checked = new FormData(); checked.set("confirm_reconcile", "on");
   const result = await saveAdministration(api, { kind: "storage-reconcile-confirm", item: { workspace_id: "ws_1" } }, checked, ctx);
-  assert.equal(result.toast, "已清理 1 个孤儿文件，1 个失败");
+  assert.equal(result.toast, "已清理 1 个孤儿文件，1 个失败（原因见下方）");
 });

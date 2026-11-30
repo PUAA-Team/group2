@@ -22,7 +22,7 @@ from ..services.compute import get_visible_node
 from ..services.execution_reviews import reconcile, review_view
 from ..services.monitoring import history
 from ..services.resource_policies import device_policy, save_device_policy
-from ..services.storage_reconciliation import reconcile_workspace_storage
+from ..services.storage_reconciliation import latest_reconcile_failures, reconcile_workspace_storage
 from .deps import Actor, Db
 
 router = APIRouter(prefix='/api/v1', tags=['资源治理与归档'])
@@ -173,7 +173,19 @@ def storage_reconcile(workspace_id: str, payload: StorageReconcileInput, request
     # dry_run=false 时删除孤儿文件并记审计；缺失记账只报告不删行。
     # 阶段 28-4：预览按 limit/offset 分页（默认每页 100），清理按批次
     # 只删前 limit 个孤儿并返回剩余数。
+    # 阶段 31-3：清理可传 skip_keys 跳过上次失败的文件（默认由前端勾选），
+    # 失败清单附异常类型与原因摘要。
     require_admin(db, actor, 'resources.manage')
     return response(request, reconcile_workspace_storage(
         db, request.app.state.settings, actor, workspace_id, dry_run=payload.dry_run,
-        limit=payload.limit, offset=payload.offset))
+        limit=payload.limit, offset=payload.offset, skip_keys=payload.skip_keys))
+
+
+@router.get('/admin/workspaces/{workspace_id}/storage/reconcile/latest-failures')
+def storage_reconcile_latest_failures(workspace_id: str, request: Request, actor: Actor, db: Db):
+    # 阶段 32-5：读回最近一次清理的失败清单（31-3 残留）。失败清单持久化
+    # 在 storage.reconcile 审计事件详情里，对账页进页即读回展示，刷新后
+    # 仍可见；无记录或最近一次清理无失败时返回空清单。
+    # 阶段 33-2：读回时按磁盘现状核对，已不在磁盘的失败文件不再返回。
+    require_admin(db, actor, 'resources.manage')
+    return response(request, latest_reconcile_failures(db, request.app.state.settings, workspace_id))

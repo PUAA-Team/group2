@@ -90,7 +90,7 @@ def test_failure_summary_kind_filter(app, admin, workspace):
 
 def test_failure_summary_empty_workspace(app, admin, workspace):
     summary = data(admin.get(f"/api/v1/workspaces/{workspace}/jobs/failure-summary"))
-    assert summary == {"total_failed": 0, "groups": []}
+    assert summary == {"total_failed": 0, "real_failed": 0, "groups": [], "mock_group": None}
 
 
 def test_failure_detail_on_job_view(app, admin, workspace):

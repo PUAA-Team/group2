@@ -75,19 +75,23 @@ def is_known_error_type(error_type):
     return isinstance(error_type, str) and error_type in KNOWN_ERROR_TYPES
 
 
-def failure_code_prefilter(error_type):
-    """failure_type 的 SQL 预筛条件：排除 failure_code 已明确映射到其他错误类型
-    的作业。failure_code 在分类口径里优先级最高，这类作业不可能再归为目标类型；
-    无 failure_code 或 code 未知的作业仍保留候选，由 Python 侧按固定口径精筛
-    （stage/错误文本/空错误兜底），所以预筛结果与精筛结果一致，只是少加载行。
-    返回 SQLAlchemy 条件；无可排除的 code 时返回 None。
-    30-1 起生产路径（列表 failure_type、聚合 error_type、单条摘要）已改走
-    完整 SQL 分类，本函数仅作已测试的通用预筛工具保留（26-4 测试仍钉住其口径）。"""
-    other_codes = [code for code, (code_type, _) in CODE_TYPES.items() if code_type != error_type]
-    if not other_codes:
-        return None
-    code = Job.result["failure_code"].as_string()
-    return or_(code.is_(None), ~code.in_(other_codes))
+def mock_condition(mock):
+    """按 ``result.mock`` 筛选作业的 SQL 条件（stage 45-2）。
+
+    ``mock=True`` 只取演示作业（``result.mock`` 为真）；``mock=False`` 只取
+    非演示作业——无 ``mock`` 标记、``result`` 为空或为 NULL 的作业都算非演示。
+    JSON 布尔经 ``as_boolean()`` 取值：SQLite 编译为
+    ``CAST(JSON_EXTRACT(result, '$.mock') AS BOOLEAN)``，PostgreSQL 编译为
+    ``CAST(result ->> 'mock' AS BOOLEAN)``，双口径已核对。"""
+    flag = Job.result["mock"].as_boolean()
+    return flag == True if mock else (flag == False) | flag.is_(None)
+
+
+# mock 失败作业单独分组的伪类型与中文标签（stage 45-3）：不是真实错误类型，
+# 只在 failure_summary 的响应里以 mock_group 出现，分组条点击进
+# mock=true 的失败筛选；与 45-1 作业详情页的“演示数据”徽标同一文案。
+MOCK_GROUP_TYPE = "mock"
+MOCK_GROUP_LABEL = "演示数据"
 
 
 # SQL 的 trim() 只认显式给出的空白字符：这里列出 Python str.strip() 会去掉
@@ -214,36 +218,42 @@ def _group_add(groups, code, label, created_at, job_id, job_name, error, count=1
 
 
 def _grouped_failed_jobs_query(workspace_id, kind=None):
-    """无类型失败聚合的取数查询（stage 30-4）：按完整 SQL 分类表达式分桶
-    （``PARTITION BY classify_failure_sql()``），每组只取最新一行，并附带组
-    内计数与首次出现时间（窗口函数，与 30-1 的 ``_typed_failed_jobs_query``
-    同一模式）。替代 28-3 的两路做法（已知 code 分桶聚合 + 无码/未知码行
-    Python 分类合并），code/stage/文本/空错误/未分类五路口径都在数据库里
-    一次算清，不再加载全行到 Python 侧分类。kind 给定时只取该任务类型。
-    SQLite 与 PostgreSQL 均支持窗口函数与 CASE 分桶。"""
+    """无类型失败聚合的取数查询（stage 30-4，45-3 增加 mock 分桶）：按完整
+    SQL 分类表达式与 ``result.mock`` 分桶（``PARTITION BY (分类, is_mock)``），
+    每组只取最新一行，并附带组内计数与首次出现时间（窗口函数，与 30-1 的
+    ``_typed_failed_jobs_query`` 同一模式）。替代 28-3 的两路做法（已知 code
+    分桶聚合 + 无码/未知码行 Python 分类合并），code/stage/文本/空错误/未分
+    类五路口径都在数据库里一次算清，不再加载全行到 Python 侧分类。kind 给
+    定时只取该任务类型。SQLite 与 PostgreSQL 均支持窗口函数与 CASE 分桶。
+    ``is_mock`` 列供调用方把演示作业并入单独的 mock 组。"""
     error_type = classify_failure_sql()
+    is_mock = mock_condition(True)
     conditions = [Job.workspace_id == workspace_id, Job.status == "failed"]
     if kind:
         conditions.append(Job.kind == kind)
     ranked = select(
         Job.id, Job.name, Job.created_at, Job.error, error_type.label("error_type"),
-        func.count().over(partition_by=error_type).label("type_count"),
-        func.min(Job.created_at).over(partition_by=error_type).label("type_first"),
+        is_mock.label("is_mock"),
+        func.count().over(partition_by=[error_type, is_mock]).label("type_count"),
+        func.min(Job.created_at).over(partition_by=[error_type, is_mock]).label("type_first"),
         func.row_number().over(
-            partition_by=error_type,
+            partition_by=[error_type, is_mock],
             order_by=[Job.created_at.desc(), Job.id.desc()]).label("rn"),
     ).where(*conditions).subquery()
     return select(ranked).where(ranked.c.rn == 1)
 
 
-def _typed_failed_jobs_query(workspace_id, error_type, kind=None):
+def _typed_failed_jobs_query(workspace_id, error_type, kind=None, mock=None):
     """按完整 SQL 分类取某一错误类型的失败作业（stage 30-1）：分类直接在数据库
     里按固定口径算（classify_failure_sql() == error_type），每组只取最新一行，
     并附带组内计数与首次出现时间（窗口函数，与 _grouped_failed_jobs_query
     同一模式）。
-    kind 给定时只取该任务类型的失败作业。"""
+    kind 给定时只取该任务类型的失败作业。mock 给定时只取演示/非演示作业
+    （stage 45-3），不给时不过滤。"""
     conditions = [Job.workspace_id == workspace_id, Job.status == "failed",
                   classify_failure_sql() == error_type]
+    if mock is not None:
+        conditions.append(mock_condition(mock))
     if kind:
         conditions.append(Job.kind == kind)
     ranked = select(
@@ -265,26 +275,53 @@ def failure_summary(db, workspace_id, kind=None, error_type=None):
     不带 ``error_type`` 时同样改走完整 SQL 分类分桶（stage 30-4）：按分类表达
     式分桶的窗口查询一次取数，每组只取最新一行，附带组内计数与首次出现时间，
     不再分已知 code 分桶与无码/未知码 Python 分类两路合并。
+
+    mock 失败作业单独成组（stage 45-3）：真实分组的计数不含 mock 作业，mock
+    作业按同一口径并入一个 ``mock_group``（与 ``groups`` 里的组同一形状，
+    ``error_type`` 为 ``"mock"``、标签为“演示数据”），无 mock 失败作业时为
+    None；``total_failed`` 计全部失败作业（真实分组计数 + mock 组计数），与
+    分组条上展示的组数之和一致；``real_failed`` 只计真实失败作业（真实分组
+    计数之和），无 mock 失败作业时等于 ``total_failed``。单条作业
+    ``failure_detail`` 不变。
     """
     groups = {}
+    mock_groups = {}
     if error_type:
         # 按完整 SQL 分类取该类型失败作业（stage 30-1）：分类直接在数据库里按
         # 固定口径算，不再先按 failure_code 预筛再逐行精筛；窗口函数一次取数
         # 即得组内计数、首次出现时间与最新一条作业，与旧口径一致。
-        for row in db.execute(_typed_failed_jobs_query(workspace_id, error_type, kind)).mappings().all():
+        # mock 拆分：真实组与 mock 组各走一次同口径查询（stage 45-3）。
+        for row in db.execute(_typed_failed_jobs_query(workspace_id, error_type, kind, mock=False)).mappings().all():
             _group_add(groups, error_type, ERROR_TYPE_LABELS[error_type], row["created_at"],
+                       row["id"], row["name"], row["error"],
+                       count=row["type_count"], first_at=row["type_first"])
+        for row in db.execute(_typed_failed_jobs_query(workspace_id, error_type, kind, mock=True)).mappings().all():
+            _group_add(mock_groups, MOCK_GROUP_TYPE, MOCK_GROUP_LABEL, row["created_at"],
                        row["id"], row["name"], row["error"],
                        count=row["type_count"], first_at=row["type_first"])
     else:
         # 无类型聚合：按完整 SQL 分类分桶一次取数（stage 30-4），每组只取最新
         # 一行，附带组内计数与首次出现时间；五路口径都在数据库里算清。
+        # 分桶已按 (分类, is_mock) 拆开（stage 45-3），演示行并入单独的 mock 组。
         for row in db.execute(_grouped_failed_jobs_query(workspace_id, kind)).mappings().all():
-            _group_add(groups, row["error_type"], ERROR_TYPE_LABELS[row["error_type"]],
-                       row["created_at"], row["id"], row["name"], row["error"],
-                       count=row["type_count"], first_at=row["type_first"])
+            if row["is_mock"]:
+                _group_add(mock_groups, MOCK_GROUP_TYPE, MOCK_GROUP_LABEL,
+                           row["created_at"], row["id"], row["name"], row["error"],
+                           count=row["type_count"], first_at=row["type_first"])
+            else:
+                _group_add(groups, row["error_type"], ERROR_TYPE_LABELS[row["error_type"]],
+                           row["created_at"], row["id"], row["name"], row["error"],
+                           count=row["type_count"], first_at=row["type_first"])
     ordered = sorted(groups.values(), key=lambda group: (-group["count"], group["last_seen_at"] or ""))
     for group in ordered:
         del group["_first_at"]
         del group["_latest_at"]
         del group["_latest_id"]
-    return {"total_failed": sum(group["count"] for group in ordered), "groups": ordered}
+    mock_group = next(iter(mock_groups.values()), None)
+    if mock_group is not None:
+        del mock_group["_first_at"]
+        del mock_group["_latest_at"]
+        del mock_group["_latest_id"]
+    total = sum(group["count"] for group in ordered) + (mock_group["count"] if mock_group else 0)
+    real = sum(group["count"] for group in ordered)
+    return {"total_failed": total, "real_failed": real, "groups": ordered, "mock_group": mock_group}

@@ -15,6 +15,7 @@ from .errors import Problem
 from .models import User
 from .schemas import UserCreate
 from .services.identity import initialize_admin
+from .services.sweep_alert import send_sweep_failure_alert
 from .services.workspace_invites import (
     DEFAULT_INVITE_SWEEP_GRACE_DAYS, classify_sweep_failure, record_sweep_failure,
     sweep_expired_invites)
@@ -43,6 +44,8 @@ def sweep_expired_invites_command(settings, grace_days=DEFAULT_INVITE_SWEEP_GRAC
     # 26-3：grace_days 透传（默认 7 天宽限期）；清理失败时记一条失败审计
     # （invitations.sweep_failed，独立会话写库、最佳努力），向 stderr 输出
     # 错误 JSON 并以非零码退出，systemd 定时器据此记录失败。
+    # 37-4：失败时另经 WxPusher 告警（需 .env 配 MT_SWEEP_ALERT_WXPUSHER_*，
+    # 未配不告警；告警失败不改变退出码）。
     if grace_days is None:
         grace_days = DEFAULT_INVITE_SWEEP_GRACE_DAYS
     engine = make_engine(settings.db_url)
@@ -65,6 +68,14 @@ def sweep_expired_invites_command(settings, grace_days=DEFAULT_INVITE_SWEEP_GRAC
                 except Exception as error:
                     logging.getLogger("model_platform").warning(
                         "sweep_failure_audit_unavailable type=%s", type(error).__name__)
+                # 37-4：定时器失败经 WxPusher 告警（原因码与审计同一口径）；
+                # 告警只读失败记录、不另写审计，未配 appToken/UID 时不发；
+                # 告警本身失败只记日志，绝不改变清理的退出码。
+                try:
+                    send_sweep_failure_alert(settings, code, str(exc)[:200])
+                except Exception as error:
+                    logging.getLogger("model_platform").warning(
+                        "sweep_failure_alert_failed type=%s", type(error).__name__)
                 print(json.dumps({"error": code, "type": type(exc).__name__,
                                   "message": str(exc)[:200]}, ensure_ascii=False), file=sys.stderr)
                 raise SystemExit(1) from None

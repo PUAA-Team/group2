@@ -31,6 +31,17 @@ services:
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
     security_opt: [no-new-privileges:true]
+    # 只读根文件系统（stage 39-5）：官方 postgres 入口
+    # docker_create_db_directories() 需建 /run/postgresql（Unix socket 与
+    # 锁文件，mkdir 失败时入口静默吞掉、随后 postmaster 因无 socket 目录
+    # 起不来）；数据目录是卷、WAL 目录未配，故只挂这一个 tmpfs。
+    # initdb 与运行期临时文件都在数据目录（卷）里，/tmp 与 /var/log 无写。
+    # 显式大小（stage 40-4）：socket 与锁文件实测 8K，16m 是 2000 倍余量；
+    # 不设时 Docker 默认取容器内存 50%（本机无 mem_limit，即宿主内存 3.5G
+    # 的一半约 1.8G），失控写入会吃掉宿主内存，显式上限把最坏情况封顶。
+    read_only: true
+    tmpfs:
+      - /run/postgresql:size=16m
     environment:
       POSTGRES_USER: postgres
       POSTGRES_DB: postgres
@@ -89,6 +100,26 @@ services:
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
     security_opt: [no-new-privileges:true]
+    # 只读根文件系统（stage 39-5）：官方 nginx 入口
+    # 20-envsubst-on-templates.sh 把模板渲染写到 /etc/nginx/conf.d（不可写
+    # 时只记错、不渲染，网关会静默跑上默认配置）；nginx 编译参数 pid 与
+    # lock 在 /run/nginx.pid 与 /run/nginx.lock，5 处临时路径均在
+    # /var/cache/nginx 下，启动时 ngx_create_paths 需建目录；日志经镜像软链
+    # 到 stdout/stderr（模板 access_log off），无需写 /var/log/nginx。
+    # 30-tune 脚本无 autotune 环境变量时直接退出，不写 nginx.conf。
+    # 显式大小（stage 40-4）：/run 与 /etc/nginx/conf.d 只放 pid/lock 与一份
+    # 渲染后的配置，实测各 12K，16m 是 1000 倍以上余量；/var/cache/nginx
+    # 实测 24K（仅 5 个临时目录本身），当前两处模板均为 proxy_request_buffering
+    # off + proxy_buffering off，代理过程不落临时文件，256m 仍留出 3 个并发
+    # 65m 请求体临时文件（client_max_body_size 65m）的余量；四处上限合计
+    # 304m，不到宿主内存 3.5G 的 10%。注意耦合：若将来重新打开 proxy_buffering，
+    # 须先把 proxy_max_temp_file_size（默认 1024m）压到 256m 以下或同步调大
+    # 本挂载，否则单个大文件下载就会写爆 tmpfs。
+    read_only: true
+    tmpfs:
+      - /run:size=16m
+      - /var/cache/nginx:size=256m
+      - /etc/nginx/conf.d:size=16m
     ports:
       - "${PUBLIC_BIND_ADDRESS:-0.0.0.0}:${PUBLIC_PORT:-5488}:8080"
     environment:
@@ -104,7 +135,11 @@ services:
     healthcheck:
       # 经网关本身探测 /readyz：网关能反代才算健康；无服务依赖网关，
       # api 异常时只影响网关自身的健康状态，不会级联停掉其他服务。
-      test: ["CMD", "wget", "-q", "-T", "5", "-O", "/dev/null", "http://127.0.0.1:8080/readyz"]
+      # 生产入口是 HTTPS（nginx-https.conf.template 里 listen 8080 ssl），
+      # 明文探针打到 TLS 端口固定返回 400，健康检查自部署起一直失败；
+      # 证书签发前 / 纯 HTTP 部署仍用明文模板，故先走 HTTPS、失败再走
+      # HTTP 兜底（自签证书用 --no-check-certificate，不校验）。
+      test: ["CMD-SHELL", "wget -q -T 5 --no-check-certificate -O /dev/null https://127.0.0.1:8080/readyz || wget -q -T 5 -O /dev/null http://127.0.0.1:8080/readyz"]
       interval: 10s
       timeout: 5s
       retries: 12

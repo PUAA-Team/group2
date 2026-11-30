@@ -15,10 +15,10 @@ from pydantic import Field
 from ..services.common import audit, commit, find_asset, page_data, revision_update, search_query, serialize
 from ..services.dataset_files import controlled_path
 from ..services.jobs import TERMINAL, action_for, create_job, get_job, inputs, job_view, stop_job, submit_job, update_job_priority
-from ..services.job_failures import classify_failure_sql, failure_summary, is_known_error_type
+from ..services.job_failures import classify_failure_sql, failure_summary, is_known_error_type, mock_condition
 from ..services.presets import seed_presets
 from ..services.inference_contracts import inference_suggestion
-from ..services.console import job_summary
+from ..services.console import job_summaries
 from .deps import Actor, Db, Expected, Page, PageSize, Search
 
 router = APIRouter(prefix="/api/v1/workspaces/{workspace_id}", tags=["训练与执行"])
@@ -69,7 +69,7 @@ def new_project(workspace_id: str, payload: ProjectInput, request: Request, acto
 def jobs(workspace_id: str, request: Request, actor: Actor, db: Db, kind: Literal["train", "evaluate", "service"] = "train", page: Page = 1, page_size: PageSize = 20, q: Search = "", project_id: str | None = None,
          status: Literal["draft", "queued", "preparing", "running", "ready", "stopping", "stopped", "cancelled", "succeeded", "failed"] | None = None,
          device_kind: Literal["cpu", "cuda"] | None = None, task_type: TaskType | None = None, sort: Literal["newest", "oldest"] = "newest",
-         failure_type: str | None = None):
+         failure_type: str | None = None, mock: bool | None = None):
     workspace_access(db, actor, workspace_id, action_for(kind))
     if failure_type is not None and not is_known_error_type(failure_type):
         raise Problem(422, "VALIDATION_ERROR", "未知的失败原因类型")
@@ -83,6 +83,8 @@ def jobs(workspace_id: str, request: Request, actor: Actor, db: Db, kind: Litera
             return response(request, [], pagination={"page": page, "page_size": page_size, "total": 0})
         query = select(Job).where(Job.workspace_id == workspace_id, Job.kind == kind, Job.status == "failed",
                                   classify_failure_sql() == failure_type)
+        if mock is not None:
+            query = query.where(mock_condition(mock))
         if project_id:
             query = query.where(Job.project_id == project_id)
         if device_kind:
@@ -93,9 +95,11 @@ def jobs(workspace_id: str, request: Request, actor: Actor, db: Db, kind: Litera
         total = db.scalar(select(func.count()).select_from(query.subquery()))
         order = [Job.created_at.desc(), Job.id.desc()] if sort == "newest" else [Job.created_at.asc(), Job.id.asc()]
         jobs_page = db.scalars(query.order_by(*order).offset((page - 1) * page_size).limit(page_size)).all()
-        return response(request, [job_summary(db, job) for job in jobs_page],
+        return response(request, job_summaries(db, jobs_page),
                         pagination={"page": page, "page_size": page_size, "total": total})
     query = select(Job).where(Job.workspace_id == workspace_id, Job.kind == kind)
+    if mock is not None:
+        query = query.where(mock_condition(mock))
     if project_id:
         query = query.where(Job.project_id == project_id)
     if status:
@@ -106,7 +110,7 @@ def jobs(workspace_id: str, request: Request, actor: Actor, db: Db, kind: Litera
         query = query.join(ModelVersion, ModelVersion.id == Job.model_version_id).join(ModelAsset, ModelAsset.id == ModelVersion.model_id).where(ModelAsset.task_type == task_type)
     query = query.order_by(Job.created_at.desc() if sort == "newest" else Job.created_at.asc())
     data, pagination = page_data(db, search_query(query, q, Job.name), page, page_size)
-    return response(request, [job_summary(db, db.get(Job, row["id"])) for row in data], pagination=pagination)
+    return response(request, job_summaries(db, [db.get(Job, row["id"]) for row in data]), pagination=pagination)
 
 
 @router.post("/jobs", status_code=201)

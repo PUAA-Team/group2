@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderManagement } from "../live/administration.js";
 import { renderKeys } from "../live/key-management.js";
-import { renderUsers, renderAudit } from "../live/pages/admin.js";
+import { renderUsers } from "../live/pages/admin.js";
 import { renderHome, renderSpace } from "../live/pages/overview.js";
 import { renderAssistant } from "../live/assistant.js";
 import { renderCompute } from "../live/compute.js";
@@ -79,7 +79,6 @@ test("审计日志：空态与筛选空态区分，目标与请求编号悬停�
   assert.ok(withRow.includes("创建空间"), "操作应显示中文标签");
   assert.ok(withRow.includes(`title="${"w".repeat(60)}"`), "超长目标应悬停查看全文");
   assert.ok(withRow.includes("req-abc123"), "请求编号应展示");
-  assert.ok(check(renderAudit({ ...base, data: { data: [], pagination } }), "审计旧入口空").includes("暂无操作记录"), "旧审计入口空态也应区分");
 });
 
 test("API 密钥：统计条按状态计数，标识与未关联服务省略悬停查看", () => {

@@ -1,20 +1,21 @@
-import { shell } from "./ui/ui.js?v=stage30-5";
-import { installStatusTooltip } from "./ui/status-tooltip.js?v=stage30-5";
-import { ApiClient, errorMessage } from "./api.js?v=stage30-5";
-import { btn, applyProgressWidths, options, pageHeader, pageTitle, workspaceRequired } from "./components.js?v=stage30-5";
-import { renderDialog } from "./dialogs.js?v=stage30-5";
-import { loadPreferences, savePreferences } from "./preferences.js?v=stage30-5";
-import { renderAuth } from "./pages/auth.js?v=stage30-5";
-import { renderAssets, renderAssetDetail } from "./pages/assets.js?v=stage30-5";
-import { renderAudit, renderSessions, renderStorageReconcile, renderUsers } from "./pages/admin.js?v=stage30-5";
-import { renderHome, renderPending, renderSpace } from "./pages/overview.js?v=stage30-5";
-import { installEvents } from "./events.js?v=stage30-5";
-import { isComputePage, loadCompute, renderCompute } from "./compute.js?v=stage30-5";
-import { isWorkflowPage, loadWorkflow, renderWorkflow } from "./workflows.js?v=stage30-5";
-import { renderDatasetImport } from "./dataset-import.js?v=stage30-5";
-import { isManagementPage, loadManagement, renderManagement } from "./administration.js?v=stage30-5";
-import { isDataPage, loadDataWorkflow, renderDataWorkflow } from "./data-workflows.js?v=stage30-5";
-import { isAssistantPage, loadAssistant, renderAssistant } from "./assistant.js?v=stage30-5";
+import { shell } from "./ui/ui.js?v=stage58-1";
+import { installStatusTooltip } from "./ui/status-tooltip.js?v=stage58-1";
+import { ApiClient, errorMessage } from "./api.js?v=stage58-1";
+import { btn, applyProgressWidths, options, pageHeader, pageTitle, workspaceRequired } from "./components.js?v=stage58-1";
+import { renderDialog } from "./dialogs.js?v=stage58-1";
+import { loadPreferences, savePreferences } from "./preferences.js?v=stage58-1";
+import { renderAuth } from "./pages/auth.js?v=stage58-1";
+import { renderAssets, renderAssetDetail } from "./pages/assets.js?v=stage58-1";
+import { renderSessions, renderStorageReconcile, renderUsers, storageFailedFromLatest } from "./pages/admin.js?v=stage58-1";
+import { renderHome, renderPending, renderSpace } from "./pages/overview.js?v=stage58-1";
+import { installEvents } from "./events.js?v=stage58-1";
+import { restoreFocus } from "./focus-restore.js?v=stage58-1";
+import { isComputePage, loadCompute, renderCompute } from "./compute.js?v=stage58-1";
+import { isWorkflowPage, loadWorkflow, renderWorkflow } from "./workflows.js?v=stage58-1";
+import { renderDatasetImport } from "./dataset-import.js?v=stage58-1";
+import { isManagementPage, loadManagement, renderManagement } from "./administration.js?v=stage58-1";
+import { isDataPage, loadDataWorkflow, renderDataWorkflow } from "./data-workflows.js?v=stage58-1";
+import { isAssistantPage, loadAssistant, renderAssistant } from "./assistant.js?v=stage58-1";
 import { AUTO_REFRESH_INTERVAL_MS, hasRunningTask } from "./auto-refresh.js";
 
 const root = document.getElementById("app");
@@ -57,8 +58,7 @@ function render() {
   else if (isComputePage(ctx.path)) content = renderCompute(ctx);
   else if (isWorkflowPage(ctx.path)) content = renderWorkflow(ctx);
   else if (isAssistantPage(ctx.path)) content = renderAssistant(ctx);
-  else if (!ctx.workspace && (ctx.kind || ctx.path === "/admin/audit")) content = pageHeader("工作空间") + workspaceRequired(ctx);
-  else if (ctx.path === "/admin/audit") content = renderAudit(ctx);
+  else if (!ctx.workspace && ctx.kind) content = pageHeader("工作空间") + workspaceRequired(ctx);
   else if (ctx.kind) content = ctx.assetId ? renderAssetDetail(ctx.kind, ctx) : renderAssets(ctx.kind, ctx);
   else content = renderPending(ctx.path);
   const workspaceControl = `<select class="select live-workspace-select" data-workspace-select aria-label="当前工作空间">${options(ctx.workspaces.length ? ctx.workspaces.map(space => [space.id, space.name]) : [["", "暂无工作空间"]], ctx.ui.workspaceId)}</select>`;
@@ -72,6 +72,9 @@ function render() {
   root.querySelector("#shell")?.classList.toggle("menu-open", ctx.ui.menuOpen);
   document.body.classList.toggle("modal-open", !!ctx.ui.modal);
   if (ctx.ui.modal) root.querySelector('[role="dialog"] input:not([readonly]),[role="dialog"] select,[role="dialog"] button')?.focus({ preventScroll: true });
+  // 防抖输入框导航后恢复焦点与光标（stage 39-2）：弹窗打开时以弹窗内
+  // 聚焦为准，不恢复页面输入框。
+  if (!ctx.ui.modal) restoreFocus(ctx, root);
   document.title = `${root.querySelector(".page-heading h1")?.textContent || "工作台"} · 模训平台`;
 }
 
@@ -159,10 +162,20 @@ async function load() {
       // 存储对账页（stage 25-5，28-4 改分页加载）：进页即对当前空间
       // dry_run 预览孤儿文件，只读，不删文件、不记审计；孤儿列表按
       // 每页 100 条分页（ctx.page 即孤儿页码），确认清理走二次确认弹窗。
+      // 32-5（31-3 残留）：同时读回最近一次清理的失败清单（持久化在
+      // storage.reconcile 审计事件详情里），刷新后仍展示“上次清理失败”
+      // 分区；读回失败不阻塞预览（失败时当作无记录），无失败时不显示。
       const workspaceId = ctx.workspace?.id || "";
       ctx.storageReconcile = workspaceId
         ? (await api.request(`/admin/workspaces/${encodeURIComponent(workspaceId)}/storage/reconcile`, { method: "POST", body: { dry_run: true, limit: 100, offset: (ctx.page - 1) * 100 }, signal })).data
         : null;
+      ctx.storageFailed = null;
+      if (workspaceId) {
+        try {
+          const latest = (await api.request(`/admin/workspaces/${encodeURIComponent(workspaceId)}/storage/reconcile/latest-failures`, { signal })).data;
+          ctx.storageFailed = storageFailedFromLatest(latest, workspaceId);
+        } catch { ctx.storageFailed = null; }
+      }
     } else if (!ctx.forbidden && ctx.path === "/admin/users") {
       if (session.access.actions.includes("groups.manage")) ctx.groups = await api.all("/admin/groups", signal); else ctx.groups = [];
       if (ctx.tab !== "groups" && session.access.actions.includes("users.manage")) {
@@ -195,16 +208,6 @@ async function load() {
       // 29-1（28-2 残留）：空间邀请列表响应顶层回显当前生效的 grace_days，
       // 存入 ctx 供选择器按接口返回回显，不再只按 URL 参数回显。
       ctx.invitesGraceDays = invites.grace_days;
-    } else if (!ctx.forbidden && ctx.workspace && ctx.path === "/admin/audit") {
-      // 审计对象类型下拉改由后端下发（stage 26-2，24-3 残留）：进页时取
-      // GET /api/v1/admin/audit-object-types，失败时回落到 query-controls.js
-      // 的内置清单，不阻塞审计列表加载。
-      const [audit, objectTypes] = await Promise.all([
-        api.request(`${base}/audit?page=${ctx.page}&page_size=20`, { signal }),
-        api.request("/admin/audit-object-types", { signal }).then(result => result.data).catch(() => null),
-      ]);
-      data = audit;
-      ctx.auditObjectTypes = objectTypes;
     } else if (!ctx.forbidden && ctx.workspace && ["/home", "/admin/stats"].includes(ctx.path)) {
       data = (await api.request(`${base}/overview`, { signal })).data;
     }

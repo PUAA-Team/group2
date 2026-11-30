@@ -2,7 +2,7 @@
 import { computed, watch } from "vue";
 import { btn, pageHeader, workspaceRequired } from "@live/components.js";
 import { renderAssets, renderAssetDetail } from "@live/pages/assets.js";
-import { renderAudit, renderUsers } from "@live/pages/admin.js";
+import { renderUsers } from "@live/pages/admin.js";
 import { renderHome, renderPending, renderSpace } from "@live/pages/overview.js";
 import { isComputePage, renderCompute } from "@live/compute.js";
 import { isWorkflowPage, renderWorkflow } from "@live/workflows.js";
@@ -28,8 +28,7 @@ const pageHtml = computed(() => {
   if (isComputePage(ctx.path)) return renderCompute(ctx);
   if (isWorkflowPage(ctx.path)) return renderWorkflow(ctx);
   if (isAssistantPage(ctx.path)) return renderAssistant(ctx);
-  if (!ctx.workspace && (ctx.kind || ctx.path === "/admin/audit")) return pageHeader("工作空间") + workspaceRequired(ctx);
-  if (ctx.path === "/admin/audit") return renderAudit(ctx);
+  if (!ctx.workspace && ctx.kind) return pageHeader("工作空间") + workspaceRequired(ctx);
   if (ctx.kind) return ctx.assetId ? renderAssetDetail(ctx.kind, ctx) : renderAssets(ctx.kind, ctx);
   return renderPending(ctx.path);
 });

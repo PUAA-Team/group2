@@ -15,7 +15,7 @@ from .common import commit
 from .compute import lock_node
 from .jobs import ACTIVE, action_for, personal_capacity_available
 from .budgets import allocation_allowed, workspace_allocation_allowed
-from .resource_policies import device_allowed, device_fits, node_accepts_tasks, purpose_matches, runtime_fits
+from .resource_policies import device_allowed, device_fits, node_accepts_tasks, node_is_mock, purpose_matches, runtime_fits
 from .asset_lifecycle import ensure_active, lock_active
 
 CLAIM_BATCH = 64
@@ -130,9 +130,14 @@ def claim(db, node, settings, known):
     rows = db.execute(select(ComputeDevice, DevicePolicy.value)
         .outerjoin(DevicePolicy, DevicePolicy.id == ComputeDevice.id)
         .where(ComputeDevice.node_id == node.id, ComputeDevice.present.is_(True),
-               ComputeDevice.reserved_execution_id.is_(None)).order_by(ComputeDevice.id))
+               ComputeDevice.reserved_execution_id.is_(None)).order_by(ComputeDevice.id)).all()
+    # mock 节点只认领显式指定到本节点的 cuda 作业（50-1）：cuda 设备先进入
+    # 候选清单，逐作业再按 job.node_id 把关；未指定节点的真实 cuda 作业
+    # 在选设备时仍被 device_fits 的 cuda_available 门禁拦住，不会静默派给
+    # mock 节点出 mock 结果。
+    mock_node = node_is_mock(node, [item for item, _ in rows])
     devices = [(item, rule or {}) for item, rule in rows if (rule or {}).get("enabled", True)
-               and (item.kind != "cuda" or runtime.get("cuda_available"))]
+               and (item.kind != "cuda" or runtime.get("cuda_available") or mock_node)]
     for job in candidates_for_node(db, node, runtime, devices):
         if not runtime_fits(job, runtime):
             continue
@@ -159,7 +164,8 @@ def claim(db, node, settings, known):
                 ensure_active(db.get(Dataset, data_version.dataset_id))
         except Problem:
             continue
-        device = next((item for item, rule in devices if device_fits(job, item, runtime)
+        device = next((item for item, rule in devices if device_fits(
+            job, item, runtime, mock_cuda_ok=mock_node and job.node_id == node.id)
                        and device_allowed(rule, actor, job.kind)), None)
         if device is None or not personal_capacity_available(db, actor, job.device_kind, job.workspace_id) or not workspace_allocation_allowed(db, job.workspace_id, job.device_kind):
             continue

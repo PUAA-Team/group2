@@ -32,7 +32,10 @@ def legacy_typed_summary(db, workspace_id, error_type, kind=None):
         del group["_first_at"]
         del group["_latest_at"]
         del group["_latest_id"]
-    return {"total_failed": sum(group["count"] for group in ordered), "groups": ordered}
+    # 对照种子里没有 mock 作业，mock 组恒为 None（stage 45-3 同步响应形状），
+    # real_failed 与 total_failed 相等（stage 47-5 同步响应形状）。
+    total = sum(group["count"] for group in ordered)
+    return {"total_failed": total, "real_failed": total, "groups": ordered, "mock_group": None}
 
 
 EXTRA_SEED = SEED + [
@@ -72,10 +75,10 @@ def test_typed_summary_api_groups(app, admin, workspace):
     assert group["latest_error"] == "CUDA out of memory"
     summary = data(admin.get(f"/api/v1/workspaces/{workspace}/jobs/failure-summary",
                              params={"error_type": "timeout"}))
-    assert summary == {"total_failed": 0, "groups": []}
+    assert summary == {"total_failed": 0, "real_failed": 0, "groups": [], "mock_group": None}
     summary = data(admin.get(f"/api/v1/workspaces/{workspace}/jobs/failure-summary",
                              params={"error_type": "out_of_memory", "kind": "evaluate"}))
-    assert summary == {"total_failed": 0, "groups": []}
+    assert summary == {"total_failed": 0, "real_failed": 0, "groups": [], "mock_group": None}
 
 
 def test_failure_detail_first_seen_matches_legacy(app, admin, workspace):

@@ -1,0 +1,15 @@
+[Unit]
+Description=Alert on model platform invite sweep failure
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+# 凭据由部署方配在主机 .env（与清理服务同一文件，见 .env.example 的
+# MT_SWEEP_ALERT_WXPUSHER_* 注释），服务文件只读变量、不写真实值；未配
+# appToken/UID 时脚本静默退出，不告警。脚本经 /bin/sh 调用，不依赖文件本身
+# 的可执行位。OnFailure 单元无需 enable：清理服务失败时 systemd 按
+# OnFailure 指向自动拉起本单元；本单元只在下次部署后生效（需把文件拷到
+# /etc/systemd/system/ 并 daemon-reload）。
+EnvironmentFile=/srv/model-platform/current/deploy/server/.env
+ExecStart=/bin/sh /srv/model-platform/current/deploy/server/sweep-failure-alert.sh

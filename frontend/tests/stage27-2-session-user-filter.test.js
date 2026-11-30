@@ -26,7 +26,7 @@ const ctx = { session: { user: { id: "usr_1", display_name: "管理员", is_admi
 
 test("会话页用户筛选改为输入搜索：搜索框回显输入，下拉只放匹配的第一页用户", () => {
   const html = renderSessions({ ...ctx, params: new URLSearchParams("user_q=member") });
-  assert.ok(html.includes('data-query-filter="user_q"'), "缺用户搜索输入框");
+  assert.ok(html.includes('data-live-filter="user_q"'), "缺用户搜索输入框");
   assert.ok(html.includes('value="member"'), "搜索输入框应回显当前搜索词");
   assert.ok(html.includes('placeholder="输入账号或姓名筛选用户"'));
   assert.ok(html.includes('data-query-filter="user_id"'), "缺用户筛选下拉");

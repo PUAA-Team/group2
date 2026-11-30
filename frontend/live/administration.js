@@ -1,8 +1,8 @@
-import { ACTIONS, badge, btn, can, card, clientAgent, date, e, fieldsInfo, input, link, options, pageHeader, pager, QUOTAS, raw, select, table, tag, TASKS, toolbar } from "./components.js?v=stage30-5";
-import { actionLabel } from "./labels.js?v=stage30-5";
-import { formatSize } from "./pages/assets.js?v=stage30-5";
-import { extraJobView, jobTabs, renderExtraJobs } from './admin-workflows.js?v=stage30-5';
-import { filterControls, auditExport } from './query-controls.js?v=stage30-5';
+import { ACTIONS, badge, batchLimitField, btn, can, card, clientAgent, cursorPager, date, e, fieldsInfo, input, link, options, pageHeader, pager, QUOTAS, raw, select, table, tag, TASKS, toolbar } from "./components.js?v=stage58-1";
+import { actionLabel } from "./labels.js?v=stage58-1";
+import { formatSize } from "./pages/assets.js?v=stage58-1";
+import { extraJobView, jobTabs, renderExtraJobs } from './admin-workflows.js?v=stage58-1';
+import { filterControls, auditExport } from './query-controls.js?v=stage58-1';
 
 const catalogs = { "/admin/data": "datasets", "/admin/models": "models", "/admin/jobs": "jobs", "/admin/audit": "audit" };
 const titles = { datasets: "数据管理", models: "模型管理", jobs: "作业管理", audit: "操作记录" };
@@ -13,8 +13,22 @@ export const isManagementPage = path => !!catalogs[path] || ["/admin/stats", "/a
 const spaceFilter = ctx => `<select class="select filter-select" data-query-filter="space" aria-label="工作空间筛选">${options([["", "全部工作空间"], ...ctx.workspaces.map(item => [item.id, item.name])], ctx.params?.get("space") || "")}</select>`;
 
 export async function loadManagement(api, ctx, signal) {
+  // 审计对象类型下拉改由后端下发（stage 33-1，32-3 残留）：26-2 的后端
+  // 清单此前只在 32-3 已删的死分支里拉取，管理端审计页一直走内置回落；
+  // 本轮在 loadManagement 里接通，live/ 与 web 共用同一处。
+  // 非审计管理页不取该接口，顺带清掉上次审计页留下的旧值。
+  if (catalogs[ctx.path] !== "audit") ctx.auditObjectTypes = null;
   const query = new URLSearchParams({ page: ctx.page || 1, page_size: 20, q: ctx.q || "" });
   for (const key of ["space", "status", "job_kind", 'task_type', 'creator', 'created_from', 'created_to', 'action', 'object_type']) if (ctx.params.get(key)) query.set(key, ctx.params.get(key));
+  // 审计列表改游标分页（stage 31-2，29-5 残留）：游标只在第 2 页及以后随请求带上，
+  // 且只认 URL 的 cursor 参数；回到第 1 页（筛选/搜索都会把 page 置 1）时不带游标、
+  // 清空上一页栈（ctx.auditCursors），从头取数，避免陈旧游标与新筛选条件错位。
+  const auditCursor = catalogs[ctx.path] === "audit" && (ctx.page || 1) > 1 ? ctx.params.get("cursor") || "" : "";
+  if (auditCursor) query.set("cursor", auditCursor);
+  else ctx.auditCursors = [];
+  // 审计页没有游标时按第 1 页取数：page 只作显示页码，避免手动改 URL 的 page
+  // 与实际取到的第 1 页数据错位。
+  if (catalogs[ctx.path] === "audit" && !auditCursor) query.set("page", 1);
   if (extraJobView(ctx)) return api.request(`/admin/workflow-catalog/${ctx.params.get('job_view')}?${query}`, { signal });
   if (ctx.path === "/admin/stats") return (await api.request(`/admin/statistics?${query}`, { signal })).data;
   if (ctx.path === "/admin/settings") {
@@ -25,6 +39,19 @@ export async function loadManagement(api, ctx, signal) {
     ]);
     ctx.groups = groups;
     return { settings: settings.data, connections: connections.data };
+  }
+  if (catalogs[ctx.path] === "audit") {
+    // 进管理端审计页时与列表并行取对象类型清单（stage 33-1，32-3 残留）：
+    // 结果存入 ctx.auditObjectTypes 供筛选弹窗的对象类型下拉使用（见
+    // query-controls.js 的 auditObjectTypes）；接口失败置 null 回落内置
+    // 清单，不阻塞审计列表加载。
+    const [catalog] = await Promise.all([
+      api.request(`/admin/asset-catalog/audit?${query}`, { signal }),
+      api.request("/admin/audit-object-types", { signal })
+        .then(result => { ctx.auditObjectTypes = result.data; })
+        .catch(() => { ctx.auditObjectTypes = null; }),
+    ]);
+    return catalog;
   }
   return api.request(`/admin/asset-catalog/${catalogs[ctx.path]}?${query}`, { signal });
 }
@@ -59,7 +86,7 @@ export function renderManagement(ctx) {
   const jobFilters = kind === "jobs" ? `<select class="select filter-select" data-query-filter="job_kind" aria-label="作业类型">${options([["", "全部类型"], ...Object.entries(kinds)], ctx.params.get("job_kind") || "")}</select><select class="select filter-select" data-query-filter="status" aria-label="作业状态">${options([["", "全部状态"], ...Object.entries(states)], ctx.params.get("status") || "")}</select>` : ['datasets', 'models'].includes(kind) ? `<select class="select filter-select" data-query-filter="status" aria-label="归档状态">${options([['', '全部资产'], ['active', '未归档'], ['archived', '已归档']], ctx.params.get('status') || '')}</select>` : kind === 'audit' ? `<select class="select filter-select" data-query-filter="status" aria-label="操作结果">${options([['', '全部结果'], ['success', '成功'], ['failure', '失败']], ctx.params.get('status') || '')}</select>` : "";
   const heads = kind === "audit" ? ["时间", "操作", "操作者", "工作空间", "目标", "结果", '错误码', '请求编号'] : kind === "jobs" ? ["作业", "类型", "工作空间", "创建人", "状态", "资源", "创建时间", "操作"] : ["名称", "任务", "工作空间", "创建人", "最新版本", ...(kind === "datasets" ? ["样本数"] : ["训练器"]), '状态', '存储', "创建时间"];
   const rows = data.map(item => {
-    if (kind === "audit") return [date(item.created_at), actionLabel(item.action), item.actor_name, item.workspace_name, raw(`<span class="live-source" title="${e(item.target_id)}">${e(item.target_id)}</span>`), raw(badge(item.result === "success" ? "已保存" : "失败")), item.error_code || '—', raw(`<span class="live-source" title="${e(item.request_id || '')}">${e(item.request_id || '—')}</span>`)];
+    if (kind === "audit") return [date(item.created_at), actionLabel(item.action), item.actor_name, item.workspace_name, raw(`<span class="live-source" title="${e(item.target_id)}">${e(item.target_id)}</span>`), raw(badge(item.result === "success" ? "已保存" : item.result === "partial" ? "部分完成" : "失败") + (item.result === "partial" && Number.isInteger(item.exported_rows) ? `（已导出 ${item.exported_rows} 行）` : "")), item.error_code || '—', raw(`<span class="live-source" title="${e(item.request_id || '')}">${e(item.request_id || '—')}</span>`)];
     const href = kind === "jobs" ? `/runs/${item.id}?workspace=${item.workspace_id}` : `/${kind}/${item.id}?workspace=${item.workspace_id}`;
     if (kind === "jobs") {
       const op = ["draft", "queued", "preparing", "running", "ready"].includes(item.status)
@@ -75,7 +102,7 @@ export function renderManagement(ctx) {
   const hasFilter = ctx.q || ["space", "status", "job_kind", "task_type", "creator", "created_from", "created_to", "action", "object_type"].some(key => ctx.params?.get(key));
   const emptyByKind = { audit: "暂无操作记录", jobs: "暂无作业", datasets: "暂无数据集", models: "暂无模型" };
   const filteredEmptyByKind = { audit: "没有符合筛选条件的操作记录", jobs: "没有符合筛选条件的作业", datasets: "没有符合筛选条件的数据集", models: "没有符合筛选条件的模型" };
-  return pageHeader(titles[kind], '', kind === 'audit' ? auditExport(ctx) : '') + (kind === 'jobs' ? jobTabs(ctx) : '') + toolbar(ctx.q, spaceFilter(ctx) + jobFilters + types + filterControls(ctx), kind === "audit" ? "搜索操作" : "搜索名称") + table(heads, rows, hasFilter ? filteredEmptyByKind[kind] : emptyByKind[kind]) + pager(ctx.data.pagination);
+  return pageHeader(titles[kind], '', kind === 'audit' ? auditExport(ctx) : '') + (kind === 'jobs' ? jobTabs(ctx) : '') + toolbar(ctx.q, spaceFilter(ctx) + jobFilters + types + filterControls(ctx), kind === "audit" ? "搜索操作" : "搜索名称") + table(heads, rows, hasFilter ? filteredEmptyByKind[kind] : emptyByKind[kind]) + (kind === "audit" ? cursorPager(ctx.data.pagination) : pager(ctx.data.pagination));
 }
 
 function renderSettings(ctx) {
@@ -116,12 +143,18 @@ export function administrationDialog(modal, ctx) {
   if (modal.kind === "session-revoke-own-confirm") return { title: "退出该设备", fields: `<div class="notice">退出后该设备上的会话立即失效，需重新登录。</div>` + fieldsInfo([["登录时间", date(item.created_at)], ["最后活跃", date(item.last_active_at)], ["客户端 IP", e(item.client_ip || "—")], ["客户端标识", clientAgent(item.client_agent)]]) + `<label class="check-item"><input type="checkbox" name="confirm_revoke" required/>我已知晓：退出后该设备上的会话将立即失效</label>`, submit: "确认退出" };
   if (modal.kind === "session-revoke-others-confirm") return { title: "踢出其他设备", fields: `<div class="notice">踢出后除当前会话外的全部会话立即失效，其他设备需重新登录；当前会话不受影响。</div>` + fieldsInfo([["其他会话", `${item.other_count ?? "—"} 个`]]) + `<label class="check-item"><input type="checkbox" name="confirm_revoke" required/>我已知晓：除当前会话外的全部会话将立即失效</label>`, submit: "确认踢出" };
   if (modal.kind === "storage-reconcile-confirm") {
-    // 清理批大小可选（stage 29-4，28-4 残留）：默认每批 100 个，可改 50/200；
-    // 分批提示随所选批大小联动（events.js 的 [data-batch-limit] 处理），
-    // 孤儿数不超过所选批大小时提示隐藏；提示元素始终渲染（不适用时 hidden），
-    // 否则改选更小批大小时无处可改。
+    // 清理批大小可选（stage 29-4，28-4 残留；32-4 改下拉 + 自定义输入）：
+    // 默认每批 100 个，可改 50/200 预设或 1–1000 的任意数值；分批提示随
+    // 所选批大小联动（events.js 的 [data-batch-limit] 与
+    // [data-batch-limit-custom] 处理），孤儿数不超过所选批大小时提示隐藏；
+    // 提示元素始终渲染（不适用时 hidden），否则改选更小批大小时无处可改。
     const batchLimit = item.batch_limit || 100;
-    return { title: "确认清理孤儿文件", fields: `<div class="notice">清理将永久删除下列孤儿文件，不可恢复；缺失记账只报告，不删除记账行。</div>` + fieldsInfo([["工作空间", e(item.workspace_name)], ["孤儿文件", `${item.orphan_count} 个`], ["占用空间", formatSize(item.orphan_size_bytes)], ["缺失记账", `${item.missing_count} 条（仅报告）`]]) + select("每批清理数量", "batch_limit", options([["50", "50 个"], ["100", "100 个"], ["200", "200 个"]], batchLimit), `data-batch-limit data-orphan-count="${item.orphan_count || 0}"`) + `<div class="notice" data-batch-notice${item.orphan_count > batchLimit ? "" : " hidden"}>孤儿文件较多，本次最多清理前 ${batchLimit} 个，清理后可继续下一批。</div>` + `<label class="check-item"><input type="checkbox" name="confirm_reconcile" required/>我已知晓：清理后孤儿文件将永久删除，不可恢复</label>`, submit: "确认清理" };
+    // 失败跳过（stage 31-3，28-4 残留）：上次清理有失败文件时，弹窗给出
+    // 默认勾选的跳过选项，勾选后重复清理不再重试这些文件；取消勾选
+    // 则再次尝试。失败清单见存储对账页“上次清理失败”分区。
+    const skipFailed = (item.failed_keys || []).length
+      ? `<label class="check-item"><input type="checkbox" name="skip_failed" checked/>跳过上次失败的 ${item.failed_keys.length} 个文件（不再重试）</label>` : "";
+    return { title: "确认清理孤儿文件", fields: `<div class="notice">清理将永久删除下列孤儿文件，不可恢复；缺失记账只报告，不删除记账行。</div>` + fieldsInfo([["工作空间", e(item.workspace_name)], ["孤儿文件", `${item.orphan_count} 个`], ["占用空间", formatSize(item.orphan_size_bytes)], ["缺失记账", `${item.missing_count} 条（仅报告）`]]) + batchLimitField(batchLimit, item.orphan_count || 0) + `<div class="notice" data-batch-notice${item.orphan_count > batchLimit ? "" : " hidden"}>孤儿文件较多，本次最多清理前 ${batchLimit} 个，清理后可继续下一批。</div>` + skipFailed + `<label class="check-item"><input type="checkbox" name="confirm_reconcile" required/>我已知晓：清理后孤儿文件将永久删除，不可恢复</label>`, submit: "确认清理" };
   }
   if (modal.kind === "user-access") return { title: `${item.display_name}的有效权限`, readOnly: true, fields: `<div class="live-permissions">${item.access.actions.map(key => tag(ACTIONS.find(([action]) => action === key)?.[1] || key)).join("")}</div>` + fieldsInfo(QUOTAS.map(([key, label]) => [label, e(item.access.quota[key])])) };
   if (modal.kind === "group-members") return { title: `${item.name}的成员`, readOnly: true, wide: true, fields: table(["成员", "账号", "状态", "操作"], item.users.map(user => [user.display_name, user.account, raw(badge(user.active ? "启用" : "停用")), raw(btn("配置", "admin-edit-member-user", user.id))]), "暂无成员") };
@@ -182,17 +215,32 @@ export async function saveAdministration(api, modal, form, ctx) {
     return { toast: `已退出其他 ${res.revoked} 个会话` };
   }
   if (modal.kind === "storage-reconcile-confirm") {
-    // 存储对账确认清理（stage 25-5，28-4 改分批清理，29-4 批大小可选）：
-    // 显式 dry_run=false 才删孤儿文件；limit 按弹窗所选批大小（50/100/200，
-    // 默认 100，非法值回落 100）传，后端上限仍为 1000；剩余数由后端返回，
-    // 提示里如实报失败数与剩余数，页面刷新后可继续下一批。
+    // 存储对账确认清理（stage 25-5，28-4 改分批清理，29-4 批大小可选，
+    // 31-3 失败文件跳过与失败原因记录，32-4 批大小支持任意数值）：显式
+    // dry_run=false 才删孤儿文件；limit 按弹窗所选批大小传（预设 50/100/200，
+    // 或自定义 1–1000 的整数，缺省与非法值回落 100），后端上限仍为 1000；上次失败的文件默认跳过（勾选 skip_failed 时把
+    // 其 storage_key 随 skip_keys 传回），取消勾选则再次尝试；清理结果
+    // 存入 ctx.storageFailed 供对账页展示失败原因，提示里区分本次失败
+    // 数、跳过数与剩余数。
     if (!form.has("confirm_reconcile")) throw new Error("请先勾选确认清理孤儿文件");
-    const batchLimit = [50, 100, 200].includes(Number(form.get("batch_limit"))) ? Number(form.get("batch_limit")) : 100;
-    const res = (await api.request(`/admin/workspaces/${encodeURIComponent(item.workspace_id)}/storage/reconcile`, { method: "POST", body: { dry_run: false, limit: batchLimit } })).data;
+    const rawLimit = form.get("batch_limit");
+    let batchLimit = 100;
+    if (["50", "100", "200"].includes(String(rawLimit))) batchLimit = Number(rawLimit);
+    else if (rawLimit === "custom") {
+      const custom = String(form.get("batch_limit_custom") || "").trim();
+      if (/^\d+$/.test(custom) && Number(custom) >= 1 && Number(custom) <= 1000) batchLimit = Number(custom);
+    }
+    const body = { dry_run: false, limit: batchLimit };
+    const skipKeys = form.has("skip_failed") ? (item.failed_keys || []) : [];
+    if (skipKeys.length) body.skip_keys = skipKeys;
+    const res = (await api.request(`/admin/workspaces/${encodeURIComponent(item.workspace_id)}/storage/reconcile`, { method: "POST", body })).data;
     const failedCount = res.failed?.length || 0;
+    const skippedCount = res.skipped_failed?.length || 0;
     const remaining = res.remaining_orphan_count || 0;
+    ctx.storageFailed = { workspace_id: item.workspace_id, failed: res.failed || [], skipped_failed: res.skipped_failed || [], deleted_count: res.deleted_count, remaining_orphan_count: remaining };
     let message = `已清理 ${res.deleted_count} 个孤儿文件`;
-    if (failedCount) message += `，${failedCount} 个失败`;
+    if (failedCount) message += `，${failedCount} 个失败（原因见下方）`;
+    if (skippedCount) message += `，跳过 ${skippedCount} 个上次失败文件`;
     if (remaining > 0) message += `，还剩 ${remaining} 个`;
     return { toast: message };
   }
@@ -235,7 +283,10 @@ export async function administrationAction(action, id, { api, ctx, openModal, re
   if (action === "admin-reconcile-storage") {
     const result = ctx.storageReconcile || {};
     const space = (ctx.workspaces || []).find(item => item.id === id) || ctx.workspace || {};
-    openModal("storage-reconcile-confirm", { workspace_id: id, workspace_name: space.name || id, orphan_count: result.orphan_count || 0, orphan_size_bytes: result.orphan_size_bytes || 0, missing_count: result.missing_count || 0, batch_limit: 100 });
+    // 失败跳过（stage 31-3）：把上次清理失败的文件 key 带进弹窗，默认勾选跳过；
+    // 只认同一空间的上次结果，换空间后不沿用。
+    const failed = ctx.storageFailed?.workspace_id === id ? (ctx.storageFailed.failed || []) : [];
+    openModal("storage-reconcile-confirm", { workspace_id: id, workspace_name: space.name || id, orphan_count: result.orphan_count || 0, orphan_size_bytes: result.orphan_size_bytes || 0, missing_count: result.missing_count || 0, batch_limit: 100, failed_keys: failed.map(item => item.storage_key) });
   }
   if (action === "admin-approve-join" || action === "admin-reject-join") {
     await api.request(`/workspaces/${ctx.workspace.id}/join-requests/${id}/review`, { method: "POST", body: { decision: action === "admin-approve-join" ? "approve" : "reject" } });

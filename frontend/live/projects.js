@@ -1,15 +1,16 @@
-import { badge, btn, can, date, description, e, fieldsInfo, input, link, pageHeader, raw, table } from './components.js?v=stage30-5';
+import { badge, btn, can, date, description, dsMetaGrid, dsPageHeader, e, input, link, raw, sectionCard, table, tableBare } from './components.js?v=stage58-1';
 
 export function renderProjectDetail(ctx) {
   const item = ctx.data.project, write = can(ctx, 'training.write');
   const actions = write ? btn('修改资料', 'project-edit') + btn(item.archived ? '恢复项目' : '归档项目', 'project-archive') +
     (item.archived ? btn('删除项目', 'project-delete', '', 'danger') : `<a class="btn btn-primary" href="#/train/new?project=${e(item.id)}">新建训练</a>`) : '';
-  return `<div class="breadcrumb">${link('训练项目', '/projects')}<span>/</span><span>${e(item.name)}</span></div>` + pageHeader(item.name, '', actions) +
-    fieldsInfo([['状态', badge(item.archived ? '已归档' : '正常')], ['说明', e(item.description || '—')], ['训练次数', e(item.job_count)],
+  const jobs = item.recent_jobs || [];
+  const subtitle = `训练 ${item.job_count ?? 0} 次 · 活跃 ${item.active_count ?? 0} 个任务`;
+  return `<div class="breadcrumb">${link('训练项目', '/projects')}<span>/</span><span>${e(item.name)}</span></div>` + dsPageHeader(item.name, subtitle, actions) +
+    dsMetaGrid([['状态', badge(item.archived ? '已归档' : '正常')], ['说明', e(item.description || '—')], ['训练次数', e(item.job_count)],
       ['活跃任务', e(item.active_count)], ['最高准确率', item.best_accuracy == null ? '—' : `${(item.best_accuracy * 100).toFixed(1)}%`], ['创建时间', date(item.created_at)]]) +
-    `<div class="section-heading"><h2>最近实验</h2>${link('全部实验', '/runs?project=' + item.id)}</div>` +
-    table(['训练任务', '模型', '状态', '创建时间'], (item.recent_jobs || []).map(job => [raw(link(job.name, '/runs/' + job.id)), job.model_name || '—',
-      raw(badge(({ draft: '草稿', queued: '排队中', preparing: '准备中', running: '运行中', succeeded: '已完成', stopped: '已停止', failed: '失败', cancelled: '已取消', stopping: '停止中' })[job.status] || job.status)), date(job.created_at)]), '暂无训练任务');
+    sectionCard("最近实验", jobs.length ? tableBare(['训练任务', '模型', '状态', '创建时间'], jobs.map(job => [raw(link(job.name, '/runs/' + job.id)), job.model_name || '—',
+      raw(badge(({ draft: '草稿', queued: '排队中', preparing: '准备中', running: '运行中', succeeded: '已完成', stopped: '已停止', failed: '失败', cancelled: '已取消', stopping: '停止中' })[job.status] || job.status)), date(job.created_at)])) : table(['训练任务', '模型', '状态', '创建时间'], [], '暂无训练任务'), link('全部实验', '/runs?project=' + item.id), false);
 }
 
 export function projectDialog(modal) {

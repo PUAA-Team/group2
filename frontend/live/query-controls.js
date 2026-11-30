@@ -1,4 +1,4 @@
-import { btn, e, input, options, select, tag } from './components.js?v=stage30-5';
+import { btn, e, input, options, select, tag } from './components.js?v=stage58-1';
 
 const KEYS = ['creator', 'created_from', 'created_to', 'action', 'object_type'];
 const LABELS = { creator: '创建人', created_from: '开始日期', created_to: '结束日期', action: '操作代码', object_type: '对象类型' };
@@ -10,7 +10,7 @@ export const OBJECT_TYPES = [['annotations', '标注'], ['assistants', '智能�
   ['data_operations', '数据处理'], ['dataset_versions', '数据版本'], ['datasets', '数据集'], ['groups', '用户组'],
   ['invitations', '注册邀请'], ['jobs', '作业'], ['members', '空间成员'], ['model_connections', '模型连接'],
   ['model_versions', '模型版本'], ['models', '模型'], ['parameter_templates', '参数模板'], ['presets', '示例资产'],
-  ['projects', '项目'], ['resources', '计算节点'], ['service_keys', 'API 密钥'], ['services', '在线服务'],
+  ['projects', '项目'], ['requests', '请求'], ['resources', '计算节点'], ['service_keys', 'API 密钥'], ['services', '在线服务'],
   ['settings', '系统设置'], ['storage', '存储'], ['system', '系统'], ['users', '用户'], ['workspaces', '工作空间']];
 
 // 审计对象类型下拉的取值：优先用进审计页时从后端取回的清单（ctx.auditObjectTypes，

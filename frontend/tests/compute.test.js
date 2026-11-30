@@ -42,8 +42,9 @@ test("资源列表按当前空间请求汇总，翻页后展示服务端总数",
       cuda: { occupied: 2, total: 5, disconnected_occupied: 0 } } };
   } };
   const html = renderCompute({ ...page, data: await loadCompute(api, page) });
-  assert.match(html, /在线节点 9 \/ 24/);
-  assert.match(html, /CPU 占用 3 \/ 12/);
-  assert.match(html, /GPU 占用 2 \/ 5/);
-  assert.match(html, /失联占用 1/);
+  // 56-5：汇总由 tag 行改为统计卡片行，标签与数值分处 span/strong。
+  assert.ok(html.includes("在线节点") && html.includes("<strong>9 / 24</strong>"));
+  assert.ok(html.includes("CPU 占用") && html.includes("<strong>3 / 12</strong>"));
+  assert.ok(html.includes("GPU 占用") && html.includes("<strong>2 / 5</strong>"));
+  assert.ok(html.includes("失联占用") && html.includes("<strong>1</strong>"));
 });

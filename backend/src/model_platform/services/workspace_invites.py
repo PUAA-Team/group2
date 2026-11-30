@@ -18,6 +18,17 @@ from .common import audit, commit, serialize
 DEFAULT_INVITE_SWEEP_GRACE_DAYS = 7
 
 
+def _mark_sweep_stage(exc, stage):
+    """给清理失败的异常打上阶段标记（28-5 删除阶段起用；49-1 扩展到查询与审计阶段），
+    供 classify_sweep_failure 按阶段归类；Problem 原样透传，不打标记。
+    异常对象不允许设属性时静默跳过（不掩盖原错）。"""
+    if not isinstance(exc, Problem):
+        try:
+            exc.sweep_stage = stage
+        except Exception:
+            pass
+
+
 def sweep_expired_invites(db, actor=None, now=None, grace_days=DEFAULT_INVITE_SWEEP_GRACE_DAYS):
     """清理已过期邀请（25-4，后台定期任务与管理端手动触发共用；26-3 增加宽限期）。
 
@@ -34,15 +45,21 @@ def sweep_expired_invites(db, actor=None, now=None, grace_days=DEFAULT_INVITE_SW
         raise Problem(422, "VALIDATION_ERROR", "宽限期不能为负数")
     now = now or utcnow()
     cutoff = now - timedelta(days=grace_days)
-    expired_registrations = db.scalars(select(Invitation).where(
-        Invitation.expires_at <= cutoff,
-        Invitation.used_at.is_(None),
-        Invitation.revoked_at.is_(None),
-    )).all()
-    expired_workspace = db.scalars(select(WorkspaceInvite).where(
-        WorkspaceInvite.expires_at <= cutoff,
-        WorkspaceInvite.revoked_at.is_(None),
-    )).all()
+    try:
+        # 49-1：查询阶段异常打上阶段标记（两条过期邀请 SELECT），供
+        # classify_sweep_failure 按阶段归类；Problem 原样透传，不打标记。
+        expired_registrations = db.scalars(select(Invitation).where(
+            Invitation.expires_at <= cutoff,
+            Invitation.used_at.is_(None),
+            Invitation.revoked_at.is_(None),
+        )).all()
+        expired_workspace = db.scalars(select(WorkspaceInvite).where(
+            WorkspaceInvite.expires_at <= cutoff,
+            WorkspaceInvite.revoked_at.is_(None),
+        )).all()
+    except Exception as exc:
+        _mark_sweep_stage(exc, "query")
+        raise
     reg_workspaces = {item.workspace_id for item in expired_registrations}
     ws_workspaces = {item.workspace_id for item in expired_workspace}
     join_requests_deleted = 0
@@ -59,19 +76,21 @@ def sweep_expired_invites(db, actor=None, now=None, grace_days=DEFAULT_INVITE_SW
         # 28-5：删除阶段异常打上阶段标记，供 classify_sweep_failure 按阶段归类
         # （约束冲突以外的删除阶段异常不再落到通用 SWEEP_FAILED/SWEEP_DB_ERROR）；
         # Problem 原样透传，不打标记。
-        if not isinstance(exc, Problem):
-            try:
-                exc.sweep_stage = "delete"
-            except Exception:
-                pass
+        _mark_sweep_stage(exc, "delete")
         raise
-    if actor is not None:
-        for workspace_id in sorted(reg_workspaces):
-            audit(db, actor, "invitations.sweep", workspace_id, workspace_id)
-        for workspace_id in sorted(ws_workspaces):
-            audit(db, actor, "workspaces.invite.sweep", workspace_id, workspace_id)
-    if expired_registrations or expired_workspace or join_requests_deleted:
-        commit(db)
+    try:
+        # 49-1：审计写入与提交阶段异常打上阶段标记（审计循环与最终提交），
+        # 供 classify_sweep_failure 按阶段归类；Problem 原样透传，不打标记。
+        if actor is not None:
+            for workspace_id in sorted(reg_workspaces):
+                audit(db, actor, "invitations.sweep", workspace_id, workspace_id)
+            for workspace_id in sorted(ws_workspaces):
+                audit(db, actor, "workspaces.invite.sweep", workspace_id, workspace_id)
+        if expired_registrations or expired_workspace or join_requests_deleted:
+            commit(db)
+    except Exception as exc:
+        _mark_sweep_stage(exc, "audit")
+        raise
     return {"registration_deleted": len(expired_registrations),
             "workspace_deleted": len(expired_workspace),
             "join_requests_deleted": join_requests_deleted,
@@ -80,17 +99,29 @@ def sweep_expired_invites(db, actor=None, now=None, grace_days=DEFAULT_INVITE_SW
 
 
 def classify_sweep_failure(exc):
-    """把清理失败的异常归为原因码（27-4，26-3 残留；28-5 细化）：失败审计与 CLI stderr
-    输出同步带上该码，替代原来一律的 SWEEP_FAILED。
+    """把清理失败的异常归为原因码（27-4，26-3 残留；28-5 细化；34-5 再细化；
+    49-1 查询/审计阶段也打阶段标记）：
+    失败审计与 CLI stderr 输出同步带上该码，替代原来一律的 SWEEP_FAILED。
 
     - Problem：直接沿用其业务码（如 VALIDATION_ERROR、INTERNAL_ERROR）；
-    - OperationalError：按底层错误码/消息再区分——连接超时 SWEEP_DB_TIMEOUT
-      （SQLSTATE 57014，或消息含 timeout/timed out）、连接被拒/连不上
-      SWEEP_DB_CONN_REFUSED（消息含 connection refused / could not connect /
-      no route to host 等），其余仍为 SWEEP_DB_UNAVAILABLE；
+    - OperationalError：按底层错误码/消息再区分——语句超时 SWEEP_DB_STMT_TIMEOUT
+      （SQLSTATE 57014，或消息含 statement timeout/canceling statement）、
+      连接超时 SWEEP_DB_CONN_TIMEOUT（消息含 connection timed out/connect
+      timeout/timeout expired 等，未命中语句口径的超时也按连接侧计，见
+      _classify_operational_error）、DNS 解析失败 SWEEP_DB_DNS_FAILED
+      （消息含 name or service not known/temporary failure in name
+      resolution 等）、连接被拒/不可达 SWEEP_DB_CONN_REFUSED（消息含
+      connection refused/could not connect/no route to host 等），其余仍为
+      SWEEP_DB_UNAVAILABLE；
     - IntegrityError：约束冲突（通常是删除单行时外键/唯一约束失败），SWEEP_DELETE_FAILED；
     - 删除阶段异常（sweep_expired_invites 在删除阶段打上的 sweep_stage="delete" 标记）：
       约束冲突以外的异常也归为 SWEEP_DELETE_FAILED，不再落到通用码；
+    - 查询阶段异常（49-1，sweep_stage="query"）：约束冲突以外的异常归为
+      SWEEP_QUERY_FAILED；审计/提交阶段异常（49-1，sweep_stage="audit"）：
+      约束冲突以外的异常归为 SWEEP_AUDIT_FAILED；三处阶段标记与删除阶段同一
+      优先级——数据库类异常仍优先按原因码归类（OperationalError 按 28-5/34-5
+      口径、IntegrityError 仍 SWEEP_DELETE_FAILED），其余数据库异常
+      （DBAPIError/SQLAlchemyError）才由阶段码覆盖；
     - 其余 DBAPIError/SQLAlchemyError：数据库层其他错误，SWEEP_DB_ERROR；
     - 其他异常：SWEEP_FAILED（兜底，与 26-3 旧码一致）。"""
     if isinstance(exc, Problem):
@@ -99,8 +130,13 @@ def classify_sweep_failure(exc):
         return _classify_operational_error(exc)
     if isinstance(exc, IntegrityError):
         return "SWEEP_DELETE_FAILED"
-    if getattr(exc, "sweep_stage", None) == "delete":
+    stage = getattr(exc, "sweep_stage", None)
+    if stage == "delete":
         return "SWEEP_DELETE_FAILED"
+    if stage == "query":
+        return "SWEEP_QUERY_FAILED"
+    if stage == "audit":
+        return "SWEEP_AUDIT_FAILED"
     if isinstance(exc, (DBAPIError, SQLAlchemyError)):
         return "SWEEP_DB_ERROR"
     return "SWEEP_FAILED"
@@ -108,30 +144,55 @@ def classify_sweep_failure(exc):
 
 # psycopg3（生产驱动）用 sqlstate，psycopg2 用 pgcode；SQLite 等驱动无错误码，
 # 只看消息。57014 为查询取消/语句超时。
-_TIMEOUT_SQLSTATES = {"57014"}
-_TIMEOUT_KEYWORDS = ("timed out", "timeout")
+_STMT_TIMEOUT_SQLSTATES = {"57014"}
+# 语句超时：PostgreSQL 的语句超时必带 "canceling statement due to statement
+# timeout"（锁超时同为 canceling statement，同样是语句被取消）。
+_STMT_TIMEOUT_KEYWORDS = ("statement timeout", "canceling statement")
+# 连接超时：libpq/psycopg 的连接超时消息（"Connection timed out"、
+# connect_timeout 到期时的 "timeout expired"、连接池取连接超时）。
+_CONN_TIMEOUT_KEYWORDS = (
+    "connection timed out", "connect timed out", "connection timeout",
+    "connect timeout", "timeout expired", "timed out while connecting",
+)
+# DNS 解析失败：libpq 的主机名解析失败消息。34-5 前与端口不可达同记
+# SWEEP_DB_CONN_REFUSED，现单独立码。
+_DNS_KEYWORDS = (
+    "name or service not known", "temporary failure in name resolution",
+    "no such host", "nodename nor servname",
+    "could not translate host name", "getaddrinfo",
+)
 # 连接被拒/不可达：libpq/psycopg 的拒绝消息里含 "Connection refused"，
 # 鉴权失败（FATAL: password authentication failed）不含这些词，不会误判。
+# DNS 解析类关键字已移至 _DNS_KEYWORDS，不再出现在这里。
 _CONN_REFUSED_KEYWORDS = (
     "connection refused", "could not connect", "no route to host",
-    "network is unreachable", "name or service not known",
-    "temporary failure in name resolution", "connection reset",
+    "network is unreachable", "connection reset",
     "connection aborted", "server closed the connection",
-    "no such host", "nodename nor servname",
 )
+# 未命中任何连接/语句口径的超时（如 "operation timed out"）：PostgreSQL 的
+# 语句超时必带 canceling statement/57014，未命中语句口径的超时按连接侧计。
 
 
 def _classify_operational_error(exc):
-    """OperationalError 再细分（28-5）：先看底层错误码，再看异常与底层异常的消息关键字。"""
+    """OperationalError 再细分（28-5；34-5 再分 DNS 与连接/语句超时）：先看底层
+    错误码，再按语句超时、连接超时、DNS、连接被拒的顺序看异常与底层异常的
+    消息关键字；顺序即优先级——含多类关键字的消息按先命中的口径归类
+    （如 "could not connect: Connection timed out" 是连接超时，不是被拒）。"""
     orig = getattr(exc, "orig", None)
     sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
-    if sqlstate in _TIMEOUT_SQLSTATES:
-        return "SWEEP_DB_TIMEOUT"
+    if sqlstate in _STMT_TIMEOUT_SQLSTATES:
+        return "SWEEP_DB_STMT_TIMEOUT"
     text = " ".join(part for part in (str(exc), str(orig) if orig is not None else "") if part).lower()
-    if any(keyword in text for keyword in _TIMEOUT_KEYWORDS):
-        return "SWEEP_DB_TIMEOUT"
+    if any(keyword in text for keyword in _STMT_TIMEOUT_KEYWORDS):
+        return "SWEEP_DB_STMT_TIMEOUT"
+    if any(keyword in text for keyword in _CONN_TIMEOUT_KEYWORDS):
+        return "SWEEP_DB_CONN_TIMEOUT"
+    if any(keyword in text for keyword in _DNS_KEYWORDS):
+        return "SWEEP_DB_DNS_FAILED"
     if any(keyword in text for keyword in _CONN_REFUSED_KEYWORDS):
         return "SWEEP_DB_CONN_REFUSED"
+    if "timed out" in text or "timeout" in text:
+        return "SWEEP_DB_CONN_TIMEOUT"
     return "SWEEP_DB_UNAVAILABLE"
 
 

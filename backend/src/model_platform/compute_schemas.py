@@ -13,6 +13,11 @@ class DeviceInput(Input):
     utilization: float | None = Field(default=None, ge=0, le=100, allow_inf_nan=False)
     used_memory_mb: int | None = Field(default=None, ge=0)
     driver: str | None = Field(default=None, max_length=40)
+    # 温度（摄氏度）：真机 nvidia-smi 探针不报该字段，仅 mock GPU 设备上报；可选，不影响旧客户端。
+    temperature_c: float | None = Field(default=None, ge=0, le=200, allow_inf_nan=False)
+    # 容器内存配额（MiB）：probe.py 的 CPU 条目自 20B-2 起上报，之前未进该模型导致
+    # 真实 full_probe() 输出过不了注册/心跳校验；可选，不影响旧客户端。
+    memory_limit_mb: int | None = Field(default=None, ge=0)
 
 
 class RuntimeInput(Input):
@@ -35,6 +40,11 @@ class InventoryInput(Input):
     runtime: RuntimeInput = Field(default_factory=RuntimeInput)
     devices: list[DeviceInput] = Field(max_length=64)
     errors: list[str] = Field(default_factory=list, max_length=16)
+    # cgroup 口径（20B-2 起 probe.py 的 full_probe() 上报，之前未进该模型导致真实
+    # 上报过不了注册/心跳校验；可选，不影响旧客户端；随 node.inventory 原样存库）。
+    cpu_quota: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    memory_limit_mb: int | None = Field(default=None, ge=0)
+    memory_used_mb: int | None = Field(default=None, ge=0)
 
     @model_validator(mode="after")
     def distinct_devices(self):

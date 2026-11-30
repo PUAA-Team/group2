@@ -9,8 +9,47 @@
 .auth-rule { background: #819c91; }
 .auth-aside-content p { color: #b2bdc4; }
 .auth-form .input { border-radius: var(--radius-control); border-color: #c9cdd3; }
-.auth-form .input:focus { box-shadow: none; outline: 2px solid #276d621a; }
+.auth-form .input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(39,109,98,.15); outline: none; }
 .auth-submit { border-radius: var(--radius-control); }
 .password-toggle,.auth-demo button { border-radius: var(--radius-control); }
 .auth-kicker,.auth-switch a,.auth-demo button { color: #536a7b; }
 .auth-demo button:hover { background: #f2f5f7; }
+
+/* Stage 56-4 登录/注册页重做：主按钮改满宽居中 CTA（48px、字重 600，
+   不再左右撑开），输入框与按钮同高、聚焦环与主色一致，标签 13px 加粗，
+   引导文案与切换链接分隔线一并收口；只用基座已有的 muted 配色与
+   --radius-control / --shadow-sm，不引入新色值、不加卡片阴影。 */
+/* 品牌区：eyebrow 改与副文案同色（#b2bdc4，已在文件内），副文案与底部
+   能力行加行高，层次只靠留白与字重，不加新颜色。 */
+.auth-eyebrow { color: #b2bdc4; }
+.auth-aside-content p { margin: 0; line-height: 1.7; }
+.auth-aside-foot { line-height: 1.6; }
+/* 表单区引导文案：kicker 独占一行，标题与说明间距收紧。 */
+.auth-kicker { display: block; }
+.auth-intro h2 { margin: 8px 0; }
+.auth-intro p { line-height: 1.6; }
+/* 错误提示与表单之间的间距（hidden 时不占位）。 */
+.auth-box [data-auth-error] { margin-bottom: 20px; }
+/* 表单字段：标签加粗（字号仍为 14px，styles/ 层文字不小于 14px 的
+   既有规则；用字重而非字号区分标签），输入框与主按钮同高 48px。 */
+.auth-form .field label { font-size: 14px; font-weight: 600; color: #41464d; }
+.auth-form .input { min-height: 48px; }
+/* 输入框聚焦：边框走主色 + 柔和聚焦环（见上方覆盖层规则，替代原来
+   几乎看不见的浅色 outline）。 */
+/* 密码可见切换：悬停给浅底色。 */
+.password-toggle:hover { background: #f4f5f7; color: var(--ink); }
+/* 主按钮：满宽、居中（文案 + 箭头一组居中）、48px、字重 600；悬停给
+   克制阴影（--shadow-sm），按压下沉 1px，键盘焦点环走全局 .btn 规则。 */
+.auth-submit { width: 100%; min-height: 48px; margin-top: 8px; justify-content: center; gap: 8px; padding: 0 16px; border-radius: var(--radius-control); font-size: 15px; font-weight: 600; }
+.auth-submit:hover { box-shadow: var(--shadow-sm); }
+.auth-submit:active { transform: translateY(1px); box-shadow: none; }
+/* 提交加载态：禁用时不漂白（opacity .8），光标为等待态，文案后跟
+   CSS 转圈（箭头图标在提交期间由 events.js 的 innerHTML 口径保留，
+   失败恢复后仍在）。 */
+.auth-submit:disabled { opacity: .8; cursor: wait; }
+.auth-submit:disabled::after { content: ""; flex: none; width: 15px; height: 15px; border: 2px solid rgba(255,255,255,.4); border-top-color: #fff; border-radius: 50%; animation: auth-spin .7s linear infinite; }
+@keyframes auth-spin { to { transform: rotate(360deg); } }
+/* 切换链接：链接之间加竖线分隔（任意 1–3 个链接均可，首个无分隔线）。 */
+.auth-switch { gap: 0; align-items: center; }
+.auth-switch a { padding: 0 12px; }
+.auth-switch a + a { border-left: 1px solid var(--line); }

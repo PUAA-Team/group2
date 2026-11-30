@@ -6,8 +6,8 @@ from sqlalchemy import func, select
 from ..administration_schemas import WorkspaceInviteInput, WorkspaceJoinInput, WorkspaceJoinReviewInput
 from ..database import new_id
 from ..errors import Problem, response
-from ..models import AuditEvent, Membership, User, Workspace
-from ..outputs import AccessOut, AuditOut, Envelope, MemberOut, MemberSummaryOut, PageEnvelope, WorkspaceOut
+from ..models import Membership, User, Workspace
+from ..outputs import AccessOut, Envelope, MemberOut, MemberSummaryOut, PageEnvelope, WorkspaceOut
 from ..permissions import (
     ANNOTATOR_ACTIONS,
     WRITE_SUFFIXES,
@@ -19,6 +19,7 @@ from ..permissions import (
     workspace_effective_quota,
 )
 from ..schemas import MemberInput, WorkspaceCreate, WorkspaceOwnerTransfer
+from ..services.administration_queries import audit_workspace_page
 from ..services.common import audit, commit, page_data, revision_update, serialize
 from ..services.workspace_invites import (
     DEFAULT_INVITE_SWEEP_GRACE_DAYS,
@@ -30,7 +31,7 @@ from ..services.workspace_invites import (
     revoke_workspace_invite,
 )
 from ..services.workspace_lifecycle import delete_workspace
-from .deps import Actor, Db, Expected, Page, PageSize
+from .deps import Actor, Db, Expected, Page, PageSize, Search
 
 router = APIRouter(prefix="/api/v1/workspaces", tags=["工作空间"])
 
@@ -179,9 +180,16 @@ def access(workspace_id: str, request: Request, actor: Actor, db: Db):
                               "role": "admin" if actor.is_admin else member.role})
 
 
-@router.get("/{workspace_id}/audit", response_model=PageEnvelope[AuditOut])
+@router.get("/{workspace_id}/audit")
 def list_audit(workspace_id: str, request: Request, actor: Actor, db: Db,
-               page: Page = 1, page_size: PageSize = 20):
+               page: Page = 1, page_size: PageSize = 20, cursor: Search = ""):
     workspace_access(db, actor, workspace_id, "audit.read")
-    items, pagination = page_data(db, select(AuditEvent).where(AuditEvent.workspace_id == workspace_id), page, page_size)
-    return response(request, items, pagination=pagination)
+    # stage 34-1：工作空间审计列表改游标分页（31-2 残留），与管理端目录审计
+    # 同一口径：排序 (created_at DESC, id ASC)，游标为上页末条 (created_at, id)；
+    # pagination 为 {page, page_size, next_cursor, has_more}，不含 total。去掉
+    # response_model=PageEnvelope[AuditOut]：其 Pagination 强制要求 total，与
+    # 游标分页不做全量计数冲突（与 31-2 的管理端目录审计同一做法）。
+    # stage 33-4：列表行不再带 details（与管理端审计列表同一口径），失败清单
+    # 只由 latest-failures 专用接口读回。
+    rows, pagination = audit_workspace_page(db, workspace_id, cursor or None, page, page_size)
+    return response(request, rows, pagination=pagination)

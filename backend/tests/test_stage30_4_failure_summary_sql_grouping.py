@@ -41,7 +41,7 @@ def test_untyped_summary_api_kind_filter(app, admin, workspace):
     assert by_type["timeout"]["latest_job_name"] == "评估-超时"
     summary = data(admin.get(f"/api/v1/workspaces/{workspace}/jobs/failure-summary",
                              params={"kind": "service"}))
-    assert summary == {"total_failed": 0, "groups": []}
+    assert summary == {"total_failed": 0, "real_failed": 0, "groups": [], "mock_group": None}
 
 
 def test_grouped_query_counts_match_python_classification(app, admin, workspace):

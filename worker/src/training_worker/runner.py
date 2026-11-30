@@ -4,6 +4,7 @@ import random
 import time
 
 from .journal import read_json, write_json
+from .probe import mock_gpu_enabled
 from .result_limits import MAX_RESULT_BYTES, result_bytes
 
 
@@ -16,6 +17,10 @@ class Runtime:
         from pathlib import Path
         self.root = Path(spec["run_dir"]); self.sequence = 0
         self.device = spec["device"]["kind"]
+        if mock_gpu_enabled():
+            # mock 模式不导入 torch：mock 机器可能没装 torch；只做 stdlib 随机种子。
+            seed = spec["snapshot"]["config"].get("seed", 0); random.seed(seed)
+            return
         import torch
         if self.device == "cuda" and not torch.cuda.is_available():
             raise ValueError("CUDA 运行时不可用")
@@ -64,7 +69,15 @@ def run_job(spec_path):
     try:
         runtime = Runtime(spec); runtime.emit("started", {}); runtime.check_stop()
         stage = 'model_loading'
-        if spec["snapshot"]["trainer_id"] == "qwen-lora-v1":
+        if mock_gpu_enabled() and spec["kind"] in {"train", "evaluation"}:
+            # mock 模式：训练/评估任务不跑真实训练，改走 mock 训练器。
+            from .mock_trainer import MockTrainer
+            model = MockTrainer(spec, runtime)
+        elif mock_gpu_enabled() and spec["kind"] == "service":
+            # mock 模式：在线服务不加载真实模型，改走 mock 推理；mock 推理见 42-3。
+            from .mock_inference import MockInference
+            model = MockInference(spec, runtime)
+        elif spec["snapshot"]["trainer_id"] == "qwen-lora-v1":
             from .qwen import Qwen
             model = Qwen(spec, runtime)
         else:

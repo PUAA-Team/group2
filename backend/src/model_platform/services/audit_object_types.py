@@ -5,6 +5,8 @@
 
 - `AUDIT_OBJECT_TYPES`：已知操作代码首段与中文名，与后端 `audit()` 写入的
   操作代码首段保持一致；新增操作代码首段时只改这里，前端不再同步改。
+  新增首段未补中文名时 `backend/tests/test_stage35_4_audit_object_type_coverage.py`
+  的全量扫描测试会失败（stage 35-4）。
 - `list_audit_object_types(db)`：返回已知清单，并补上审计日志里已出现、
   但清单尚未收录的首段（标签直接用代码本身），新增操作代码写出第一条
   事件后即自动出现在下拉里，无需改代码。
@@ -34,6 +36,7 @@ AUDIT_OBJECT_TYPES = [
     ("parameter_templates", "参数模板"),
     ("presets", "示例资产"),
     ("projects", "项目"),
+    ("requests", "请求"),
     ("resources", "计算节点"),
     ("service_keys", "API 密钥"),
     ("services", "在线服务"),

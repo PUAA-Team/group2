@@ -1,22 +1,59 @@
-import { ACTIONS, badge, btn, can, card, date, e, fieldsInfo, graceDaysFilter, jobDuration, link, options, pageHeader, pager, QUOTAS, raw, table, tag, TASKS, workspaceRequired } from "../components.js?v=stage30-5";
+import { ACTIONS, badge, btn, can, card, date, dsPageHeader, e, fieldsInfo, graceDaysFilter, jobDuration, link, options, pageHeader, pager, QUOTAS, raw, sectionCard, statStrip, table, tag, TASKS, workspaceRequired } from "../components.js?v=stage58-1";
 
 const JOB_STATUS_LABELS = { draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中", stopping: "停止中", succeeded: "已完成", failed: "失败", stopped: "已停止", cancelled: "已取消" };
+
+// 节点健康摘要行（56-2，复用 /resources 同一 resource_summary 口径）：
+// 在线节点在线/总数、CPU/GPU 设备总数与占用数；无节点时只给空态。
+// 数值均为后端整数，缺字段时按 0 计，不输出 undefined/NaN。
+function nodeHealth(nodes) {
+  const summary = nodes.nodes || { total: 0, online: 0 };
+  const cpu = nodes.cpu || { total: 0, occupied: 0 };
+  const cuda = nodes.cuda || { total: 0, occupied: 0 };
+  if (!summary.total) return '<div class="empty-state">暂无计算节点</div>';
+  const device = d => `${d.total ?? 0} 个${(d.total ?? 0) ? `（占用 ${d.occupied ?? 0} 个）` : ""}`;
+  return `<dl class="ds-node-health">` +
+    `<div><dt>在线节点</dt><dd>${summary.online ?? 0} / ${summary.total ?? 0}</dd></div>` +
+    `<div><dt>CPU 设备</dt><dd>${device(cpu)}</dd></div>` +
+    `<div><dt>GPU 设备</dt><dd>${device(cuda)}</dd></div></dl>`;
+}
 
 export function renderHome(ctx) {
   if (!ctx.workspace) return pageHeader("工作台") + workspaceRequired(ctx);
   const values = ctx.data.counts || {};
-  // 第四项 hot：运行中/排队中数量大于 0 时数值以主色强调，进行中状态一眼可见。
-  const counts = [["训练项目", values.projects, "/projects", false], ["运行中训练", values.active, "/runs?status=running", true], ["排队中训练", values.queued, "/runs?status=queued", true], ["已完成训练", values.succeeded, "/runs?status=succeeded", false], ["可用数据集", values.datasets, "/datasets", false]].filter(([, value]) => value !== null);
+  const nodes = ctx.data.nodes || null;
+  // 56-2 总览页重做：统计卡片行改为四项健康信号——训练作业总数 / 在线节点 /
+  // 训练中 / 失败；训练中与失败数量大于 0 时数值以主色强调（22-2 进行中高亮
+  // 口径延伸到失败）。排队中 / 已完成 / 数据集不再占统计卡片，仍可从训练
+  // 列表与资产目录到达；无权限的计数为 null 时该卡片直接不出现。
+  const counts = [["训练作业", values.jobs ?? null, "/runs", false],
+    ["在线节点", nodes?.nodes?.online ?? null, "/monitor", false],
+    ["训练中", values.active ?? null, "/runs?status=running", true],
+    ["失败", values.failed ?? null, "/runs?status=failed", true]].filter(([, value]) => value !== null);
   const actions = can(ctx, "training.write") ? '<a class="btn btn-primary" href="#/train/new">新建训练</a>' : "";
-  const rows = (ctx.data.recent_jobs || []).map(item => [raw(link(item.name, `/runs/${item.id}`)), raw(tag(TASKS[item.task_type] || "—")), raw(badge(JOB_STATUS_LABELS[item.status] || item.status)), item.result?.accuracy == null ? "—" : `${(item.result.accuracy * 100).toFixed(1)}%`, item.model_name || "—", item.dataset_name || "—", jobDuration(item), date(item.created_at)]);
-  const shortcuts = [["新建训练", "/train/new", "training.write"], ["导入数据集", "/datasets/new", "datasets.write"], ["在线标注", "/annotation", "datasets.write"], ["模型仓库", "/models", "models.read"]].filter(([, , action]) => can(ctx, action)).map(([label, href]) => `<a class="quick-link" href="#${href}">${label}<span aria-hidden="true">›</span></a>`).join("");
+  // 最近训练表：mock 作业在名称链接之后打“演示数据”徽标（stage 47-1，
+  // 与作业列表行同一文案、同一 tone；47-4 起判定走 job_summary.is_mock，
+  // 46-1 的节点判定口径现已进列表行，result.mock 只作旧响应/无 is_mock
+  // 字段时的回落；失败 mock 作业的 result 恒为空，靠 is_mock 也能打上徽标）。
+  const rows = (ctx.data.recent_jobs || []).map(item => [raw(link(item.name, `/runs/${item.id}`) + (item.is_mock || item.result?.mock ? badge("演示数据") : "")), raw(tag(TASKS[item.task_type] || "—")), raw(badge(JOB_STATUS_LABELS[item.status] || item.status)), item.result?.accuracy == null ? "—" : `${(item.result.accuracy * 100).toFixed(1)}%`, item.model_name || "—", item.dataset_name || "—", jobDuration(item), date(item.created_at)]);
+  const shortcuts = [["新建训练", "/train/new", "training.write"], ["导入数据集", "/datasets/new", "datasets.write"], ["在线标注", "/annotation", "datasets.write"], ["模型仓库", "/models", "models.read"]].filter(([, , action]) => can(ctx, action)).map(([label, href]) => `<a class="ds-quick-tile" href="#${href}">${e(label)}<span aria-hidden="true">›</span></a>`).join("");
   const actionNames = { "presets.create": "添加示例资产", "jobs.create": "创建任务", "jobs.submit": "提交任务", "jobs.stop": "停止任务", "projects.create": "新建项目", "datasets.create": "新增数据集", "dataset_versions.create": "导入数据", "models.create": "登记模型", "model_versions.create": "登记模型版本" };
   const activity = (ctx.data.activity || []).map(item => `<div class="console-activity"><strong>${e(actionNames[item.action] || item.action)}</strong><span>${e(item.actor_name)}</span><time>${date(item.created_at)}</time></div>`).join("");
   const pItems = Array.isArray(ctx.data.pending_items) ? ctx.data.pending_items : [];
-  const pendingBar = pItems.length ? `<div class="section-heading"><h2>待处理事项</h2></div><section class="console-summary">${pItems.map(item => `<a href="#${e(item.href)}"><span>${e(item.label)}</span><strong>${e(item.count)}</strong></a>`).join("")}</section>` : "";
-  return pageHeader("工作台", "", actions) + `<section class="console-summary">${counts.map(([label, value, href, hot]) => `<a href="#${href}"${hot && value > 0 ? ' class="is-active"' : ""}><span>${label}</span><strong>${value ?? "—"}</strong></a>`).join("")}</section>` + pendingBar +
-    `<div class="section-heading"><h2>最近训练</h2>${can(ctx, "training.read") ? '<a class="entity-link" href="#/runs">全部训练</a>' : ""}</div>` + table(["任务", "任务类型", "状态", "准确率", "模型", "数据集", "耗时", "创建时间"], rows, "暂无训练任务") +
-    `<div class="section-heading"><h2>继续操作</h2>${can(ctx, "models.write") && can(ctx, "datasets.write") ? btn("添加示例资产", "modal", "examples") : ""}</div><div class="console-home-bottom"><div class="console-quick">${shortcuts || '<a class="quick-link" href="#/space">用户空间</a>'}</div>${card(`<div class="card-header"><h2>近期操作</h2></div>${activity || '<div class="empty-state">暂无操作记录</div>'}`)}</div>`;
+  // 56-1 设计基座示范：页头与统计卡片行改走新共享组件 dsPageHeader/statStrip
+  //（副标题为当前空间名；待处理事项同样走 statStrip，口径与 counts 一致）。
+  // 56-2：最近训练、节点健康、快捷入口、近期操作全部改走 sectionCard；
+  // 底部两栏（快捷入口 + 近期操作）走 .ds-home-bottom 网格，窄屏纵向堆叠。
+  const pendingBar = pItems.length ? `<div class="section-heading"><h2>待处理事项</h2></div>` + statStrip(pItems.map(item => [item.label, item.count, item.href, false])) : "";
+  const recentCard = sectionCard("最近训练",
+    table(["任务", "任务类型", "状态", "准确率", "模型", "数据集", "耗时", "创建时间"], rows, "暂无训练任务"),
+    can(ctx, "training.read") ? '<a class="entity-link" href="#/runs">全部训练</a>' : "", false);
+  const nodeCard = nodes ? sectionCard("节点健康", nodeHealth(nodes), '<a class="entity-link" href="#/monitor">资源监控</a>') : "";
+  const quickCard = sectionCard("快捷入口",
+    `<div class="ds-quick-grid">${shortcuts || '<a class="ds-quick-tile" href="#/space">用户空间<span aria-hidden="true">›</span></a>'}</div>`,
+    can(ctx, "models.write") && can(ctx, "datasets.write") ? btn("添加示例资产", "modal", "examples") : "");
+  const activityCard = sectionCard("近期操作", activity || '<div class="empty-state">暂无操作记录</div>');
+  return dsPageHeader("工作台", ctx.workspace?.name || "", actions) + statStrip(counts) + pendingBar + recentCard + nodeCard +
+    `<div class="ds-home-bottom">${quickCard}${activityCard}</div>`;
 }
 
 export function renderSpace(ctx) {

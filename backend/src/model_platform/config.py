@@ -1,3 +1,4 @@
+import ipaddress
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -8,9 +9,11 @@ class Settings:
     runtime_dir: Path = field(default_factory=lambda: Path(os.environ.get(
         "MT_RUNTIME_DIR") or "D:/model-training-demo/backend-runtime"))
     database_url: str | None = field(default_factory=lambda: os.environ.get("MT_DATABASE_URL"))
+    # 允许的跨域来源（stage 41-3，40-5 残留）：默认值已去掉 8765 演示原型
+    # 的两个源——原型不发任何后端请求，该 CORS 项当前无实际作用。
     allowed_origins: tuple[str, ...] = field(default_factory=lambda: tuple(
         value.strip() for value in os.environ.get(
-            "MT_ALLOWED_ORIGINS", "http://127.0.0.1:8000,http://localhost:8000,http://127.0.0.1:8765,http://localhost:8765").split(",") if value.strip()))
+            "MT_ALLOWED_ORIGINS", "http://127.0.0.1:8000,http://localhost:8000").split(",") if value.strip()))
     secure_cookie: bool = field(default_factory=lambda: os.environ.get("MT_SECURE_COOKIE") == "1")
     csrf_secret: str = field(default_factory=lambda: os.environ.get("MT_CSRF_SECRET") or "")
     allow_browser_setup: bool = field(default_factory=lambda: os.environ.get("MT_ALLOW_BROWSER_SETUP") == "1")
@@ -35,12 +38,43 @@ class Settings:
     torch_python: str = field(default_factory=lambda: os.environ.get("MT_TORCH_PYTHON") or "D:/Anaconda/anzhuang/envs/torch_env/python.exe")
     llm_python: str = field(default_factory=lambda: os.environ.get("MT_LLM_PYTHON") or "D:/model-training-demo/worker-llm-runtime/.venv/Scripts/python.exe")
     local_model_cache: str = field(default_factory=lambda: os.environ.get("MT_MODEL_CACHE") or "D:/model-training-demo/worker-llm-runtime/cache/huggingface")
+    # 存储对账扫描分批大小（stage 36-4，35-5 残留）：一次从磁盘迭代器取这么多条
+    # 路径处理，批内比对记账、批间不持有全量清单；可通过 MT_STORAGE_SCAN_BATCH_SIZE 覆盖。
+    storage_scan_batch_size: int = field(default_factory=lambda: int(os.environ.get("MT_STORAGE_SCAN_BATCH_SIZE") or 1000))
+    # 可信代理链（stage 38-1，34-3 残留）：部署拓扑改为多级代理时，只有
+    # 直连对端与 X-Forwarded-For 链上连续可信的代理才可信；逗号分隔的
+    # IP 或 CIDR（如 "10.0.0.1, 10.0.1.0/24"），可通过 MT_TRUSTED_PROXIES
+    # 覆盖；留空时保持 34-3 单跳口径（XFF 首项优先），本地直连与单跳
+    # 行为不变；配错会误判来源 IP，见 docs/stage38-1/实施与验收.md。
+    trusted_proxies: str = field(default_factory=lambda: os.environ.get("MT_TRUSTED_PROXIES") or "")
+    # 邀请清理失败告警（stage 37-4，25-4/26-3 残留）：systemd 定时器清理失败时
+    # 经 WxPusher 通知管理员；appToken 与接收人 UID 由部署方配在 .env 里，
+    # 两项缺一即不告警（只记失败审计与日志）；密钥绝不写入仓库。
+    sweep_alert_wxpusher_app_token: str = field(default_factory=lambda: os.environ.get("MT_SWEEP_ALERT_WXPUSHER_APP_TOKEN") or "")
+    sweep_alert_wxpusher_uid: str = field(default_factory=lambda: os.environ.get("MT_SWEEP_ALERT_WXPUSHER_UID") or "")
 
     def __post_init__(self):
         if not self.runtime_dir.is_absolute():
             raise ValueError("MT_RUNTIME_DIR 必须是绝对路径")
         if "*" in self.allowed_origins:
             raise ValueError("不允许通配符来源")
+        if not 1 <= self.storage_scan_batch_size <= 100000:
+            raise ValueError("MT_STORAGE_SCAN_BATCH_SIZE 必须在 1 到 100000 之间")
+        networks = []
+        for value in self.trusted_proxies.split(","):
+            value = value.strip()
+            if not value:
+                continue
+            try:
+                networks.append(ipaddress.ip_network(value, strict=False))
+            except ValueError:
+                raise ValueError(f"MT_TRUSTED_PROXIES 含非法 IP/CIDR：{value}")
+        object.__setattr__(self, "_trusted_proxy_networks", tuple(networks))
+
+    @property
+    def trusted_proxy_networks(self) -> tuple:
+        """MT_TRUSTED_PROXIES 解析后的网段元组（stage 38-1）；未配时为空元组。"""
+        return getattr(self, "_trusted_proxy_networks", ())
 
     @property
     def db_url(self) -> str:

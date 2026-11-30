@@ -155,3 +155,6 @@ class AuditEvent(Timestamp, Base):
     result: Mapped[str] = mapped_column(String(24), default="success")
     error_code: Mapped[str | None] = mapped_column(String(64))
     request_id: Mapped[str | None] = mapped_column(String(32))
+    # 事件详情（stage 32-5）：JSON，可空；存储对账清理把失败清单与清理
+    # 计数记在这里，对账页进页时读回最近一次失败记录展示。
+    details: Mapped[dict | None] = mapped_column(JSON, nullable=True)

@@ -9,7 +9,7 @@ def test_overview_uses_whole_workspace_and_keeps_empty_counts(admin, workspace):
     result = admin.get(base + "/overview")
     assert result.status_code == 200, result.text
     data = result.json()["data"]
-    assert data["counts"] == dict(projects=0, queued=0, active=0, succeeded=0, datasets=0, models=0)
+    assert data["counts"] == dict(projects=0, queued=0, active=0, succeeded=0, datasets=0, models=0, jobs=0, failed=0)
     admin.post(base + "/projects", json={"name": "本空间项目"})
     other = admin.post("/api/v1/workspaces", json={"name": "隔离空间"}).json()["data"]["id"]
     admin.post(f"/api/v1/workspaces/{other}/projects", json={"name": "不可串入"})

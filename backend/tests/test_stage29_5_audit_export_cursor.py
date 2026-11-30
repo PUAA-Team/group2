@@ -30,6 +30,16 @@ def parse_export(content):
     return list(csv.reader(io.StringIO(content.decode('utf-8-sig'))))
 
 
+def _insert_new_event(app, workspace):
+    """中途插入一条新审计事件（38-4：种子 helper，测试函数内不再直接构造 AuditEvent）。"""
+    with app.state.sessions() as insert_db:
+        owner = insert_db.scalar(select(User).where(User.account == 'owner'))
+        insert_db.add(AuditEvent(id=new_id('evt'), actor_id=owner.id, workspace_id=workspace,
+                                 action='datasets.create', target_id='tgt-new',
+                                 created_at=datetime(2026, 11, 20, 16, tzinfo=timezone.utc)))
+        insert_db.commit()
+
+
 def test_audit_export_cursor_no_dup_no_missing_when_new_event_inserted_mid_export(app, admin, workspace, monkeypatch):
     """导出中途插入新事件仍不重不漏（stage 29-5 核心回归）：新事件时间最新、排在游标之前，
     偏移分页会在页边界把上页末行重复导出并丢掉最后一行，游标分页只取上页末条之后的行。"""
@@ -44,12 +54,7 @@ def test_audit_export_cursor_no_dup_no_missing_when_new_event_inserted_mid_expor
         chunks = [next(stream), next(stream)]
         # 结束当前读事务，让下一页查询看到随后提交的新事件（SQLite 快照隔离下同一事务看不到新提交）
         db.rollback()
-        with app.state.sessions() as insert_db:
-            insert_owner = insert_db.scalar(select(User).where(User.account == 'owner'))
-            insert_db.add(AuditEvent(id=new_id('evt'), actor_id=insert_owner.id, workspace_id=workspace,
-                                     action='datasets.create', target_id='tgt-new',
-                                     created_at=datetime(2026, 11, 20, 16, tzinfo=timezone.utc)))
-            insert_db.commit()
+        _insert_new_event(app, workspace)
         chunks.extend(stream)
         records = parse_export(b''.join(chunks))
     assert records[0] == ['时间', '操作', '操作者', '工作空间', '目标', '结果', '错误码', '请求编号']

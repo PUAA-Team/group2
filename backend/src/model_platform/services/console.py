@@ -9,27 +9,36 @@ from ..job_models import Execution, Job, Project
 from ..models import AuditEvent, Dataset, DatasetVersion, Membership, ModelAsset, ModelVersion, User, Workspace
 from ..permissions import effective_policy, workspace_access
 from .common import page_data, search_query, serialize
+from .compute_views import resource_summary
+from .jobs import job_is_mock, job_mock_flags
 
 
-def overview(db, actor, workspace_id):
+# Stage 56-2 工作台总览页重做：概览除原有计数外再带训练作业总数与失败数
+#（统计卡片行四项：训练作业 / 在线节点 / 训练中 / 失败），以及节点健康摘要
+#（复用资源页同一 resource_summary 口径：节点在线/总数与 CPU/GPU 设备占用）。
+# 节点摘要只在调用方有 resources.read 权限且传了 settings 时才给（与
+# /resources 列表同一权限口径）；无权限或 settings 缺失时为 None，前端不渲染该区块。
+def overview(db, actor, workspace_id, settings=None):
     space = db.get(Workspace, workspace_id)
     if space is None or (not actor.is_admin and not db.get(Membership, (workspace_id, actor.id))):
         raise Problem(404, "NOT_FOUND", "工作空间不存在")
     actions, _ = effective_policy(db, actor)
-    counts = {key: None for key in ("projects", "queued", "active", "succeeded", "datasets", "models")}
+    counts = {key: None for key in ("projects", "queued", "active", "succeeded", "datasets", "models", "jobs", "failed")}
     recent, activity = [], []
     if "training.read" in actions:
         counts["projects"] = db.scalar(select(func.count()).select_from(Project).where(Project.workspace_id == workspace_id))
         status_counts = dict(db.execute(select(Job.status, func.count()).where(Job.workspace_id == workspace_id, Job.kind == "train").group_by(Job.status)).all())
-        counts.update(queued=status_counts.get("queued", 0), active=sum(status_counts.get(key, 0) for key in ("preparing", "running", "stopping")), succeeded=status_counts.get("succeeded", 0))
-        recent = [job_summary(db, item) for item in db.scalars(select(Job).where(Job.workspace_id == workspace_id, Job.kind == "train").order_by(Job.created_at.desc(), Job.id.desc()).limit(6))]
+        counts.update(queued=status_counts.get("queued", 0), active=sum(status_counts.get(key, 0) for key in ("preparing", "running", "stopping")), succeeded=status_counts.get("succeeded", 0),
+                      jobs=sum(status_counts.values()), failed=status_counts.get("failed", 0))
+        recent = job_summaries(db, db.scalars(select(Job).where(Job.workspace_id == workspace_id, Job.kind == "train").order_by(Job.created_at.desc(), Job.id.desc()).limit(6)))
     if "datasets.read" in actions:
         counts["datasets"] = db.scalar(select(func.count(func.distinct(Dataset.id))).join(DatasetVersion, DatasetVersion.dataset_id == Dataset.id).where(Dataset.workspace_id == workspace_id, DatasetVersion.status == "available"))
     if "models.read" in actions:
         counts["models"] = db.scalar(select(func.count()).select_from(ModelAsset).where(ModelAsset.workspace_id == workspace_id))
     if "audit.read" in actions:
         for event, name in db.execute(select(AuditEvent, User.display_name).join(User, User.id == AuditEvent.actor_id).where(AuditEvent.workspace_id == workspace_id).order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc()).limit(6)):
-            activity.append({**serialize(event), "actor_name": name})
+            # stage 33-4：动态行不再带 details（与审计列表同一口径）。
+            activity.append({**serialize(event, exclude=("details",)), "actor_name": name})
     pending = []
     if "members.manage" in actions:
         join_cnt = db.scalar(select(func.count()).select_from(WorkspaceJoinRequest).where(WorkspaceJoinRequest.workspace_id == workspace_id, WorkspaceJoinRequest.status == "pending")) or 0
@@ -43,7 +52,8 @@ def overview(db, actor, workspace_id):
         failed_cnt = db.scalar(select(func.count()).select_from(Job).where(Job.workspace_id == workspace_id, Job.kind == "train", Job.status == "failed")) or 0
         if failed_cnt:
             pending.append({"key": "failed_jobs", "label": "失败训练任务", "count": failed_cnt, "href": "/runs?status=failed"})
-    return {"counts": counts, "recent_jobs": recent, "activity": activity, "pending_items": pending}
+    nodes = resource_summary(db, settings, workspace_id) if "resources.read" in actions and settings is not None else None
+    return {"counts": counts, "recent_jobs": recent, "activity": activity, "pending_items": pending, "nodes": nodes}
 
 
 def my_jobs(db, actor, workspace_id, page, page_size):
@@ -56,23 +66,43 @@ def my_jobs(db, actor, workspace_id, page, page_size):
         return [], {"page": page, "page_size": page_size, "total": 0}
     query = select(Job).where(Job.workspace_id == workspace_id, Job.created_by == actor.id, Job.kind.in_(allowed_kinds)).order_by(Job.created_at.desc(), Job.id.desc())
     rows, pagination = page_data(db, query, page, page_size)
-    return [job_summary(db, db.get(Job, row["id"])) for row in rows], pagination
+    return job_summaries(db, [db.get(Job, row["id"]) for row in rows]), pagination
 
 
-def job_summary(db, job):
+def job_summary(db, job, execution=None, is_mock=None):
     version = db.get(ModelVersion, job.model_version_id)
     model = db.get(ModelAsset, version.model_id) if version else None
     dataset_version = db.get(DatasetVersion, job.dataset_version_id) if job.dataset_version_id else None
     dataset = db.get(Dataset, dataset_version.dataset_id) if dataset_version else None
     # 工作台耗时列用：执行起止时间来自 executions 表，无执行记录时为 None。
-    execution = db.scalar(select(Execution).where(Execution.job_id == job.id))
+    # 调用方可预取 execution 与 is_mock 传进来（列表批量汇总），避免每行多查；
+    # 未传时按需取执行记录并走 job_is_mock 单行判定（46-1 口径），结果一致。
+    if execution is None:
+        execution = db.scalar(select(Execution).where(Execution.job_id == job.id))
     started_at = execution.started_at if execution else None
     finished_at = execution.finished_at if execution else None
+    if is_mock is None:
+        is_mock = job_is_mock(db, job, execution)
     return {**serialize(job, exclude={"artifact_key"}), "model_name": model.name if model else None,
             "model_version": version.version if version else None, "task_type": model.task_type if model else None,
             "dataset_name": dataset.name if dataset else None, "dataset_number": dataset_version.number if dataset_version else None,
             "started_at": aware(started_at).isoformat() if started_at else None,
-            "finished_at": aware(finished_at).isoformat() if finished_at else None}
+            "finished_at": aware(finished_at).isoformat() if finished_at else None,
+            "is_mock": is_mock}
+
+
+def job_summaries(db, jobs):
+    """列表批量汇总：一批作业一次取齐执行记录与演示标记（job_mock_flags），
+    再逐行调 job_summary（行内模型/数据集查询仍按原口径）；单行汇总仍走
+    job_summary（内部按需算 is_mock），两者结果一致。"""
+    jobs = list(jobs)
+    if not jobs:
+        return []
+    executions = {}
+    for execution in db.scalars(select(Execution).where(Execution.job_id.in_([job.id for job in jobs]))):
+        executions.setdefault(execution.job_id, execution)
+    flags = job_mock_flags(db, jobs, executions)
+    return [job_summary(db, job, execution=executions.get(job.id), is_mock=flags[job.id]) for job in jobs]
 
 
 def category_condition(category):

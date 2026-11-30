@@ -81,7 +81,7 @@ test("用户空间页：接口返回 14 天时选中自定义并回显输入框"
   assert.ok(html.includes('value="14"'), "自定义输入框应回显 14 天");
 });
 
-test("宽限期选择器 change 联动：选自定义只展开输入框，预设与输入值写 URL，非法值回落默认并提示", async () => {
+test("宽限期选择器 change 联动：选自定义只展开输入框，改选预设写 URL；自定义输入改走 input 防抖（stage 32-2）", async () => {
   const handlers = {};
   const customInput = { hidden: true, focused: false, focus() { this.focused = true; } };
   globalThis.document = {
@@ -112,12 +112,10 @@ test("宽限期选择器 change 联动：选自定义只展开输入框，预设
   handlers.change({ target: target("[data-grace-days-select]", "30") });
   assert.equal(customInput.hidden, true, "改选预设时应隐藏输入框");
   assert.equal(navigations.at(-1), "/admin/users?grace_days=30&page=1", "改选预设应写 URL 刷新");
+  // 自定义输入框不再走 change 事件（stage 32-2：改走 input 300ms 防抖），
+  // 回车/失焦不应再发一次导航，校验与写 URL 见 stage32-2 测试。
+  const before = navigations.length;
   handlers.change({ target: target("[data-grace-days-custom]", "14") });
-  assert.equal(navigations.at(-1), "/admin/users?grace_days=14&page=1", "输入 14 天应写 URL 刷新");
-  handlers.change({ target: target("[data-grace-days-custom]", "400") });
-  assert.equal(toasts.at(-1), "请输入 0–365 的整数天数，已恢复默认宽限期（7 天）", "超范围值应提示");
-  assert.equal(navigations.at(-1), "/admin/users?page=1", "超范围值应回落默认 7 天（删 URL 参数）");
-  handlers.change({ target: target("[data-grace-days-custom]", "12.5") });
-  assert.equal(toasts.at(-1), "请输入 0–365 的整数天数，已恢复默认宽限期（7 天）", "非整数值应提示");
-  assert.equal(navigations.at(-1), "/admin/users?page=1", "非整数值应回落默认 7 天");
+  assert.equal(navigations.length, before, "自定义输入框的 change 不应再写 URL");
+  assert.equal(toasts.length, 0, "自定义输入框的 change 不应再提示");
 });

@@ -28,9 +28,20 @@ def node_accepts_tasks(node, settings, now=None):
     return node.approved and node.enabled and not node.revoked and node_is_online(node, settings, now)
 
 
-def device_fits(job, device, runtime):
+def node_is_mock(node, devices=()):
+    """演示（mock）节点判定：节点名以 mock- 开头，或任一设备型号以 mock
+    开头；与 services.jobs.job_is_mock / job_mock_flags 同一口径，供调度器
+    在不查库的情况下用已加载的设备清单判定。"""
+    return node.name.startswith("mock-") or any(
+        (device.name or "").startswith("mock") for device in devices)
+
+
+def device_fits(job, device, runtime, *, mock_cuda_ok=False):
+    # mock_cuda_ok：仅 mock 节点认领显式指定到本节点的 cuda 作业时为真
+    # （50-1）；未指定节点的真实 cuda 作业仍受 cuda_available 门禁，
+    # 不会被静默派给 mock 节点出 mock 结果。
     return (device.kind == job.device_kind and device.memory_mb >= job.min_memory_mb
-            and (device.kind != "cuda" or runtime.get("cuda_available")))
+            and (device.kind != "cuda" or runtime.get("cuda_available") or mock_cuda_ok))
 
 
 def runtime_fits(job, runtime):

@@ -1,5 +1,5 @@
-import { btn, date, e, fieldsInfo, input, options, select } from './components.js?v=stage30-5';
-import { devicePurposes } from './labels.js?v=stage30-5';
+import { btn, date, e, fieldsInfo, input, options, select } from './components.js?v=stage58-1';
+import { devicePurposes } from './labels.js?v=stage58-1';
 
 export const reviewButton = (ctx, job) => ctx.session?.user?.is_admin && ctx.session?.access?.actions?.includes('resources.manage') && job.execution ?
   btn(job.execution.finished_at ? '核查记录' : '执行核查', 'gov-review', job.execution.id) : '';
@@ -25,7 +25,11 @@ export function historyHtml(history, kind = 'cpu') {
     if (segment.length) segments.push(segment);
     return segments.map(part => `<polyline fill="none" stroke="${colors[index]}" stroke-width="2" points="${part.map(p => `${p.x},${p.y}`).join(' ')}"/>` + part.map(p => `<circle cx="${p.x}" cy="${p.y}" r="3" fill="${colors[index]}"><title>${e(date(p.at))} ${p.val.toFixed(1)}%</title></circle>`).join('')).join('');
   }).join('');
-  return `<section class="execution-chart"><div class="section-heading"><h2>历史监控</h2><div class="heading-actions"><span class="chart-legend" data-palette="history" data-line="0">利用率</span><span class="chart-legend" data-palette="history" data-line="1">${kind === 'cuda' ? '显存' : '内存'}</span></div></div><svg viewBox="0 0 600 210" role="img" aria-label="真实资源历史采样">${[0, 50, 100].map(n => `<text x="40" y="${183 - n * 1.5}" text-anchor="end">${n}%</text><line x1="48" x2="568" y1="${178 - n * 1.5}" y2="${178 - n * 1.5}" stroke="#e6eaf0"/>`).join('')}${lines}<text x="48" y="203">${e(new Date(start).toLocaleTimeString('zh-CN'))}</text><text x="568" y="203" text-anchor="end">${e(new Date(end).toLocaleTimeString('zh-CN'))}</text></svg></section>`;
+  // 56-5：历史监控图标题行走 ds-section-card-head，与详情页其余
+  // sectionCard 同口径；区块本身已由 live.css 的 .execution-chart 给
+  // 卡片样式（白底、边框、圆角），不再另套 .card，避免双重内边距。
+  // 图例与折线颜色口径不变（23-1 CSP 口径）。
+  return `<section class="execution-chart"><div class="ds-section-card-head"><h2>历史监控</h2><div class="heading-actions"><span class="chart-legend" data-palette="history" data-line="0">利用率</span><span class="chart-legend" data-palette="history" data-line="1">${kind === 'cuda' ? '显存' : '内存'}</span></div></div><svg viewBox="0 0 600 210" role="img" aria-label="真实资源历史采样">${[0, 50, 100].map(n => `<text x="40" y="${183 - n * 1.5}" text-anchor="end">${n}%</text><line x1="48" x2="568" y1="${178 - n * 1.5}" y2="${178 - n * 1.5}" stroke="#e6eaf0"/>`).join('')}${lines}<text x="48" y="203">${e(new Date(start).toLocaleTimeString('zh-CN'))}</text><text x="568" y="203" text-anchor="end">${e(new Date(end).toLocaleTimeString('zh-CN'))}</text></svg></section>`;
 }
 
 export function governanceDialog(modal) {

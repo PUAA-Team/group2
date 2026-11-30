@@ -6,7 +6,7 @@ from ..job_models import Job, Project
 from ..job_schemas import ProjectArchive, ProjectPatch
 from ..permissions import workspace_access
 from ..services.common import audit, commit, find_asset, revision_update, serialize
-from ..services.console import job_summary, project_rows
+from ..services.console import job_summaries, project_rows
 from ..services.workspace_lifecycle import delete_project
 from .deps import Actor, Db, Expected
 
@@ -18,8 +18,8 @@ def detail(workspace_id: str, project_id: str, request: Request, actor: Actor, d
     workspace_access(db, actor, workspace_id, 'training.read')
     project = find_asset(db, Project, workspace_id, project_id)
     value = project_rows(db, [serialize(project)])[0]
-    value['recent_jobs'] = [job_summary(db, job) for job in db.scalars(select(Job).where(
-        Job.project_id == project.id, Job.kind == 'train').order_by(Job.created_at.desc(), Job.id.desc()).limit(10))]
+    value['recent_jobs'] = job_summaries(db, db.scalars(select(Job).where(
+        Job.project_id == project.id, Job.kind == 'train').order_by(Job.created_at.desc(), Job.id.desc()).limit(10)))
     return response(request, value)
 
 
