@@ -298,3 +298,54 @@
 .ds-audit-target{white-space:normal}
 .ds-audit-target .live-source{max-width:180px}
 }
+/* 58-5 节点与资源页再改：资源总览 hero 带 + 节点分组两级 + 节点级利用率条。
+   hero 取代 56-5 的 ds-stat-strip 统计卡片行（58-2 总览页同款主次分层：
+   在线节点 40px 主指标、其余指标 24px 竖线分隔），右侧为全站 CPU/GPU
+   平均利用率与显存/内存占用比可视化；设备页节点按状态分在线/未在线
+   两组，组头给节点数与组平均利用率；节点卡片在元数据网格与设备卡片
+   之间加节点级利用率条（每类设备一行）。只用 tokens 变量、不引入新色值；
+   767px 以下 hero 纵向堆叠、利用率条换行；侧边栏不动。 */
+.ds-resource-hero{display:flex;align-items:stretch;margin:4px 0 var(--space-5);background:#fff;border:1px solid var(--line);border-radius:var(--radius-panel)}
+.ds-resource-hero a{color:var(--ink)}
+.ds-resource-hero a:hover{color:var(--accent-dark)}
+.ds-resource-hero-main{display:flex;flex-direction:column;justify-content:center;min-width:0;padding:var(--space-5) var(--space-6)}
+.ds-resource-hero-main strong{display:block;font-size:40px;line-height:1;font-weight:650}
+.ds-resource-hero-main span{display:block;margin-top:var(--space-1);color:var(--muted);font-size:var(--text-base)}
+.ds-resource-hero-rest{display:flex;flex:1;min-width:0}
+.ds-resource-hero-item{display:flex;flex-direction:column;justify-content:center;gap:var(--space-2);flex:1;min-width:0;padding:var(--space-5) var(--space-4);border-left:1px solid var(--line)}
+.ds-resource-hero-item strong{display:block;font-size:var(--text-stat);font-weight:600}
+.ds-resource-hero-item span{display:block;color:var(--muted);font-size:var(--text-sm)}
+.ds-resource-hero-item.is-active strong{color:var(--accent)}
+.ds-resource-hero-utils{display:flex;flex-direction:column;justify-content:center;gap:var(--space-2);min-width:300px;padding:var(--space-5);border-left:1px solid var(--line)}
+.ds-resource-hero-util{display:flex;align-items:center;gap:var(--space-2);font-size:var(--text-sm)}
+.ds-resource-hero-util>span:first-child{flex:none;width:104px;color:var(--muted)}
+.ds-resource-hero-util .live-progress{display:block;flex:1;min-width:0;width:auto;max-width:none;margin:0}
+.ds-resource-hero-util strong{flex:none;font-weight:600}
+.ds-resource-hero-util-mem{flex:none;color:var(--muted)}
+.ds-resource-hero-utils-note{color:var(--muted);font-size:var(--text-sm)}
+/* 节点分组：组头状态点 + 组名 + 节点数 + 组平均利用率，组内节点卡片
+   最后一张不另留卡片下边距（组间距由组容器给）。 */
+.ds-node-group{margin-bottom:var(--space-5)}
+.ds-node-group-head{display:flex;align-items:center;gap:var(--space-2);margin:0 0 var(--space-3)}
+.ds-node-group-head h2{margin:0;font-size:var(--text-lg);font-weight:600}
+.ds-node-group-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--gray-400)}
+.ds-node-group.is-online .ds-node-group-dot{background:var(--green)}
+.ds-node-group-count{color:var(--muted);font-size:var(--text-sm)}
+.ds-node-group-util{color:var(--muted);font-size:var(--text-sm)}
+.ds-node-group .ds-node-card:last-child{margin-bottom:0}
+/* 节点级利用率条：灰底条块，每行种类 + 平均利用率条 + 数值 + 占用比。 */
+.ds-node-util{display:flex;flex-direction:column;gap:var(--space-2);margin-bottom:var(--space-4);padding:var(--space-3) var(--space-4);background:var(--gray-100);border:1px solid var(--line);border-radius:var(--radius-panel)}
+.ds-node-util-row{display:flex;align-items:center;gap:var(--space-2);font-size:var(--text-sm)}
+.ds-node-util-kind{flex:none;width:32px;font-weight:600}
+.ds-node-util-row .live-progress{display:block;flex:1;min-width:0;width:auto;max-width:none;margin:0}
+.ds-node-util-row strong{flex:none;font-weight:600}
+.ds-node-util-mem{flex:none;color:var(--muted)}
+@media(max-width:767px){
+.ds-resource-hero{flex-direction:column}
+.ds-resource-hero-main strong{font-size:32px}
+.ds-resource-hero-rest{flex-direction:column}
+.ds-resource-hero-item{border-left:0;border-top:1px solid var(--line);padding:var(--space-3) var(--space-4)}
+.ds-resource-hero-utils{min-width:0;border-left:0;border-top:1px solid var(--line)}
+.ds-node-util-row{flex-wrap:wrap}
+.ds-node-util-mem{flex-basis:100%}
+}

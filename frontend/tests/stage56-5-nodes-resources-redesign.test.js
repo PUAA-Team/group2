@@ -62,9 +62,9 @@ test("资源监控设备页：节点成卡片，含元数据网格与设备卡�
   assert.ok(html.includes('class="ds-meta-grid"') && html.includes("<dt>空间</dt>") && html.includes("<dt>系统</dt>") && html.includes("<dt>GPU</dt>") && html.includes("<dt>最近心跳</dt>"), "节点卡片应有元数据网格");
   assert.ok(html.includes('class="device-cards"') && html.includes('class="device-card"'), "设备仍应渲染为卡片网格");
   assert.ok(html.includes("RTX 4060") && html.includes("45%") && html.includes('data-progress="45"'), "利用率条应保留");
-  assert.ok(html.includes('class="ds-stat-strip'), "资源汇总应走统计卡片行");
+  assert.ok(html.includes('class="ds-resource-hero'), "资源汇总应走总览 hero 带");
   assert.ok(html.includes("在线节点") && html.includes("1 / 1") && html.includes('href="#/admin/resources?tab=nodes"'), "在线节点卡应链向节点表");
-  assert.ok(html.includes("失联占用") && html.includes('class="is-active"'), "失联占用大于 0 时应主色高亮");
+  assert.ok(html.includes("失联占用") && html.includes("ds-resource-hero-item is-active"), "失联占用大于 0 时应主色高亮");
   assert.ok(html.includes('class="ds-filter-bar"') && html.includes("搜索节点"), "筛选行应收进筛选横条");
   assert.ok(html.includes("共 1 个计算节点"), "页头副标题应给节点总数");
   assert.ok(html.includes("配置") && html.includes("探测"), "节点卡片操作区应保留配置与探测");
@@ -173,6 +173,6 @@ test("资产详情：汇总条保留三列结构并走新卡片样式，元数�
   assert.ok(!html.includes(XSS) && html.includes("&lt;script&gt;"), "注入内容应转义");
 });
 
-test("缓存版本：ASSET_VERSION 已 bump 到 stage58-4", () => {
-  assert.equal(ASSET_VERSION, "stage58-4");
+test("缓存版本：ASSET_VERSION 已 bump 到 stage58-5", () => {
+  assert.equal(ASSET_VERSION, "stage58-5");
 });

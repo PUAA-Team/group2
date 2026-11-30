@@ -1,6 +1,6 @@
-import { badge, btn, can, card, date, dsMetaGrid, dsNodeCard, dsPageHeader, e, input, link, options, pager, progressBar, raw, sectionCard, select, statStrip, table, tableBare, tag, toolbar } from "./components.js?v=stage58-4";
-import { historyHtml } from './governance.js?v=stage58-4';
-import { devicePurposes } from './labels.js?v=stage58-4';
+import { badge, btn, can, card, date, dsMetaGrid, dsNodeCard, dsPageHeader, e, input, link, options, pager, progressBar, raw, sectionCard, select, table, tableBare, tag, toolbar } from "./components.js?v=stage58-5";
+import { historyHtml } from './governance.js?v=stage58-5';
+import { devicePurposes } from './labels.js?v=stage58-5';
 
 export const isComputePage = path => ["/monitor", "/admin/resources"].includes(path);
 
@@ -24,19 +24,93 @@ export async function loadCompute(api, ctx, signal) {
 }
 
 const nodeRoute = (ctx, node) => `${ctx.path}?node=${encodeURIComponent(node.id)}`;
-// 资源汇总统计卡片行（56-5，替代旧的 tag 汇总）：在线节点链向节点表，
-// CPU/GPU 占用链向设备页，失联占用大于 0 时主色高亮并同样链向设备页。
-function summaryStrip(ctx, summary) {
+// 设备利用率汇总（58-5）：按种类汇总已上报设备的平均利用率与内存/显存
+// 占用比。平均利用率只计 metrics.utilization 已上报的设备，占用比只计
+// 用量与总量均已上报的设备；两类均无上报时对应项为 null，不冒充 0。
+// 设备口径与 deviceCards 一致：present 或已预留执行的设备才计入。
+function kindUtilization(devices, kind) {
+  const list = (devices || []).filter(device => device.kind === kind && (device.present || device.reserved_execution_id));
+  if (!list.length) return null;
+  const reported = list.filter(device => device.metrics?.utilization != null);
+  const memReported = list.filter(device => device.metrics?.used_memory_mb != null && device.memory_mb);
+  const avgUtil = reported.length ? Math.round(reported.reduce((sum, device) => sum + device.metrics.utilization, 0) / reported.length) : null;
+  const memTotal = memReported.reduce((sum, device) => sum + device.memory_mb, 0);
+  const memUsed = memReported.reduce((sum, device) => sum + device.metrics.used_memory_mb, 0);
+  return { avgUtil, memPct: memTotal ? Math.round(memUsed / memTotal * 100) : null, memTotal: memReported.length ? memTotal : null };
+}
+
+// 节点级利用率条（58-5）：每类设备一行（平均利用率条 + 显存/内存占用比），
+// 未上报显示“—”不冒充 0；节点上两类设备均无时不渲染。
+function nodeUtilization(node) {
+  const devices = (node.devices || []).filter(device => device.present || device.reserved_execution_id);
+  const rows = [["cpu", "CPU", "内存"], ["cuda", "GPU", "显存"]].map(([kind, label, memLabel]) => {
+    const stats = kindUtilization(devices, kind);
+    if (!stats) return "";
+    const util = stats.avgUtil == null ? "<strong>—</strong>" : `${progressBar(stats.avgUtil)}<strong>${stats.avgUtil}%</strong>`;
+    const mem = stats.memPct == null ? `<span class="ds-node-util-mem">${memLabel} —</span>` : `<span class="ds-node-util-mem">${memLabel}占用 ${stats.memPct}%</span>`;
+    return `<div class="ds-node-util-row"><span class="ds-node-util-kind">${label}</span>${util}${mem}</div>`;
+  }).join("");
+  return rows ? `<div class="ds-node-util">${rows}</div>` : "";
+}
+
+// 资源总览 hero 带（58-5，取代 56-5 的 statStrip 统计卡片行）：左侧大数字
+// 主指标（在线节点 40px）+ 其余指标 24px 竖线分隔，右侧为 CPU/GPU 平均
+// 利用率与显存/内存占用比可视化。数字 markup 与旧统计卡片行一致
+// （compute.test.js 断言复用），失联占用大于 0 时主色高亮；利用率按当前
+// 页设备统计，分页超过一页时注明口径。
+function resourceHero(ctx, summary, nodes) {
   if (!summary) return "";
-  const { nodes, cpu, cuda } = summary;
+  const { nodes: nodeCounts, cpu, cuda } = summary;
   const disconnected = cpu.disconnected_occupied + cuda.disconnected_occupied;
+  const allDevices = (nodes || []).flatMap(node => node.devices || []);
+  const main = `<div class="ds-resource-hero-main"><a href="#${e(`${ctx.path}?tab=nodes`)}"><strong>${nodeCounts.online} / ${nodeCounts.total}</strong><span>在线节点</span></a></div>`;
   const items = [
-    ["在线节点", `${nodes.online} / ${nodes.total}`, `${ctx.path}?tab=nodes`, false],
     ["CPU 占用", `${cpu.occupied} / ${cpu.total}`, `${ctx.path}?tab=devices`, false],
     ["GPU 占用", `${cuda.occupied} / ${cuda.total}`, `${ctx.path}?tab=devices`, false],
   ];
   if (disconnected) items.push(["失联占用", String(disconnected), `${ctx.path}?tab=devices`, true]);
-  return statStrip(items);
+  const rest = items.map(([label, value, href, hot]) =>
+    `<div class="ds-resource-hero-item${hot && Number(value) > 0 ? " is-active" : ""}"><a href="#${e(href)}"><span>${e(label)}</span><strong>${e(value)}</strong></a></div>`).join("");
+  const utils = [["cpu", "CPU 平均利用率", "内存"], ["cuda", "GPU 平均利用率", "显存"]].map(([kind, label, memLabel]) => {
+    const stats = kindUtilization(allDevices, kind);
+    if (!stats) return "";
+    const util = stats.avgUtil == null ? "<strong>—</strong>" : `${progressBar(stats.avgUtil)}<strong>${stats.avgUtil}%</strong>`;
+    const mem = stats.memPct == null ? `<span class="ds-resource-hero-util-mem">${memLabel} —</span>` : `<span class="ds-resource-hero-util-mem">${memLabel}占用 ${stats.memPct}%</span>`;
+    return `<div class="ds-resource-hero-util"><span>${label}</span>${util}${mem}</div>`;
+  }).join("");
+  const total = ctx.data.pagination?.total ?? (nodes || []).length;
+  const pageSize = ctx.data.pagination?.page_size ?? (nodes || []).length;
+  const note = total > pageSize ? `<span class="ds-resource-hero-utils-note">按当前页设备统计</span>` : "";
+  const utilsBlock = utils || note ? `<div class="ds-resource-hero-utils">${utils}${note}</div>` : "";
+  return `<section class="ds-resource-hero">${main}<div class="ds-resource-hero-rest">${rest}</div>${utilsBlock}</section>`;
+}
+
+// 单个节点卡片（56-5 口径，58-5 在元数据网格与设备卡片之间加节点级利用率条）。
+function nodeCard(ctx, node, manage) {
+  const gpuCount = (node.devices || []).filter(device => device.kind === "cuda" && device.present).length;
+  const head = `<a class="entity-link" href="#${e(nodeRoute(ctx, node))}">${e(node.name)}</a>${badge(node.status)}${mockBadge(node)}`;
+  const meta = dsMetaGrid([
+    ["空间", e(ctx.workspaces.find(space => space.id === node.workspace_id)?.name || "—")],
+    ["系统", e(node.inventory?.platform || "—")],
+    ["GPU", String(gpuCount)],
+    ["最近心跳", date(node.last_seen_at)],
+  ]);
+  return dsNodeCard(head, meta + nodeUtilization(node) + deviceCards((node.devices || []).filter(device => device.present || device.reserved_execution_id), node, ctx, manage),
+    manage ? btn("配置", "node-config", node.id) + btn("探测", "node-probe", node.id) : "");
+}
+
+// 节点分组（58-5）：设备页节点按状态分两级——在线节点组在前、未在线节点
+// 组在后，空组不渲染；组头给节点数与组平均利用率（未上报时省略）。
+function nodeGroups(ctx, nodes, manage) {
+  const groups = [["在线节点", nodes.filter(node => node.status === "在线"), true],
+    ["未在线节点", nodes.filter(node => node.status !== "在线"), false]];
+  return groups.filter(([, list]) => list.length).map(([label, list, online]) => {
+    const devices = list.flatMap(node => node.devices || []);
+    const utils = ["cpu", "cuda"].map(kind => kindUtilization(devices, kind)?.avgUtil).filter(value => value != null);
+    const avg = utils.length ? Math.round(utils.reduce((sum, value) => sum + value, 0) / utils.length) : null;
+    const head = `<div class="ds-node-group-head"><span class="ds-node-group-dot"></span><h2>${label}</h2><span class="ds-node-group-count">${list.length} 个节点</span>${avg == null ? "" : `<span class="ds-node-group-util">平均利用率 ${avg}%</span>`}</div>`;
+    return `<section class="ds-node-group${online ? " is-online" : ""}">${head}${list.map(node => nodeCard(ctx, node, manage)).join("")}</section>`;
+  }).join("");
 }
 
 function runtimeTag(device, node) {
@@ -116,38 +190,31 @@ export function renderCompute(ctx) {
       ? `<div class="ds-resource-table">${sectionCard("计算节点", tableBare(headings, rows), "", false)}</div>`
       : table(headings, [], emptyText);
     content += pager(ctx.data.pagination, "个节点");
-  } else content = nodes.length ? nodes.map(node => {
-    const gpuCount = (node.devices || []).filter(device => device.kind === "cuda" && device.present).length;
-    const head = `<a class="entity-link" href="#${e(nodeRoute(ctx, node))}">${e(node.name)}</a>${badge(node.status)}${mockBadge(node)}`;
-    const meta = dsMetaGrid([
-      ["空间", e(ctx.workspaces.find(space => space.id === node.workspace_id)?.name || "—")],
-      ["系统", e(node.inventory?.platform || "—")],
-      ["GPU", String(gpuCount)],
-      ["最近心跳", date(node.last_seen_at)],
-    ]);
-    return dsNodeCard(head, meta + deviceCards((node.devices || []).filter(device => device.present || device.reserved_execution_id), node, ctx, manage),
-      manage ? btn("配置", "node-config", node.id) + btn("探测", "node-probe", node.id) : "");
-  }).join("") + pager(ctx.data.pagination, "个节点") : `<div class="empty-state"><h3>尚未接入计算节点</h3>${actions}</div>`;
+  } else content = nodes.length ? nodeGroups(ctx, nodes, manage) + pager(ctx.data.pagination, "个节点") : `<div class="empty-state"><h3>尚未接入计算节点</h3>${actions}</div>`;
   const filters = `<select class="select filter-select" data-query-filter="device_kind" aria-label="设备类型">${options([["", "全部设备"], ["cpu", "CPU"], ["cuda", "GPU"]], ctx.params.get("device_kind") || "")}</select>` +
     `<select class="select filter-select" data-query-filter="purpose" aria-label="设备用途">${options([["", "全部用途"], ...Object.entries(devicePurposes)], ctx.params.get("purpose") || "")}</select>`;
   const total = ctx.data.pagination?.total ?? nodes.length;
   return dsPageHeader(admin ? "资源管理" : "资源监控", `共 ${total} 个计算节点`, actions) +
     `<div class="tabs">${[["devices", "设备"], ["nodes", "计算节点"], ["connect", "接入新节点"]].map(([key, label]) => `<a class="tab ${tab === key ? "active" : ""}" href="#${ctx.path}?tab=${key}">${label}</a>`).join("")}</div>` +
-    (tab === "connect" ? "" : summaryStrip(ctx, ctx.data.summary) + `<div class="ds-filter-bar">${toolbar(ctx.q, filters, "搜索节点")}</div>`) + content;
+    (tab === "connect" ? "" : resourceHero(ctx, ctx.data.summary, nodes) + `<div class="ds-filter-bar">${toolbar(ctx.q, filters, "搜索节点")}</div>`) + content;
 }
 
 function renderNode(ctx, node, manage) {
   const actions = manage ? btn("配置", "node-config", node.id) + '<a class="btn btn-secondary" href="/api/worker/v1/bundle" download="worker.pyz">下载 Worker</a>' + btn("重新探测", "node-probe", node.id) + btn(node.enabled ? "暂停接收" : "恢复接收", "node-toggle", node.id) + btn("撤销接入", "node-revoke", node.id, "danger") : "";
-  const runtime = node.inventory.runtime || {};
-  const subtitle = [node.inventory.hostname, node.inventory.platform].filter(Boolean).join(" · ");
+  // 58-5：未探测节点可能没有 inventory/devices，详情页直接取会崩（22-1
+  // 只覆盖了列表页）；此处兜底为空对象/空数组，缺失字段显示“—”。
+  const inventory = node.inventory || {};
+  const runtime = inventory.runtime || {};
+  const subtitle = [inventory.hostname, inventory.platform].filter(Boolean).join(" · ");
   return `<div class="breadcrumb"><a href="#${ctx.path}">计算节点</a><span>/</span><span>${e(node.name)}</span></div>` + dsPageHeader(node.name, subtitle, actions) +
     `<div class="live-detail-meta">${badge(node.status)}${mockBadge(node)}${mockNameHint(node)}${mockDeviceHint(node)}${mockMixedHint(node)}${node.probe_request_id ? tag("探测处理中") : ""}</div>` +
-    dsMetaGrid([["主机", e(node.inventory.hostname)], ["系统", e(node.inventory.platform)], ["CPU 线程", e(node.inventory.cpu_count)],
-      ["内存", node.inventory.memory_mb ? `${node.inventory.memory_mb} MiB` : "—"], ["最近心跳", date(node.last_seen_at)], ["最近探测", date(node.last_inventory_at)],
+    dsMetaGrid([["主机", e(inventory.hostname || "—")], ["系统", e(inventory.platform || "—")], ["CPU 线程", e(inventory.cpu_count || "—")],
+      ["内存", inventory.memory_mb ? `${inventory.memory_mb} MiB` : "—"], ["最近心跳", date(node.last_seen_at)], ["最近探测", date(node.last_inventory_at)],
       ["PyTorch", e(runtime.torch_version || "未安装")], ["CUDA", e(runtime.cuda_version || "—")], ['Worker 状态', tag(runtime.execution_contract_version >= 1 ? '已就绪' : '需升级')], ["执行槽位", e(node.slots)], ["工作空间", e(ctx.workspaces.find(space => space.id === node.workspace_id)?.name || "—")]]) +
-    sectionCard("设备清单", deviceCards(node.devices, node, ctx, manage), "", false) +
-    `<div class="heading-actions console-section-actions console-history-filters"><select class="select" data-query-filter="device" aria-label="监控设备">${options(node.devices.map(device => [device.id, device.name]), ctx.data.history?.device_id)}</select><select class="select" data-query-filter="hours" aria-label="监控时段">${options([[1, '近1小时'], [6, '近6小时'], [24, '近24小时'], [168, '近7天']], ctx.params.get('hours') || 24)}</select></div>` + historyHtml(ctx.data.history, node.devices.find(device => device.id === ctx.data.history?.device_id)?.kind) +
-    (node.inventory.errors?.length ? sectionCard("探测结果", `<div class="live-permissions">${node.inventory.errors.map(tag).join("")}</div>`, "", false) : "");
+    nodeUtilization(node) +
+    sectionCard("设备清单", deviceCards(node.devices || [], node, ctx, manage), "", false) +
+    `<div class="heading-actions console-section-actions console-history-filters"><select class="select" data-query-filter="device" aria-label="监控设备">${options((node.devices || []).map(device => [device.id, device.name]), ctx.data.history?.device_id)}</select><select class="select" data-query-filter="hours" aria-label="监控时段">${options([[1, '近1小时'], [6, '近6小时'], [24, '近24小时'], [168, '近7天']], ctx.params.get('hours') || 24)}</select></div>` + historyHtml(ctx.data.history, (node.devices || []).find(device => device.id === ctx.data.history?.device_id)?.kind) +
+    (inventory.errors?.length ? sectionCard("探测结果", `<div class="live-permissions">${inventory.errors.map(tag).join("")}</div>`, "", false) : "");
 }
 
 function renderConnection(ctx, actions) {

@@ -1,4 +1,4 @@
-import { badge, date, dsMetaGrid, dsPageHeader, e, fieldsInfo, link, options, pager, raw, sectionCard, table, tableBare, tag, TASKS } from "./components.js?v=stage58-4";
+import { badge, date, dsMetaGrid, dsPageHeader, e, fieldsInfo, link, options, pager, raw, sectionCard, table, tableBare, tag, TASKS } from "./components.js?v=stage58-5";
 
 const METRICS = { accuracy: "准确率", macro_f1: "Macro F1", loss: "Loss", validation_loss: "验证 Loss", perplexity: "困惑度", samples: "样本数", response_tokens: "响应 Token" };
 const PARAMETERS = { epochs: '训练轮次', batch_size: '批量大小', learning_rate: '学习率', validation_ratio: '验证比例', seed: '随机种子', max_length: '最大序列长度', lora_rank: 'LoRA 秩' };
