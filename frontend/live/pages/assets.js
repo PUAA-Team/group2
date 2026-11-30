@@ -1,5 +1,5 @@
-import { badge, btn, can, date, e, fieldsInfo, link, pageHeader, pager, raw, STATUS, table, tag, TASKS, toolbar, workspaceRequired } from "../components.js?v=stage29-4";
-import { renderAssetCatalog } from "../catalog.js?v=stage29-4";
+import { badge, btn, can, date, e, fieldsInfo, link, pageHeader, pager, raw, STATUS, table, tag, TASKS, toolbar, workspaceRequired } from "../components.js?v=stage30-2";
+import { renderAssetCatalog } from "../catalog.js?v=stage30-2";
 
 // 文件大小中文：B / KiB / MiB；缺失或非法返回 "—"，不输出 NaN。
 export function formatSize(bytes) {

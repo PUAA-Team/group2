@@ -1,4 +1,4 @@
-import { ACTIONS, badge, btn, can, card, date, e, fieldsInfo, graceDaysSelected, jobDuration, link, options, pageHeader, pager, QUOTAS, raw, table, tag, TASKS, workspaceRequired } from "../components.js?v=stage29-4";
+import { ACTIONS, badge, btn, can, card, date, e, fieldsInfo, graceDaysFilter, jobDuration, link, options, pageHeader, pager, QUOTAS, raw, table, tag, TASKS, workspaceRequired } from "../components.js?v=stage30-2";
 
 const JOB_STATUS_LABELS = { draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中", stopping: "停止中", succeeded: "已完成", failed: "失败", stopped: "已停止", cancelled: "已取消" };
 
@@ -57,10 +57,11 @@ export function renderSpace(ctx) {
       `${(m.gpu_seconds / 3600).toFixed(2)} 小时`, String(m.assistant_tokens),
     ]), "暂无成员账单") : "";
   // 邀请列表宽限期展示与清理口径对齐（stage 28-2，27-3 残留）：选择宽限期后
-  // 经 data-query-filter 写入 URL 的 grace_days，加载时透传到列表请求。
+  // 写 URL 的 grace_days，加载时透传到列表请求；30-2 起三档预设之外可
+  // 自定义天数（0–365），由 graceDaysFilter 渲染下拉 + 自定义输入框。
   // 29-1：回显以后端接口返回的 grace_days 为准（ctx.invitesGraceDays），
   // 与 URL 不一致时以接口返回为准，未返回时回落到 URL 参数。
-  const graceFilter = `<select class="select filter-select" data-query-filter="grace_days" aria-label="过期宽限期">${options([["", "默认宽限期（7 天）"], ["0", "无宽限期（0 天）"], ["30", "宽限期 30 天"]], graceDaysSelected(ctx.invitesGraceDays, ctx.params?.get("grace_days") || ""))}</select>`;
+  const graceFilter = graceDaysFilter(ctx.invitesGraceDays, ctx.params?.get("grace_days") || "");
   const memberSection = can(ctx, "members.manage") ? `<div class="section-heading"><h2>空间成员</h2><div class="heading-actions">${btn("生成空间邀请", "modal", "workspace-invite")}${btn("添加成员", "modal", "member", "primary")}</div></div>` + inviteBanner +
     table(["成员", "账号", "空间角色", "空间子配额", "操作"], (members?.data || []).map(member => [member.display_name, member.account, raw(tag(roleLabels[member.role] || member.role)), formatQuota(member.quota),
       ctx.workspace.owner_id === member.user_id ? raw(tag("所有者")) : raw(`<div class="live-row-actions">${btn("配置成员", "edit-member", member.user_id)}${canTransfer ? btn("转让所有权", "transfer-owner", member.user_id) : ""}${btn("移除", "admin-remove-member", member.user_id)}</div>`) ]), "暂无空间成员") + pager(members?.pagination) +

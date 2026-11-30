@@ -109,3 +109,7 @@
 .annotation-file{margin-top:12px;font-size:14px;color:var(--muted)}
 .annotation-file.live-source{max-width:100%}
 @media(max-width:700px){.data-progress .live-progress{width:64px}}
+
+/* 30-2：邀请列表宽限期选择器支持自定义天数输入。 */
+.grace-days-filter{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+.grace-days-filter .grace-days-custom{width:130px}

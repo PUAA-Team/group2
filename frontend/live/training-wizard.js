@@ -1,5 +1,5 @@
-import { btn, can, card, e, fieldsInfo, input, options, pageHeader, select, tag, TASKS, workspaceRequired } from "./components.js?v=stage29-4";
-import { nodeOptions } from "./resource-options.js?v=stage29-4";
+import { btn, can, card, e, fieldsInfo, input, options, pageHeader, select, tag, TASKS, workspaceRequired } from "./components.js?v=stage30-2";
+import { nodeOptions } from "./resource-options.js?v=stage30-2";
 
 const steps = ["任务与模型", "数据集", "参数与资源", "核对提交"];
 // 核对页不直接显示 epochs/validation_ratio 这类配置键，统一用表单同款中文标签。

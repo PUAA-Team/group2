@@ -1,4 +1,4 @@
-import { badge, btn, can, card, date, e, link, options, pageHeader, pager, raw, select, STATUS, table, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage29-4";
+import { badge, btn, can, card, date, e, link, options, pageHeader, pager, raw, select, STATUS, table, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage30-2";
 
 export const CATEGORY = { all: "全部模型", prebuilt: "预置模型", network: "基础网络", trained: "训练产物" };
 export function taskFilter(ctx) {

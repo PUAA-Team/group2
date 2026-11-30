@@ -1,20 +1,20 @@
-import { errorMessage } from "./api.js?v=stage29-4";
-import { QUOTAS, options } from "./components.js?v=stage29-4";
-import { addExamples, CSV_TEMPLATE, JSONL_TEMPLATE } from "./examples.js?v=stage29-4";
-import { computeAction, saveCompute } from "./compute.js?v=stage29-4";
-import { workflowAction, saveWorkflow, workflowModelChanged, workflowOutputModeChanged } from "./workflows.js?v=stage29-4";
-import { pageAction, pageChanged, syncImport } from "./page-events.js?v=stage29-4";
-import { captureDraft, ensureDraft, persistTraining } from "./training-wizard.js?v=stage29-4";
-import { persistImport } from "./dataset-import.js?v=stage29-4";
-import { administrationAction, saveAdministration } from "./administration.js?v=stage29-4";
-import { captureAnnotation, dataAction, saveAnnotation, saveDataWorkflow, syncProcessing } from "./data-actions.js?v=stage29-4";
-import { assistantAction, saveAssistant } from "./assistant.js?v=stage29-4";
-import { governanceAction, saveGovernance } from './governance.js?v=stage29-4';
-import { parameterTemplateAction, saveParameterTemplate } from './parameter-templates.js?v=stage29-4';
-import { projectAction, saveProject } from './projects.js?v=stage29-4';
-import { keyAction, saveKey } from './key-management.js?v=stage29-4';
-import { queryAction, saveQuery } from './query-controls.js?v=stage29-4';
-import { syncResourceNodes } from './resource-options.js?v=stage29-4';
+import { errorMessage } from "./api.js?v=stage30-2";
+import { QUOTAS, options } from "./components.js?v=stage30-2";
+import { addExamples, CSV_TEMPLATE, JSONL_TEMPLATE } from "./examples.js?v=stage30-2";
+import { computeAction, saveCompute } from "./compute.js?v=stage30-2";
+import { workflowAction, saveWorkflow, workflowModelChanged, workflowOutputModeChanged } from "./workflows.js?v=stage30-2";
+import { pageAction, pageChanged, syncImport } from "./page-events.js?v=stage30-2";
+import { captureDraft, ensureDraft, persistTraining } from "./training-wizard.js?v=stage30-2";
+import { persistImport } from "./dataset-import.js?v=stage30-2";
+import { administrationAction, saveAdministration } from "./administration.js?v=stage30-2";
+import { captureAnnotation, dataAction, saveAnnotation, saveDataWorkflow, syncProcessing } from "./data-actions.js?v=stage30-2";
+import { assistantAction, saveAssistant } from "./assistant.js?v=stage30-2";
+import { governanceAction, saveGovernance } from './governance.js?v=stage30-2';
+import { parameterTemplateAction, saveParameterTemplate } from './parameter-templates.js?v=stage30-2';
+import { projectAction, saveProject } from './projects.js?v=stage30-2';
+import { keyAction, saveKey } from './key-management.js?v=stage30-2';
+import { queryAction, saveQuery } from './query-controls.js?v=stage30-2';
+import { syncResourceNodes } from './resource-options.js?v=stage30-2';
 
 function showError(selector, error) {
   const target = document.querySelector(selector);
@@ -108,6 +108,22 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
     if (event.target.matches("[data-processing-kind],[data-processing-version]")) syncProcessing(event.target.form, ctx);
     pageChanged(event.target, ctx, render);
     if (event.target.matches("[data-query-filter]")) changedQuery({ [event.target.dataset.queryFilter]: event.target.value, page: 1 });
+    if (event.target.matches("[data-grace-days-select]")) {
+      // 宽限期选择器（stage 30-2，28-2 残留）：选“自定义天数”时只展开
+      // 输入框，不改 URL；选预设时隐藏输入框并按旧口径写 URL 刷新列表。
+      const custom = document.querySelector("[data-grace-days-custom]");
+      if (event.target.value === "custom") { if (custom) { custom.hidden = false; custom.focus(); } return; }
+      if (custom) custom.hidden = true;
+      changedQuery({ grace_days: event.target.value, page: 1 });
+    }
+    if (event.target.matches("[data-grace-days-custom]")) {
+      // 自定义天数输入（stage 30-2）：0–365 的整数才生效并写 URL 刷新；
+      // 非法值提示并回落默认 7 天（删 URL 参数，后端默认 7 天）。
+      const value = String(event.target.value ?? "").trim();
+      if (/^\d+$/.test(value) && Number(value) <= 365) { changedQuery({ grace_days: value, page: 1 }); return; }
+      toast("请输入 0–365 的整数天数，已恢复默认宽限期（7 天）");
+      changedQuery({ grace_days: "", page: 1 });
+    }
     if (event.target.matches("[data-job-model]")) workflowModelChanged(event.target.form, ctx);
     if (event.target.matches("[data-resource-kind]")) syncResourceNodes(event.target, ctx.data.nodes || []);
     if (event.target.matches("[data-inference-mode]")) workflowOutputModeChanged(event.target.form);

@@ -1,13 +1,13 @@
-import { badge, btn, can, date, e, fieldsInfo, input, jobDuration, link, options, pageHeader, pager, raw, select, table, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage29-4";
-import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage29-4";
+import { badge, btn, can, date, e, fieldsInfo, input, jobDuration, link, options, pageHeader, pager, raw, select, table, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage30-2";
+import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage30-2";
 import { autoRefreshControl } from "./auto-refresh.js";
-import { renderTrainingDetail, failureSummaryCard } from "./job-detail.js?v=stage29-4";
-import { renderWizard } from "./training-wizard.js?v=stage29-4";
-import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage29-4";
-import { reviewButton } from './governance.js?v=stage29-4';
-import { renderProjectDetail } from './projects.js?v=stage29-4';
-import { renderKeys } from './key-management.js?v=stage29-4';
-import { nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage29-4";
+import { renderTrainingDetail, failureSummaryCard } from "./job-detail.js?v=stage30-2";
+import { renderWizard } from "./training-wizard.js?v=stage30-2";
+import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage30-2";
+import { reviewButton } from './governance.js?v=stage30-2';
+import { renderProjectDetail } from './projects.js?v=stage30-2';
+import { renderKeys } from './key-management.js?v=stage30-2';
+import { nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage30-2";
 
 const routes = { "/runs": "train", "/admin/jobs": "train", "/evaluation": "evaluate", "/services": "service" };
 const titles = { train: "训练任务", evaluate: "模型评估", service: "在线服务" };

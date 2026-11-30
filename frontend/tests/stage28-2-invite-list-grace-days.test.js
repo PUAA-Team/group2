@@ -1,5 +1,5 @@
 // Stage 28-2 邀请列表接口接受 grace_days 参数（27-3 残留）：两处邀请
-// 列表新增宽限期选择器（默认 7 天 / 无宽限期 / 30 天），经 data-query-filter
+// 列表新增宽限期选择器（默认 7 天 / 无宽限期 / 30 天），经 data-grace-days-select
 // 写入 URL 的 grace_days，加载时透传到列表请求，展示与清理口径对齐。
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -20,7 +20,7 @@ test("用户管理页：注册邀请列表有宽限期选择器，默认 7 天�
   ];
   const ctx = { ...base, tab: "users", groups: [], invitations, data: { data: [], pagination } };
   const html = renderUsers(ctx);
-  assert.ok(html.includes('data-query-filter="grace_days"'), "缺宽限期选择器");
+  assert.ok(html.includes('data-grace-days-select'), "缺宽限期选择器");
   assert.ok(html.includes("默认宽限期（7 天）"), "缺默认 7 天选项");
   assert.ok(html.includes("无宽限期（0 天）"), "缺 0 天选项");
   assert.ok(html.includes("宽限期 30 天"), "缺 30 天选项");
@@ -35,7 +35,7 @@ test("用户空间页：空间邀请码列表有宽限期选择器，显式值�
   ];
   const ctx = { ...base, path: "/space", data: { members: { data: [], pagination }, invites, joinRequests: [] } };
   const html = renderSpace(ctx);
-  assert.ok(html.includes('data-query-filter="grace_days"'), "缺宽限期选择器");
+  assert.ok(html.includes('data-grace-days-select'), "缺宽限期选择器");
   assert.ok(html.includes('<option value="" selected'), "未传 grace_days 时应选中默认 7 天");
   const picked = renderSpace({ ...ctx, params: new URLSearchParams("grace_days=30") });
   assert.ok(picked.includes('<option value="30" selected'), "grace_days=30 时应回显选中 30 天");

@@ -22,8 +22,8 @@ test("graceDaysSelected：接口返回优先于 URL，默认 7 天对应空选�
   assert.equal(graceDaysSelected(undefined, "30"), "30");
   assert.equal(graceDaysSelected(null, ""), "");
   assert.equal(graceDaysSelected("30", "0"), "0");
-  assert.equal(graceDaysSelected(14, "30"), "");
-  assert.equal(graceDaysSelected(14, ""), "");
+  assert.equal(graceDaysSelected(14, "30"), "custom");
+  assert.equal(graceDaysSelected(14, ""), "custom");
 });
 
 test("用户管理页：接口返回的 grace_days 优先于 URL 回显", () => {

@@ -1,5 +1,5 @@
-import { badge, btn, clientAgent, date, e, graceDaysSelected, options, pageHeader, pager, raw, table, tag, toolbar } from "../components.js?v=stage29-4";
-import { formatSize } from "./assets.js?v=stage29-4";
+import { badge, btn, clientAgent, date, e, graceDaysFilter, options, pageHeader, pager, raw, table, tag, toolbar } from "../components.js?v=stage30-2";
+import { formatSize } from "./assets.js?v=stage30-2";
 
 export function renderUsers(ctx) {
   const groups = ctx.tab === "groups";
@@ -12,10 +12,11 @@ export function renderUsers(ctx) {
   const filters = groups ? "" : `<select class="select filter-select" data-query-filter="group_id" aria-label="用户组筛选">${options([["", "全部用户组"], ...ctx.groups.map(group => [group.id, group.name])], ctx.params?.get("group_id") || "")}</select><select class="select filter-select" data-query-filter="user_status" aria-label="用户状态">${options([["", "全部状态"], ["active", "启用"], ["disabled", "停用"]], ctx.params?.get("user_status") || "")}</select>`;
   const invitationStatusLabels = { active: "未使用", used: "已使用", expired_grace: "已过期（宽限期内）", expired: "已过期（待清理）", revoked: "已撤销" };
   // 邀请列表宽限期展示与清理口径对齐（stage 28-2，27-3 残留）：选择宽限期后
-  // 经 data-query-filter 写入 URL 的 grace_days，加载时透传到列表请求。
+  // 写 URL 的 grace_days，加载时透传到列表请求；30-2 起三档预设之外可
+  // 自定义天数（0–365），由 graceDaysFilter 渲染下拉 + 自定义输入框。
   // 29-1：回显以后端接口返回的 grace_days 为准（ctx.invitationsGraceDays），
   // 与 URL 不一致时以接口返回为准，未返回时回落到 URL 参数。
-  const graceFilter = `<select class="select filter-select" data-query-filter="grace_days" aria-label="过期宽限期">${options([["", "默认宽限期（7 天）"], ["0", "无宽限期（0 天）"], ["30", "宽限期 30 天"]], graceDaysSelected(ctx.invitationsGraceDays, ctx.params?.get("grace_days") || ""))}</select>`;
+  const graceFilter = graceDaysFilter(ctx.invitationsGraceDays, ctx.params?.get("grace_days") || "");
   const invitationSection = groups ? "" : `<div class="section-heading"><h2>注册邀请</h2>${graceFilter}</div>` + table(["工作空间", "角色", "状态", "使用人", "过期时间", "操作"], (ctx.invitations || []).map(item => [
     item.workspace_name || "—", raw(tag(item.role === "viewer" ? "查看者" : "编辑者")), raw(badge(invitationStatusLabels[item.status] || "未使用")),
     item.used_by_account || "—", date(item.expires_at),

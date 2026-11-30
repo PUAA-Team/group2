@@ -1,4 +1,4 @@
-import { ADMIN_NAV, badge, card, escapeHtml as e, icon, NAV_GROUPS, pageHeader } from "./ui/ui.js?v=stage29-4";
+import { ADMIN_NAV, badge, card, escapeHtml as e, icon, NAV_GROUPS, pageHeader } from "./ui/ui.js?v=stage30-2";
 export { badge, card, e, icon, pageHeader };
 export const pageTitle = path => [...NAV_GROUPS.flatMap(group => group.children), ...ADMIN_NAV].find(([, href]) => path === href || path.startsWith(`${href}/`))?.[0] || "工作空间";
 
@@ -61,16 +61,36 @@ export const options = (items, selected = "") => items.map(([value, label]) => `
 // 客户端列同一写法（.live-source 省略 + title 悬停全文）；缺失时显示“—”，
 // 内容经 e() 转义。会话弹窗与会话列表共用这一写法。
 export const clientAgent = agent => agent ? `<span class="secondary live-source" title="${e(agent)}">${e(agent)}</span>` : "—";
-// 邀请列表宽限期选择器回显（stage 29-1，28-2 残留）：以后端接口返回的
-// grace_days 为准（7 天对应默认空选项，0/30 对应预设值）；接口未返回
-// 有效值时回落到 URL 参数，仍无有效值时选中默认。非预设值（如 14 天）
-// 在三档选择器里没有对应项，同样回落到默认。
-export const graceDaysSelected = (graceDays, fallback = "") => {
+// 邀请列表宽限期解析（stage 29-1，30-2 抽出共用）：接口返回优先，
+// 未返回有效值时回落到 URL 参数，仍无有效值时返回 null（默认 7 天）。
+const resolveGraceDays = (graceDays, fallback = "") => {
   const fromApi = Number.isInteger(graceDays) && graceDays >= 0 && graceDays <= 365 ? graceDays : null;
   const fromUrl = /^\d+$/.test(fallback) && Number(fallback) <= 365 ? Number(fallback) : null;
-  const value = fromApi ?? fromUrl;
+  return fromApi ?? fromUrl;
+};
+// 邀请列表宽限期选择器回显（stage 29-1，28-2 残留；30-2 改为自定义值
+// 选中“自定义天数”）：以后端接口返回的 grace_days 为准（7 天对应默认空
+// 选项，0/30 对应预设值）；接口未返回有效值时回落到 URL 参数，仍无有效值
+// 时选中默认。非预设有效值（如 14 天）选中“custom”，自定义输入框显示该值。
+export const graceDaysSelected = (graceDays, fallback = "") => {
+  const value = resolveGraceDays(graceDays, fallback);
   if (value === null || value === 7) return "";
-  return value === 0 || value === 30 ? String(value) : "";
+  if (value === 0 || value === 30) return String(value);
+  return "custom";
+};
+// 自定义天数输入框的回显值（stage 30-2）：仅当有效宽限期为非预设值时
+// 返回该天数，其余情况返回空字符串（输入框隐藏或为空）。
+export const graceDaysCustomValue = (graceDays, fallback = "") => {
+  const value = resolveGraceDays(graceDays, fallback);
+  if (value === null || value === 7 || value === 0 || value === 30) return "";
+  return String(value);
+};
+// 宽限期筛选控件（stage 30-2，28-2 残留）：三档预设下拉 + 自定义天数
+// 输入框；输入框仅在选中“自定义天数”时显示，值由 graceDaysCustomValue 回显。
+export const graceDaysFilter = (graceDays, fallback = "") => {
+  const selected = graceDaysSelected(graceDays, fallback);
+  const custom = graceDaysCustomValue(graceDays, fallback);
+  return `<span class="grace-days-filter"><select class="select filter-select" data-grace-days-select aria-label="过期宽限期">${options([["", "默认宽限期（7 天）"], ["0", "无宽限期（0 天）"], ["30", "宽限期 30 天"], ["custom", "自定义天数…"]], selected)}</select><input class="input grace-days-custom" type="number" min="0" max="365" step="1" inputmode="numeric" data-grace-days-custom aria-label="自定义宽限期天数" placeholder="输入 0–365 天" value="${e(custom)}" ${selected === "custom" ? "" : "hidden"} /></span>`;
 };
 export const taskOptions = selected => options(Object.entries(TASKS), selected);
 export const input = (label, name, value = "", attrs = "") => `<div class="field"><label for="live-${e(name)}">${e(label)}</label><input id="live-${e(name)}" class="input" name="${e(name)}" value="${e(value)}" ${attrs} /></div>`;
