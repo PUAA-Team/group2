@@ -1,14 +1,15 @@
-import { ACTIONS, badge, btn, description, e, fieldsInfo, input, options, QUOTAS, select, table, taskOptions } from "./components.js?v=stage57-4";
-import { computeDialog } from "./compute.js?v=stage57-4";
-import { workflowDialog } from "./workflows.js?v=stage57-4";
-import { administrationDialog } from "./administration.js?v=stage57-4";
-import { dataDialog } from "./data-workflows.js?v=stage57-4";
-import { assistantDialog } from "./assistant.js?v=stage57-4";
-import { governanceDialog } from './governance.js?v=stage57-4';
-import { parameterTemplateDialog } from './parameter-templates.js?v=stage57-4';
-import { projectDialog } from './projects.js?v=stage57-4';
-import { keyDialog } from './key-management.js?v=stage57-4';
-import { queryDialog } from './query-controls.js?v=stage57-4';
+import { ACTIONS, badge, btn, description, e, fieldsInfo, input, options, QUOTAS, select, table, taskOptions } from "./components.js?v=stage57-5";
+import { computeDialog } from "./compute.js?v=stage57-5";
+import { workflowDialog } from "./workflows.js?v=stage57-5";
+import { administrationDialog } from "./administration.js?v=stage57-5";
+import { dataDialog } from "./data-workflows.js?v=stage57-5";
+import { assistantDialog } from "./assistant.js?v=stage57-5";
+import { governanceDialog } from './governance.js?v=stage57-5';
+import { parameterTemplateDialog } from './parameter-templates.js?v=stage57-5';
+import { projectDialog } from './projects.js?v=stage57-5';
+import { keyDialog } from './key-management.js?v=stage57-5';
+import { queryDialog } from './query-controls.js?v=stage57-5';
+import { commandPaletteDialog } from "./command-palette.js?v=stage57-5";
 
 function policyFields(item = {}, personal = false) {
   const checks = (name, label) => `<fieldset class="live-check-field"><legend>${label}</legend><div class="live-checks">${ACTIONS.map(([key, text]) => `<label><input type="checkbox" name="${name}" value="${key}" ${(item[name] || []).includes(key) ? "checked" : ""}/>${e(text)}</label>`).join("")}</div></fieldset>`;
@@ -21,6 +22,7 @@ const DIALOG_RENDERERS = new Map([
   ...["project-new", "project-edit", "project-archive", "project-delete"].map(kind => [kind, projectDialog]),
   ...["keys-expiry", "keys-example"].map(kind => [kind, keyDialog]),
   ["query-filter", queryDialog],
+  ["command-palette", commandPaletteDialog],
   ...["parameter-template-list", "parameter-template-new", "parameter-template-edit", "parameter-template-archive"].map(kind => [kind, parameterTemplateDialog]),
   ...["gov-device-policy", "gov-group-budget", "gov-workspace-budget", "gov-archive", "gov-delete", "gov-review"].map(kind => [kind, governanceDialog]),
   ...["assistant-policy", "assistant-annotation-new", "assistant-parameters-new", "assistant-logs-new", "assistant-apply"].map(kind => [kind, assistantDialog]),

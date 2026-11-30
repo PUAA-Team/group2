@@ -1,21 +1,22 @@
-import { errorMessage } from "./api.js?v=stage57-4";
-import { rememberFocus } from "./focus-restore.js?v=stage57-4";
-import { QUOTAS, options } from "./components.js?v=stage57-4";
-import { addExamples, CSV_TEMPLATE, JSONL_TEMPLATE } from "./examples.js?v=stage57-4";
-import { computeAction, saveCompute } from "./compute.js?v=stage57-4";
-import { workflowAction, saveWorkflow, workflowModelChanged, workflowOutputModeChanged } from "./workflows.js?v=stage57-4";
-import { pageAction, pageChanged, syncImport } from "./page-events.js?v=stage57-4";
-import { captureDraft, ensureDraft, persistTraining, validateParamValue } from "./training-wizard.js?v=stage57-4";
-import { persistImport } from "./dataset-import.js?v=stage57-4";
-import { administrationAction, saveAdministration } from "./administration.js?v=stage57-4";
-import { captureAnnotation, dataAction, saveAnnotation, saveDataWorkflow, syncProcessing } from "./data-actions.js?v=stage57-4";
-import { assistantAction, saveAssistant } from "./assistant.js?v=stage57-4";
-import { governanceAction, saveGovernance } from './governance.js?v=stage57-4';
-import { parameterTemplateAction, saveParameterTemplate } from './parameter-templates.js?v=stage57-4';
-import { projectAction, saveProject } from './projects.js?v=stage57-4';
-import { keyAction, saveKey } from './key-management.js?v=stage57-4';
-import { queryAction, saveQuery } from './query-controls.js?v=stage57-4';
-import { syncMockNodeHint, syncResourceNodes } from './resource-options.js?v=stage57-4';
+import { errorMessage } from "./api.js?v=stage57-5";
+import { rememberFocus } from "./focus-restore.js?v=stage57-5";
+import { QUOTAS, options } from "./components.js?v=stage57-5";
+import { addExamples, CSV_TEMPLATE, JSONL_TEMPLATE } from "./examples.js?v=stage57-5";
+import { computeAction, saveCompute } from "./compute.js?v=stage57-5";
+import { workflowAction, saveWorkflow, workflowModelChanged, workflowOutputModeChanged } from "./workflows.js?v=stage57-5";
+import { pageAction, pageChanged, syncImport } from "./page-events.js?v=stage57-5";
+import { captureDraft, ensureDraft, persistTraining, validateParamValue } from "./training-wizard.js?v=stage57-5";
+import { persistImport } from "./dataset-import.js?v=stage57-5";
+import { administrationAction, saveAdministration } from "./administration.js?v=stage57-5";
+import { captureAnnotation, dataAction, saveAnnotation, saveDataWorkflow, syncProcessing } from "./data-actions.js?v=stage57-5";
+import { assistantAction, saveAssistant } from "./assistant.js?v=stage57-5";
+import { governanceAction, saveGovernance } from './governance.js?v=stage57-5';
+import { parameterTemplateAction, saveParameterTemplate } from './parameter-templates.js?v=stage57-5';
+import { projectAction, saveProject } from './projects.js?v=stage57-5';
+import { keyAction, saveKey } from './key-management.js?v=stage57-5';
+import { queryAction, saveQuery } from './query-controls.js?v=stage57-5';
+import { syncMockNodeHint, syncResourceNodes } from './resource-options.js?v=stage57-5';
+import { clampSelected, filterCommands, paletteCommands, paletteListHtml } from "./command-palette.js?v=stage57-5";
 
 function showError(selector, error) {
   const target = document.querySelector(selector);
@@ -81,6 +82,8 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
     ["close-menu", deps => { deps.ctx.ui.menuOpen = false; document.getElementById("shell")?.classList.toggle("menu-open", false); }],
     ["logout", async deps => { await deps.api.request("/auth/logout", { method: "POST" }); deps.api.csrf = ""; deps.ctx.session = null; deps.ctx.ui.modal = null; deps.ctx.resourceConnection = null; deps.ctx.generatedKey = null; deps.ctx.generatedInvite = null; deps.ctx.pendingCall = null; deps.ctx.callResult = null; deps.ctx.wizard = null; deps.ctx.importDraft = null; deps.ctx.annotationDrafts = null; deps.ctx.dataChoices = null; deps.ctx.assistantOptions = null; deps.navigate("/login"); }],
     ["refresh", deps => deps.load()],
+    ["open-command-palette", deps => { if (deps.ctx.session && !deps.ctx.ui.modal) deps.openModal("command-palette"); }],
+    ["command-palette-run", deps => { deps.closeModal(); deps.navigate(deps.id); }],
     ["go", deps => deps.navigate(deps.id)],
     ["modal", deps => deps.openModal(deps.id, ["model-version", "model-upload", "dataset-version"].includes(deps.id) ? deps.ctx.data.item : undefined)],
     ["close-modal", deps => deps.closeModal()],
@@ -279,6 +282,17 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
       }, 300);
       return;
     }
+    if (event.target.matches("[data-command-palette-input]")) {
+      // 命令面板输入即筛（stage 57-5）：只改列表 DOM，不导航、不重渲染；
+      // 查询词与选中序号记在 modal 上，供 ↑↓/回车复用。
+      const modal = ctx.ui.modal;
+      if (!modal || modal.kind !== "command-palette") return;
+      modal.query = event.target.value;
+      modal.selected = 0;
+      const list = document.querySelector("[data-command-palette-list]");
+      if (list) list.innerHTML = paletteListHtml(filterCommands(paletteCommands(ctx), modal.query), 0);
+      return;
+    }
     if (event.target.matches("[data-param-range]")) {
       // 训练向导数值参数输入过程实时校验（stage 56-3，53-4 口径收口）：
       // 输入时即时给输入框旁的 inline 提示，不导航、不改值、不触发重渲染；
@@ -403,8 +417,38 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
   });
 
   document.addEventListener("keydown", event => {
+    // 命令面板全局快捷键（stage 57-5）：Ctrl/⌘ K 唤起或关闭；输入框、
+    // 文本域、下拉框里打字时不触发；未登录或已有其他弹窗时不打开。
+    if ((event.metaKey || event.ctrlKey) && (event.key === "k" || event.key === "K")) {
+      const target = event.target;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
+      if (!ctx.session) return;
+      event.preventDefault();
+      if (ctx.ui.modal?.kind === "command-palette") closeModal();
+      else if (!ctx.ui.modal) openModal("command-palette");
+      return;
+    }
     const dialog = document.querySelector('[role="dialog"]');
     if (!dialog) return;
+    if (ctx.ui.modal?.kind === "command-palette" && event.target?.matches?.("[data-command-palette-input]")) {
+      const modal = ctx.ui.modal;
+      const filtered = filterCommands(paletteCommands(ctx), modal.query || "");
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        modal.selected = clampSelected((modal.selected ?? 0) + (event.key === "ArrowDown" ? 1 : -1), filtered.length);
+        const list = document.querySelector("[data-command-palette-list]");
+        if (list) list.innerHTML = paletteListHtml(filtered, modal.selected);
+        return;
+      }
+      if (event.key === "Enter") {
+        // keydown 里 preventDefault，避免回车触发表单隐式提交（弹窗
+        // 是 readOnly、无提交按钮，Enter 只应执行当前选中命令）。
+        event.preventDefault();
+        const command = filtered[clampSelected(modal.selected ?? 0, filtered.length)];
+        if (command) { closeModal(); navigate(command.href); }
+        return;
+      }
+    }
     if (event.key === "Escape" && !busy) { closeModal(); return; }
     if (event.key === "Tab") {
       const elements = [...dialog.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href]')].filter(item => item.getClientRects().length);

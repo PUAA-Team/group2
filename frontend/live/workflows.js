@@ -1,13 +1,13 @@
-import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, icon, input, jobDuration, link, options, pageHeader, pager, raw, sectionCard, select, tableBare, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage57-4";
-import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage57-4";
+import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, icon, input, jobDuration, link, options, pageHeader, pager, raw, sectionCard, select, tableBare, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage57-5";
+import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage57-5";
 import { autoRefreshControl } from "./auto-refresh.js";
-import { renderTrainingDetail, failureSummaryCard } from "./job-detail.js?v=stage57-4";
-import { renderWizard } from "./training-wizard.js?v=stage57-4";
-import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage57-4";
-import { reviewButton } from './governance.js?v=stage57-4';
-import { renderProjectDetail } from './projects.js?v=stage57-4';
-import { renderKeys } from './key-management.js?v=stage57-4';
-import { mockNodeHintText, nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage57-4";
+import { renderTrainingDetail, failureSummaryCard } from "./job-detail.js?v=stage57-5";
+import { renderWizard } from "./training-wizard.js?v=stage57-5";
+import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage57-5";
+import { reviewButton } from './governance.js?v=stage57-5';
+import { renderProjectDetail } from './projects.js?v=stage57-5';
+import { renderKeys } from './key-management.js?v=stage57-5';
+import { mockNodeHintText, nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage57-5";
 
 const routes = { "/runs": "train", "/admin/jobs": "train", "/evaluation": "evaluate", "/services": "service" };
 const titles = { train: "训练任务", evaluate: "模型评估", service: "在线服务" };

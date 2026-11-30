@@ -1,8 +1,8 @@
-import { ACTIONS, badge, batchLimitField, btn, can, card, clientAgent, cursorPager, date, dsPageHeader, e, fieldsInfo, icon, input, link, options, pageHeader, pager, QUOTAS, raw, select, table, tag, TASKS, toolbar } from "./components.js?v=stage57-4";
-import { actionLabel } from "./labels.js?v=stage57-4";
-import { formatSize } from "./pages/assets.js?v=stage57-4";
-import { extraJobView, jobTabs, renderExtraJobs } from './admin-workflows.js?v=stage57-4';
-import { filterControls, auditExport } from './query-controls.js?v=stage57-4';
+import { ACTIONS, badge, batchLimitField, btn, can, card, clientAgent, cursorPager, date, dsPageHeader, e, fieldsInfo, icon, input, link, options, pageHeader, pager, QUOTAS, raw, select, table, tag, TASKS, toolbar } from "./components.js?v=stage57-5";
+import { actionLabel } from "./labels.js?v=stage57-5";
+import { formatSize } from "./pages/assets.js?v=stage57-5";
+import { extraJobView, jobTabs, renderExtraJobs } from './admin-workflows.js?v=stage57-5';
+import { filterControls, auditExport } from './query-controls.js?v=stage57-5';
 
 const catalogs = { "/admin/data": "datasets", "/admin/models": "models", "/admin/jobs": "jobs", "/admin/audit": "audit" };
 const titles = { datasets: "数据管理", models: "模型管理", jobs: "作业管理", audit: "操作记录" };

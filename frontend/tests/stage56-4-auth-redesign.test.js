@@ -146,6 +146,6 @@ test("色值克制：auth.css 只用 muted 配色，无新亮色、无 !importan
   for (const shadow of shadows) assert.ok(shadow.startsWith("var(--shadow") || shadow === "0 0 0 3px rgba(39,109,98,.15)" || shadow === "0 0 0 3px rgba(49,94,114,.13)" || shadow === "none", `阴影应克制：${shadow}`);
 });
 
-test("缓存版本：ASSET_VERSION 已 bump 到 stage57-4", () => {
-  assert.equal(ASSET_VERSION, "stage57-4");
+test("缓存版本：ASSET_VERSION 已 bump 到 stage57-5", () => {
+  assert.equal(ASSET_VERSION, "stage57-5");
 });

@@ -61,3 +61,13 @@
    信息列只剩约 200px，超长 UA 会把弹窗撑宽，故弹窗内收至 180px；只影响
    弹窗内（.modal-body），列表页列宽不动。 */
 @media(max-width:767px){.modal-body .live-source{max-width:180px}}
+
+/* 命令面板（stage 57-5）：列表最高 320px 可滚动；选中项走 --blue-light 底色，
+   与侧栏当前项同一口径；分组标题与页脚提示走 --muted 弱化。 */
+.command-palette-list{max-height:320px;overflow-y:auto;margin-top:4px}
+.command-palette-group{padding:8px 10px 4px;color:var(--muted);font-size:12px;line-height:1.5}
+.command-palette-item{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;padding:8px 10px;border:0;border-radius:6px;background:transparent;color:var(--ink);font-size:14px;line-height:1.5;text-align:left;cursor:pointer}
+.command-palette-item.is-active{background:var(--blue-light)}
+.command-palette-hint{color:var(--muted);font-size:12px;white-space:nowrap}
+.command-palette-empty{padding:16px 10px;color:var(--muted);font-size:14px;text-align:center}
+.command-palette-footer{margin:8px 0 0;color:var(--muted);font-size:12px;line-height:1.5}
