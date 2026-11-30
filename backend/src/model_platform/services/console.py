@@ -10,6 +10,7 @@ from ..models import AuditEvent, Dataset, DatasetVersion, Membership, ModelAsset
 from ..permissions import effective_policy, workspace_access
 from .common import page_data, search_query, serialize
 from .compute_views import resource_summary
+from .job_stall import stall_info, stall_info_map
 from .jobs import job_is_mock, job_mock_flags
 
 
@@ -69,7 +70,7 @@ def my_jobs(db, actor, workspace_id, page, page_size):
     return job_summaries(db, [db.get(Job, row["id"]) for row in rows]), pagination
 
 
-def job_summary(db, job, execution=None, is_mock=None):
+def job_summary(db, job, execution=None, is_mock=None, stall=None):
     version = db.get(ModelVersion, job.model_version_id)
     model = db.get(ModelAsset, version.model_id) if version else None
     dataset_version = db.get(DatasetVersion, job.dataset_version_id) if job.dataset_version_id else None
@@ -83,12 +84,16 @@ def job_summary(db, job, execution=None, is_mock=None):
     finished_at = execution.finished_at if execution else None
     if is_mock is None:
         is_mock = job_is_mock(db, job, execution)
+    # 57-7：停滞信息只对运行中训练作业有值，其余为 None；调用方传了批量
+    # 预取结果时直接用，不再逐行查事件（列表批量汇总见 job_summaries）。
+    if stall is None:
+        stall = stall_info(db, job, execution=execution)
     return {**serialize(job, exclude={"artifact_key"}), "model_name": model.name if model else None,
             "model_version": version.version if version else None, "task_type": model.task_type if model else None,
             "dataset_name": dataset.name if dataset else None, "dataset_number": dataset_version.number if dataset_version else None,
             "started_at": aware(started_at).isoformat() if started_at else None,
             "finished_at": aware(finished_at).isoformat() if finished_at else None,
-            "is_mock": is_mock}
+            "is_mock": is_mock, "stall": stall}
 
 
 def job_summaries(db, jobs):
@@ -102,7 +107,8 @@ def job_summaries(db, jobs):
     for execution in db.scalars(select(Execution).where(Execution.job_id.in_([job.id for job in jobs]))):
         executions.setdefault(execution.job_id, execution)
     flags = job_mock_flags(db, jobs, executions)
-    return [job_summary(db, job, execution=executions.get(job.id), is_mock=flags[job.id]) for job in jobs]
+    stalls = stall_info_map(db, jobs, executions)
+    return [job_summary(db, job, execution=executions.get(job.id), is_mock=flags[job.id], stall=stalls.get(job.id)) for job in jobs]
 
 
 def category_condition(category):

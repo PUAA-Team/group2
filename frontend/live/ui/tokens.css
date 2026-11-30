@@ -357,3 +357,6 @@
 .ds-node-util-row{flex-wrap:wrap}
 .ds-node-util-mem{flex-basis:100%}
 }
+/* 57-7：训练停滞提示 chip（琥珀底，与 notice-warning 同口径，列表行与
+   工作台最近训练行共用；只在后端判定 stalled 时渲染）。 */
+.ds-stall{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;background:var(--amber-light);color:var(--amber);font-size:12px;font-weight:500;line-height:20px;white-space:nowrap}

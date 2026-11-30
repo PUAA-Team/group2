@@ -3,7 +3,7 @@
 // 供全站继续使用；新组件用 ds- 前缀 class，只在迁移后的页面上出现，侧边栏不动。
 // 表格与空态、徽标沿用已有共享口径：table()（live/components.js）、
 // emptyState()/badge()（live/ui/ui.js），不再另造一套。
-import { badge, card, emptyState, escapeHtml as e, icon } from "./ui.js?v=stage57-6";
+import { badge, card, emptyState, escapeHtml as e, icon } from "./ui.js?v=stage57-7";
 
 export { badge, card, emptyState, icon };
 

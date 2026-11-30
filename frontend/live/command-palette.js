@@ -3,8 +3,8 @@
 // 不新增接口、不改后端；管理端命令只对管理员可见，快捷操作只列有权限的。
 // stage 57-6 扩展：输入作业/数据集/模型名称可搜索直达，复用已有列表接口
 // （GET /jobs、/dataset-catalog、/model-catalog 的 q 搜索），仍不新增接口。
-import { ADMIN_NAV, NAV_GROUPS } from "./ui/ui.js?v=stage57-6";
-import { can, e } from "./components.js?v=stage57-6";
+import { ADMIN_NAV, NAV_GROUPS } from "./ui/ui.js?v=stage57-7";
+import { can, e } from "./components.js?v=stage57-7";
 
 // 搜索直达：查询词少于 2 字不发请求（单字命中太多、无意义）；每类最多 5 条。
 export const SEARCH_MIN_LENGTH = 2;

@@ -1,8 +1,8 @@
-import { ADMIN_NAV, badge, card, escapeHtml as e, icon, NAV_GROUPS, pageHeader } from "./ui/ui.js?v=stage57-6";
+import { ADMIN_NAV, badge, card, escapeHtml as e, icon, NAV_GROUPS, pageHeader } from "./ui/ui.js?v=stage57-7";
 export { badge, card, e, icon, pageHeader };
 // Stage 56-1 设计基座：共享组件（页面头 / 统计卡片行 / 区块卡片 / 元数据网格）统一经此 re-export，
 // 各页面仍从 ../components.js 导入，导入路径不变。
-export { dsJobHero, dsMetaGrid, dsNodeCard, dsPageHeader, sectionCard, statStrip } from "./ui/components.js?v=stage57-6";
+export { dsJobHero, dsMetaGrid, dsNodeCard, dsPageHeader, sectionCard, statStrip } from "./ui/components.js?v=stage57-7";
 export const pageTitle = path => [...NAV_GROUPS.flatMap(group => group.children), ...ADMIN_NAV].find(([, href]) => path === href || path.startsWith(`${href}/`))?.[0] || "工作空间";
 
 export const TASKS = { text_classification: "文本分类", image_classification: "图像分类", llm_sft: "指令微调" };
@@ -27,6 +27,23 @@ export function durationText(milliseconds) {
   if (minutes < 60) return `${minutes}分${seconds % 60}秒`;
   return `${Math.floor(minutes / 60)}小时${minutes % 60}分`;
 }
+// 57-7：训练停滞提示——后端 job.stall（运行中训练作业才有）：
+// stalled 为真时在列表行与详情页给提示；idle_seconds 是无进展时长（秒），
+// last_progress_at 是最近一次指标事件时间（无事件时为执行开始时间）。
+// 时长只给到分钟/小时，不带秒（与“约”口径一致）。
+export function idleText(seconds) {
+  const value = Math.floor(Number(seconds) || 0);
+  if (value < 60) return `${value}秒`;
+  const minutes = Math.floor(value / 60);
+  if (minutes < 60) return `${minutes}分钟`;
+  const hours = Math.floor(minutes / 60);
+  return minutes % 60 ? `${hours}小时${minutes % 60}分钟` : `${hours}小时`;
+}
+export const stallChip = job => job.stall?.stalled
+  ? `<span class="ds-stall" title="最近一次指标进展：${date(job.stall.last_progress_at)}">已停滞约 ${idleText(job.stall.idle_seconds)}</span>` : "";
+export const stallBanner = job => job.stall?.stalled
+  ? `<div class="notice notice-warning" role="alert">该训练已停滞约 ${idleText(job.stall.idle_seconds)}，最近一次指标进展在 ${date(job.stall.last_progress_at)}。Worker 可能已停止上报，请检查计算节点是否仍在运行；确认无进展后可停止作业并重跑。</div>` : "";
+
 // 任务耗时：已结束用 started_at→finished_at；运行中显示“进行中 · 已用 X”；
 // 未开始（无 started_at）回落到创建时间仅作“进行中”估算，否则为 "—"。
 export function jobDuration(item, now = Date.now()) {

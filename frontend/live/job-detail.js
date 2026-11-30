@@ -1,7 +1,7 @@
-import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, jobDuration, progressBar, sectionCard, tableBare, tag, TASKS } from "./components.js?v=stage57-6";
+import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, jobDuration, progressBar, sectionCard, stallBanner, tableBare, tag, TASKS } from "./components.js?v=stage57-7";
 import { autoRefreshControl } from "./auto-refresh.js";
-import { reviewButton } from './governance.js?v=stage57-6';
-import { mockCurveEvents } from "./training-curves.js?v=stage57-6";
+import { reviewButton } from './governance.js?v=stage57-7';
+import { mockCurveEvents } from "./training-curves.js?v=stage57-7";
 
 const statusNames = { draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中", stopping: "停止中", stopped: "已停止", cancelled: "已取消", succeeded: "已完成", failed: "失败" };
 const parameterNames = { epochs: "Epochs", batch_size: "Batch size", learning_rate: "Learning rate", validation_ratio: "验证比例", seed: "Seed", max_length: "最大长度", lora_rank: "LoRA rank" };
@@ -89,7 +89,7 @@ export function renderTrainingDetail(ctx, metricChart) {
   const hero = dsJobHero(badge(statusNames[job.status] || job.status), e(heroFacts), heroNumbers);
   return `<div class="breadcrumb"><a href="#/runs">训练任务</a><span>/</span><span>${e(job.name)}</span></div>` + dsPageHeader(job.name, "", actions) +
     `<div class="tabs">${tabs.map(([key, label]) => `<a class="tab ${key === tab ? "active" : ""}" href="#/runs/${e(job.id)}?tab=${key}" ${key === tab ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</div>` + hero +
-    (job.queue_reason ? `<div class="notice">${e(job.queue_reason)}</div>` : "") +
+    (job.queue_reason ? `<div class="notice">${e(job.queue_reason)}</div>` : "") + stallBanner(job) +
     (job.status === "failed" && job.failure ? failureSummaryCard(job) : "") +
     (job.error ? `<div class="notice notice-danger" role="alert">${e(job.error)}</div>` : "") + panel;
 }

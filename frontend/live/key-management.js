@@ -1,4 +1,4 @@
-import { badge, btn, can, date, e, fieldsInfo, input, link, options, pageHeader, raw, table } from './components.js?v=stage57-6';
+import { badge, btn, can, date, e, fieldsInfo, input, link, options, pageHeader, raw, table } from './components.js?v=stage57-7';
 
 const localDate = value => { const item = new Date(value); return new Date(item.getTime() - item.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
 

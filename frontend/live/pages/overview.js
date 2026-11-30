@@ -1,4 +1,4 @@
-import { ACTIONS, badge, btn, can, date, dsPageHeader, e, fieldsInfo, graceDaysFilter, jobDuration, link, options, pageHeader, pager, progressBar, QUOTAS, raw, table, tag, TASKS, workspaceRequired } from "../components.js?v=stage57-6";
+import { ACTIONS, badge, btn, can, date, dsPageHeader, e, fieldsInfo, graceDaysFilter, jobDuration, link, options, pageHeader, pager, progressBar, QUOTAS, raw, stallChip, table, tag, TASKS, workspaceRequired } from "../components.js?v=stage57-7";
 
 const JOB_STATUS_LABELS = { draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中", stopping: "停止中", succeeded: "已完成", failed: "失败", stopped: "已停止", cancelled: "已取消" };
 
@@ -56,7 +56,7 @@ function recentJobRow(item) {
   return `<li class="ds-dash-job ${JOB_DOT_CLASS[item.status] || "is-idle"}"><span class="ds-dash-job-dot" aria-hidden="true"></span>` +
     `<div class="ds-dash-job-body"><div class="ds-dash-job-title">${link(item.name, `/runs/${item.id}`)}${item.is_mock || item.result?.mock ? badge("演示数据") : ""}</div>` +
     `<div class="ds-dash-job-meta">${e(TASKS[item.task_type] || "—")} · ${e(item.model_name || "—")} · ${e(item.dataset_name || "—")} · ${jobDuration(item)} · ${date(item.created_at)}</div></div>` +
-    `<div class="ds-dash-job-side"><strong>${accuracy}</strong><span>${e(JOB_STATUS_LABELS[item.status] || item.status)}</span></div></li>`;
+    `<div class="ds-dash-job-side"><strong>${accuracy}</strong><span>${e(JOB_STATUS_LABELS[item.status] || item.status)}</span>${stallChip(item)}</div></li>`;
 }
 
 export function renderHome(ctx) {
