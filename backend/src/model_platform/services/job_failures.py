@@ -90,10 +90,19 @@ def failure_code_prefilter(error_type):
     return or_(code.is_(None), ~code.in_(other_codes))
 
 
-# SQL 的 trim() 只认显式给出的空白字符：Python 的 str.strip() 还会去掉
-# \xa0/\u3000 等 Unicode 空白，SQL 侧不判空；Worker 错误文本来自日志行，
-# 实际未出现含这类空白的纯空白错误串，见 stage29-3 残留。
-_SQL_STRIP_CHARS = " \t\n\r\x0b\x0c"
+# SQL 的 trim() 只认显式给出的空白字符：这里列出 Python str.strip() 会去掉
+# 的全部空白字符（stage 30-3，29-3 残留），与 chr(c).isspace() 为真的字符
+# 集逐一对应，测试里钉住该对应关系，避免两边口径再错位：
+# ASCII 空白 \t\n\v\f\r 与空格、分隔符 \x1c–\x1f、下一行 \x85、不换行空格
+# \xa0、Ogham 空格 \u1680、\u2000–\u200a 各式空格、行/段分隔符 \u2028\u2029、
+# 窄不换行空格 \u202f、数学空格 \u205f、全角空格 \u3000。
+# SQLite 的 trim(X, Y) 与 PostgreSQL 的 trim(X, Y) 均按字符集从两端去掉
+# Y 中的字符，两种方言下行为一致。
+_SQL_STRIP_CHARS = (
+    " \t\n\r\x0b\x0c\x1c\x1d\x1e\x1f\x85\xa0\u1680"
+    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000"
+)
 
 
 def _like_escape(keyword):
@@ -110,8 +119,8 @@ def classify_failure_sql():
 
     口径对照：code/stage 取值走与 26-4 同一 JSON 提取写法（SQLite 编译为
     JSON_EXTRACT，PostgreSQL 编译为 ->>）；文本关键字先 lower() 再 LIKE
-    匹配，与 Python 侧小写后子串匹配一致；空错误判空白串，与 strip() 等价
-    的范围见 _SQL_STRIP_CHARS 注释。"""
+    匹配，与 Python 侧小写后子串匹配一致；空错误判 trim 后为空串，trim 的
+    字符集与 Python str.strip() 完全一致（见 _SQL_STRIP_CHARS 注释）。"""
     code = Job.result["failure_code"].as_string()
     stage = Job.result["failure_stage"].as_string()
     error = func.coalesce(Job.error, "")
