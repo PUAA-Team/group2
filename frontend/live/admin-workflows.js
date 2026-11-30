@@ -1,5 +1,5 @@
-import { badge, date, link, options, pageHeader, pager, raw, table, tag, toolbar } from './components.js?v=stage58-3';
-import { filterControls } from './query-controls.js?v=stage58-3';
+import { badge, date, link, options, pageHeader, pager, raw, table, tag, toolbar } from './components.js?v=stage58-4';
+import { filterControls } from './query-controls.js?v=stage58-4';
 
 export const extraJobView = ctx => ctx.path === '/admin/jobs' && ['operations', 'assistants'].includes(ctx.params.get('job_view'));
 export const jobTabs = ctx => `<div class="tabs">${[['', '训练与服务'], ['operations', '数据处理'], ['assistants', '智能请求']].map(([key, text]) => `<a class="tab ${(ctx.params.get('job_view') || '') === key ? 'active' : ''}" href="#/admin/jobs${key ? '?job_view=' + key : ''}">${text}</a>`).join('')}</div>`;

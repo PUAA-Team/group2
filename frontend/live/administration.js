@@ -1,8 +1,8 @@
-import { ACTIONS, badge, batchLimitField, btn, can, card, clientAgent, cursorPager, date, e, fieldsInfo, input, link, options, pageHeader, pager, QUOTAS, raw, select, table, tag, TASKS, toolbar } from "./components.js?v=stage58-3";
-import { actionLabel } from "./labels.js?v=stage58-3";
-import { formatSize } from "./pages/assets.js?v=stage58-3";
-import { extraJobView, jobTabs, renderExtraJobs } from './admin-workflows.js?v=stage58-3';
-import { filterControls, auditExport } from './query-controls.js?v=stage58-3';
+import { ACTIONS, badge, batchLimitField, btn, can, card, clientAgent, cursorPager, date, dsPageHeader, e, fieldsInfo, icon, input, link, options, pageHeader, pager, QUOTAS, raw, select, table, tag, TASKS, toolbar } from "./components.js?v=stage58-4";
+import { actionLabel } from "./labels.js?v=stage58-4";
+import { formatSize } from "./pages/assets.js?v=stage58-4";
+import { extraJobView, jobTabs, renderExtraJobs } from './admin-workflows.js?v=stage58-4';
+import { filterControls, auditExport } from './query-controls.js?v=stage58-4';
 
 const catalogs = { "/admin/data": "datasets", "/admin/models": "models", "/admin/jobs": "jobs", "/admin/audit": "audit" };
 const titles = { datasets: "数据管理", models: "模型管理", jobs: "作业管理", audit: "操作记录" };
@@ -102,6 +102,30 @@ export function renderManagement(ctx) {
   const hasFilter = ctx.q || ["space", "status", "job_kind", "task_type", "creator", "created_from", "created_to", "action", "object_type"].some(key => ctx.params?.get(key));
   const emptyByKind = { audit: "暂无操作记录", jobs: "暂无作业", datasets: "暂无数据集", models: "暂无模型" };
   const filteredEmptyByKind = { audit: "没有符合筛选条件的操作记录", jobs: "没有符合筛选条件的作业", datasets: "没有符合筛选条件的数据集", models: "没有符合筛选条件的模型" };
+  // 58-4 管理端页大改：审计列表由八列表格改为时间线（与 58-2 总览页近期
+  // 操作时间线同款、带左侧竖线）：每条 = 结果色点（成功绿/部分完成琥珀/
+  // 失败红）+ 操作标签与结果徽标 + 操作者 · 工作空间 · 时间 + 目标/
+  // 错误码/请求编号（缺失字段不写“—”占位，直接省略）；筛选栏收进
+  // .ds-filter-bar 白底横条，游标翻页器与空态文案口径不变。
+  // 注意：actionLabel 对未知操作代码原样返回代码本身，须经 e() 转义
+  // （旧表格走 table() 自动转义，时间线是手写拼接）。
+  if (kind === "audit") {
+    const items = data.map(item => {
+      const tone = item.result === "success" ? "is-ok" : item.result === "partial" ? "is-partial" : "is-bad";
+      const resultLabel = item.result === "success" ? "已保存" : item.result === "partial" ? "部分完成" : "失败";
+      const partialNote = item.result === "partial" && Number.isInteger(item.exported_rows) ? `（已导出 ${item.exported_rows} 行）` : "";
+      const target = item.target_id || item.error_code || item.request_id
+        ? `<div class="ds-audit-target">${item.target_id ? `目标 <span class="live-source" title="${e(item.target_id)}">${e(item.target_id)}</span>` : ""}${item.error_code ? ` · 错误码 ${e(item.error_code)}` : ""}${item.request_id ? ` · 请求 <span class="live-source" title="${e(item.request_id)}">${e(item.request_id)}</span>` : ""}</div>` : "";
+      return `<li class="ds-audit-item ${tone}"><span class="ds-audit-dot" aria-hidden="true"></span><div class="ds-audit-body">` +
+        `<div class="ds-audit-title"><strong>${e(actionLabel(item.action))}</strong>${badge(resultLabel)}${partialNote}</div>` +
+        `<div class="ds-audit-meta">${e(item.actor_name)} · ${e(item.workspace_name)} · ${date(item.created_at)}</div>${target}</div></li>`;
+    });
+    const body = items.length ? `<ol class="ds-audit-timeline">${items.join("")}</ol>`
+      : `<div class="empty-state"><div class="empty-icon">${icon("data", 24)}</div><h3>${hasFilter ? filteredEmptyByKind.audit : emptyByKind.audit}</h3></div>`;
+    return dsPageHeader("操作记录", "最新操作在前，按时间倒序", auditExport(ctx)) +
+      `<div class="ds-filter-bar">${toolbar(ctx.q, spaceFilter(ctx) + jobFilters + types + filterControls(ctx), "搜索操作")}</div>` +
+      body + cursorPager(ctx.data.pagination);
+  }
   return pageHeader(titles[kind], '', kind === 'audit' ? auditExport(ctx) : '') + (kind === 'jobs' ? jobTabs(ctx) : '') + toolbar(ctx.q, spaceFilter(ctx) + jobFilters + types + filterControls(ctx), kind === "audit" ? "搜索操作" : "搜索名称") + table(heads, rows, hasFilter ? filteredEmptyByKind[kind] : emptyByKind[kind]) + (kind === "audit" ? cursorPager(ctx.data.pagination) : pager(ctx.data.pagination));
 }
 

@@ -259,3 +259,42 @@
 .console-summary.ds-asset-summary{border:1px solid var(--line);border-radius:var(--radius-panel);padding:var(--space-4) 0;margin:4px 0 var(--space-5)}
 .console-summary.ds-asset-summary strong{font-size:var(--text-stat)}
 @media(max-width:700px){.console-summary.ds-asset-summary strong{font-size:21px}}
+/* 58-4 管理端页大改：用户/用户组/注册邀请行列表 + 审计时间线。
+   行列表与 58-3 作业行列表同款（状态点 + 名称行 + 元数据行 + 右侧操作
+   区），取代用户管理五列表格、用户组五列表格与注册邀请六列表格；
+   审计列表由八列表格改为带左侧竖线的时间线。只用 tokens 变量、
+   不引入新色值；侧边栏不动。 */
+.ds-admin-rows{list-style:none;margin:0;padding:0}
+.ds-admin-row{display:flex;gap:var(--space-3);align-items:flex-start;padding:var(--space-3) 0;border-bottom:1px solid var(--line)}
+.ds-admin-row:first-child{padding-top:0}
+.ds-admin-row:last-child{border-bottom:0}
+.ds-admin-row-dot{flex:none;width:8px;height:8px;margin-top:6px;border-radius:50%;background:var(--gray-400)}
+.ds-admin-row.is-ok .ds-admin-row-dot{background:var(--green)}
+.ds-admin-row.is-off .ds-admin-row-dot{background:var(--gray-400)}
+.ds-admin-row-body{flex:1;min-width:0}
+.ds-admin-row-title{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);font-size:var(--text-base);font-weight:500}
+.ds-admin-row-title .secondary{font-weight:400}
+.ds-admin-row-meta{margin-top:2px;color:var(--muted);font-size:var(--text-sm);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ds-admin-row-side{flex:none}
+/* 审计时间线：左侧竖线 + 结果色点（成功绿/部分完成琥珀/失败红），
+   色点圆心落在竖线上（内容左内边距 16px、色点 8px、负边距 -20px）。 */
+.ds-audit-timeline{list-style:none;margin:0 0 0 4px;padding:0 0 0 var(--space-4);border-left:1px solid var(--line)}
+.ds-audit-item{display:flex;gap:var(--space-3);align-items:flex-start;padding:var(--space-3) 0;border-bottom:1px solid var(--line)}
+.ds-audit-item:first-child{padding-top:0}
+.ds-audit-item:last-child{border-bottom:0}
+.ds-audit-dot{flex:none;width:8px;height:8px;margin-top:6px;margin-left:calc(var(--space-4) * -1 - 4px);border-radius:50%;background:var(--gray-400);box-shadow:0 0 0 3px #fff}
+.ds-audit-item.is-ok .ds-audit-dot{background:var(--green)}
+.ds-audit-item.is-partial .ds-audit-dot{background:var(--amber)}
+.ds-audit-item.is-bad .ds-audit-dot{background:var(--red)}
+.ds-audit-body{flex:1;min-width:0}
+.ds-audit-title{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);font-size:var(--text-base);font-weight:500}
+.ds-audit-meta{margin-top:2px;color:var(--muted);font-size:var(--text-sm)}
+.ds-audit-target{margin-top:2px;color:var(--muted);font-size:var(--text-sm);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ds-audit-target .live-source{max-width:320px}
+@media(max-width:767px){
+.ds-admin-row{flex-wrap:wrap}
+.ds-admin-row-side{flex-basis:100%}
+.ds-admin-row-meta{white-space:normal}
+.ds-audit-target{white-space:normal}
+.ds-audit-target .live-source{max-width:180px}
+}

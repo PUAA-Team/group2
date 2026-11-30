@@ -1,11 +1,26 @@
-import { badge, btn, clientAgent, date, e, graceDaysFilter, options, pageHeader, pager, raw, table, tag, toolbar } from "../components.js?v=stage58-3";
-import { formatSize } from "./assets.js?v=stage58-3";
+import { badge, btn, clientAgent, date, dsPageHeader, e, graceDaysFilter, icon, options, pageHeader, pager, raw, sectionCard, table, tag, toolbar } from "../components.js?v=stage58-4";
+import { formatSize } from "./assets.js?v=stage58-4";
 
+// 58-4 管理端页大改：用户/用户组列表由五列/五列表格改为行列表（与 58-3
+// 作业行列表同款：状态点 + 名称行 + 元数据行 + 右侧操作区），密集表格
+// 清理；注册邀请区由六列表格改为同一行列表、进 sectionCard 卡片。
+// 姓名与账号仍在同一行两行显示（22-3 口径），五个操作按钮、宽限期
+// 选择器、邀请状态文案与撤销口径一律不变。
 export function renderUsers(ctx) {
   const groups = ctx.tab === "groups";
-  const rows = (ctx.data.data || []).map(item => groups
-    ? [item.name, raw(tag(`${item.allow_actions.length} 项允许`)), raw(tag(`${item.deny_actions.length} 项禁用`)), `GPU ${item.quota.gpu_count || 0} / 并发 ${item.quota.concurrent_jobs || 0}`, raw(`<div class="live-row-actions">${btn("配置", "edit-group", item.id)}${btn("成员", "admin-group-members", item.id)}${btn('共享预算', 'gov-group-budget', item.id)}</div>`)]
-    : [raw(`<div><strong>${e(item.display_name)}</strong><span class="secondary">${e(item.account)}</span></div>`), raw(tag(item.is_admin ? "管理员" : "成员")), ctx.groups.find(g => g.id === item.group_id)?.name || (item.group_id ? "受限用户组" : "未分组"), raw(badge(item.active ? "启用" : "停用")), raw(`<div class="live-row-actions">${btn("配置", "edit-user", item.id)}${btn("有效权限", "admin-user-access", item.id)}${btn("重置密码", "admin-reset-password", item.id)}${btn("生成重置码", "admin-issue-reset-code", item.id)}${btn(item.active ? "停用" : "启用", "toggle-user", item.id)}</div>`)]);
+  const items = ctx.data.data || [];
+  const total = ctx.data.pagination?.total ?? items.length;
+  const userRow = item => {
+    const groupName = ctx.groups.find(g => g.id === item.group_id)?.name || (item.group_id ? "受限用户组" : "未分组");
+    return `<li class="ds-admin-row ${item.active ? "is-ok" : "is-off"}"><span class="ds-admin-row-dot" aria-hidden="true"></span>` +
+      `<div class="ds-admin-row-body"><div class="ds-admin-row-title"><strong>${e(item.display_name)}</strong><span class="secondary">${e(item.account)}</span>${tag(item.is_admin ? "管理员" : "成员")}</div>` +
+      `<div class="ds-admin-row-meta">用户组：${e(groupName)}</div></div>` +
+      `<div class="ds-admin-row-side"><div class="live-row-actions">${btn("配置", "edit-user", item.id)}${btn("有效权限", "admin-user-access", item.id)}${btn("重置密码", "admin-reset-password", item.id)}${btn("生成重置码", "admin-issue-reset-code", item.id)}${btn(item.active ? "停用" : "启用", "toggle-user", item.id)}</div></div></li>`;
+  };
+  const groupRow = item => `<li class="ds-admin-row"><span class="ds-admin-row-dot" aria-hidden="true"></span>` +
+    `<div class="ds-admin-row-body"><div class="ds-admin-row-title"><strong>${e(item.name)}</strong>${tag(`${item.allow_actions.length} 项允许`)}${tag(`${item.deny_actions.length} 项禁用`)}</div>` +
+    `<div class="ds-admin-row-meta">GPU ${item.quota.gpu_count || 0} / 并发 ${item.quota.concurrent_jobs || 0}</div></div>` +
+    `<div class="ds-admin-row-side"><div class="live-row-actions">${btn("配置", "edit-group", item.id)}${btn("成员", "admin-group-members", item.id)}${btn("共享预算", "gov-group-budget", item.id)}</div></div></li>`;
   const invite = ctx.generatedInvite ? `<div class="notice"><label for="invite-url">邀请链接（仅显示本次）</label><div class="heading-actions"><input id="invite-url" class="input" readonly value="${e(ctx.generatedInvite)}"/>${btn("复制", "admin-copy-invite")}${btn("关闭", "admin-hide-invite")}</div></div>` : "";
   const resetCode = ctx.generatedResetCode ? `<div class="notice"><label for="reset-code">重置码（仅显示本次，15 分钟内有效）：${e(ctx.generatedResetCode.account)}</label><div class="heading-actions"><input id="reset-code" class="input" readonly value="${e(ctx.generatedResetCode.code)}"/>${btn("复制", "admin-copy-reset-code")}${btn("关闭", "admin-hide-reset-code")}</div></div>` : "";
   const filtered = ctx.q || ["group_id", "user_status"].some(key => ctx.params?.get(key));
@@ -17,14 +32,21 @@ export function renderUsers(ctx) {
   // 29-1：回显以后端接口返回的 grace_days 为准（ctx.invitationsGraceDays），
   // 与 URL 不一致时以接口返回为准，未返回时回落到 URL 参数。
   const graceFilter = graceDaysFilter(ctx.invitationsGraceDays, ctx.params?.get("grace_days") || "");
-  const invitationSection = groups ? "" : `<div class="section-heading"><h2>注册邀请</h2>${graceFilter}</div>` + table(["工作空间", "角色", "状态", "使用人", "过期时间", "操作"], (ctx.invitations || []).map(item => [
-    item.workspace_name || "—", raw(tag(item.role === "viewer" ? "查看者" : "编辑者")), raw(badge(invitationStatusLabels[item.status] || "未使用")),
-    item.used_by_account || "—", date(item.expires_at),
-    item.status === "active" ? raw(btn("撤销", "admin-revoke-invitation", item.id)) : "—",
-  ]), "暂无注册邀请");
-  return pageHeader("用户管理", "", (groups ? "" : btn("邀请注册", "modal", "invite-new")) + btn(groups ? "新增用户组" : "新增用户", "modal", groups ? "group-new" : "user-new", "primary")) + invite + resetCode +
+  const invitationRows = (ctx.invitations || []).map(item =>
+    `<li class="ds-admin-row"><span class="ds-admin-row-dot" aria-hidden="true"></span>` +
+    `<div class="ds-admin-row-body"><div class="ds-admin-row-title"><strong>${e(item.workspace_name || "—")}</strong>${tag(item.role === "viewer" ? "查看者" : "编辑者")}${badge(invitationStatusLabels[item.status] || "未使用")}</div>` +
+    `<div class="ds-admin-row-meta">使用人：${e(item.used_by_account || "—")} · 过期时间：${date(item.expires_at)}</div></div>` +
+    `<div class="ds-admin-row-side">${item.status === "active" ? btn("撤销", "admin-revoke-invitation", item.id) : '<span class="secondary">—</span>'}</div></li>`);
+  const invitationSection = groups ? "" : sectionCard("注册邀请",
+    invitationRows.length ? `<ul class="ds-admin-rows">${invitationRows.join("")}</ul>`
+      : `<div class="empty-state"><div class="empty-icon">${icon("data", 24)}</div><h3>暂无注册邀请</h3></div>`,
+    graceFilter);
+  const rowsHtml = items.length ? `<ul class="ds-admin-rows">${items.map(item => groups ? groupRow(item) : userRow(item)).join("")}</ul>`
+    : `<div class="empty-state"><div class="empty-icon">${icon("data", 24)}</div><h3>${filtered ? (groups ? "没有符合筛选条件的用户组" : "没有符合筛选条件的用户") : (groups ? "暂无用户组" : "暂无用户")}</h3></div>`;
+  const subtitle = groups ? `共 ${total} 个用户组` : `共 ${total} 位用户`;
+  return dsPageHeader("用户管理", subtitle, (groups ? "" : btn("邀请注册", "modal", "invite-new")) + btn(groups ? "新增用户组" : "新增用户", "modal", groups ? "group-new" : "user-new", "primary")) + invite + resetCode +
     `<div class="tabs"><a class="tab ${!groups ? "active" : ""}" href="#/admin/users">用户</a><a class="tab ${groups ? "active" : ""}" href="#/admin/users?tab=groups">用户组</a></div>` +
-    toolbar(ctx.q, filters) + table(groups ? ["用户组", "基础授权", "显式禁用", "配额", "操作"] : ["用户", "角色", "用户组", "状态", "操作"], rows, filtered ? (groups ? "没有符合筛选条件的用户组" : "没有符合筛选条件的用户") : (groups ? "暂无用户组" : "暂无用户")) + pager(ctx.data.pagination) + invitationSection;
+    `<div class="ds-filter-bar">${toolbar(ctx.q, filters)}</div>` + rowsHtml + pager(ctx.data.pagination) + invitationSection;
 }
 
 export function renderSessions(ctx) {

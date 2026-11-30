@@ -1,5 +1,5 @@
-import { options } from "./components.js?v=stage58-3";
-import { isMockNode } from "./compute.js?v=stage58-3";
+import { options } from "./components.js?v=stage58-4";
+import { isMockNode } from "./compute.js?v=stage58-4";
 
 // 演示（mock）节点判定（stage 51-3，52-1 起复用 compute.js 的 isMockNode）：
 // 与后端 node_is_mock / job_is_mock 同一口径——节点名以 mock- 开头，或任一

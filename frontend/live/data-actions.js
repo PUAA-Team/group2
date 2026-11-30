@@ -1,4 +1,4 @@
-import { annotationKey } from "./annotation-view.js?v=stage58-3";
+import { annotationKey } from "./annotation-view.js?v=stage58-4";
 
 export function syncProcessing(form, ctx) {
   if (!form?.elements.namedItem("kind")) return;
