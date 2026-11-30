@@ -213,40 +213,34 @@ def _group_add(groups, code, label, created_at, job_id, job_name, error, count=1
     return group
 
 
-def _known_code_latest_query(workspace_id, kind=None):
-    """按 failure_code 分桶聚合一次取数：failure_code 已明确映射到已知错误类型
-    的失败作业，每组只取最新一行，并附带组内计数与首次出现时间（窗口函数）。
-    SQLite 与 PostgreSQL 均支持窗口函数；code 取值走与 26-4 同一 JSON 提取
-    写法（SQLite 编译为 JSON_EXTRACT，PostgreSQL 编译为 ->>）。"""
-    code = Job.result["failure_code"].as_string()
-    conditions = [Job.workspace_id == workspace_id, Job.status == "failed",
-                  code.is_not(None), code.in_(list(CODE_TYPES))]
+def _grouped_failed_jobs_query(workspace_id, kind=None):
+    """无类型失败聚合的取数查询（stage 30-4）：按完整 SQL 分类表达式分桶
+    （``PARTITION BY classify_failure_sql()``），每组只取最新一行，并附带组
+    内计数与首次出现时间（窗口函数，与 30-1 的 ``_typed_failed_jobs_query``
+    同一模式）。替代 28-3 的两路做法（已知 code 分桶聚合 + 无码/未知码行
+    Python 分类合并），code/stage/文本/空错误/未分类五路口径都在数据库里
+    一次算清，不再加载全行到 Python 侧分类。kind 给定时只取该任务类型。
+    SQLite 与 PostgreSQL 均支持窗口函数与 CASE 分桶。"""
+    error_type = classify_failure_sql()
+    conditions = [Job.workspace_id == workspace_id, Job.status == "failed"]
     if kind:
         conditions.append(Job.kind == kind)
     ranked = select(
-        Job.id, Job.name, Job.created_at, Job.error, code.label("code"),
-        func.count().over(partition_by=code).label("code_count"),
-        func.min(Job.created_at).over(partition_by=code).label("code_first"),
+        Job.id, Job.name, Job.created_at, Job.error, error_type.label("error_type"),
+        func.count().over(partition_by=error_type).label("type_count"),
+        func.min(Job.created_at).over(partition_by=error_type).label("type_first"),
         func.row_number().over(
-            partition_by=code, order_by=[Job.created_at.desc(), Job.id.desc()]).label("rn"),
+            partition_by=error_type,
+            order_by=[Job.created_at.desc(), Job.id.desc()]).label("rn"),
     ).where(*conditions).subquery()
     return select(ranked).where(ranked.c.rn == 1)
-
-
-def _ambiguous_failed_jobs_query(workspace_id, kind=None):
-    """无 failure_code 或 code 未知的失败作业：仍需 Python 侧按固定口径分类。"""
-    code = Job.result["failure_code"].as_string()
-    query = select(Job).where(Job.workspace_id == workspace_id, Job.status == "failed",
-                              or_(code.is_(None), ~code.in_(list(CODE_TYPES))))
-    if kind:
-        query = query.where(Job.kind == kind)
-    return query.order_by(Job.created_at.asc(), Job.id.asc())
 
 
 def _typed_failed_jobs_query(workspace_id, error_type, kind=None):
     """按完整 SQL 分类取某一错误类型的失败作业（stage 30-1）：分类直接在数据库
     里按固定口径算（classify_failure_sql() == error_type），每组只取最新一行，
-    并附带组内计数与首次出现时间（窗口函数，与 _known_code_latest_query 同一模式）。
+    并附带组内计数与首次出现时间（窗口函数，与 _grouped_failed_jobs_query
+    同一模式）。
     kind 给定时只取该任务类型的失败作业。"""
     conditions = [Job.workspace_id == workspace_id, Job.status == "failed",
                   classify_failure_sql() == error_type]
@@ -268,10 +262,9 @@ def failure_summary(db, workspace_id, kind=None, error_type=None):
     ``error_type`` 给定时只返回该类型一组，``total_failed`` 也只计该类型的
     失败作业数；该类型无失败作业时返回空分组。带 ``error_type`` 时分类直接在
     数据库里按完整口径算（stage 30-1），不再先按 failure_code 预筛再逐行精筛。
-    不带 ``error_type`` 时不再全量加载全部失败作业：failure_code 已明确映射
-    到已知类型的作业按 code 分桶聚合一次取数（每组只取最新一行，附带组内计数
-    与首次出现时间），无 code 或未知 code 的作业仍加载全行按固定口径在
-    Python 侧分类后并入各组；两路结果与旧的全量扫描口径一致。
+    不带 ``error_type`` 时同样改走完整 SQL 分类分桶（stage 30-4）：按分类表达
+    式分桶的窗口查询一次取数，每组只取最新一行，附带组内计数与首次出现时间，
+    不再分已知 code 分桶与无码/未知码 Python 分类两路合并。
     """
     groups = {}
     if error_type:
@@ -283,16 +276,12 @@ def failure_summary(db, workspace_id, kind=None, error_type=None):
                        row["id"], row["name"], row["error"],
                        count=row["type_count"], first_at=row["type_first"])
     else:
-        # 已知 code 的作业：分桶聚合一次取数，每组只取最新一行。
-        for row in db.execute(_known_code_latest_query(workspace_id, kind)).mappings().all():
-            code, label = CODE_TYPES[row["code"]]
-            _group_add(groups, code, label, row["created_at"], row["id"], row["name"],
-                       row["error"], count=row["code_count"], first_at=row["code_first"])
-        # 无 code / 未知 code 的作业：仍按固定口径分类后并入各组（含可能与已知
-        # code 组同类型的文本/stage/空错误作业）。
-        for job in db.scalars(_ambiguous_failed_jobs_query(workspace_id, kind)).all():
-            code, label = classify_failure(job)
-            _group_add(groups, code, label, job.created_at, job.id, job.name, job.error)
+        # 无类型聚合：按完整 SQL 分类分桶一次取数（stage 30-4），每组只取最新
+        # 一行，附带组内计数与首次出现时间；五路口径都在数据库里算清。
+        for row in db.execute(_grouped_failed_jobs_query(workspace_id, kind)).mappings().all():
+            _group_add(groups, row["error_type"], ERROR_TYPE_LABELS[row["error_type"]],
+                       row["created_at"], row["id"], row["name"], row["error"],
+                       count=row["type_count"], first_at=row["type_first"])
     ordered = sorted(groups.values(), key=lambda group: (-group["count"], group["last_seen_at"] or ""))
     for group in ordered:
         del group["_first_at"]

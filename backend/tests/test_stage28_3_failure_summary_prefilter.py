@@ -8,7 +8,7 @@ from sqlalchemy.dialects import postgresql, sqlite
 
 from model_platform.job_models import Execution, Job
 from model_platform.services.job_failures import (
-    _ambiguous_failed_jobs_query, _iso, _known_code_latest_query, classify_failure,
+    _grouped_failed_jobs_query, _iso, classify_failure,
     failure_detail, failure_summary, latest_error_line)
 from test_jobs import prepare
 from test_stage24_5_job_failures import data, seed_failed
@@ -138,28 +138,32 @@ def test_failure_detail_first_seen_matches_legacy(app, admin, workspace):
         assert failure_detail(db, jobs[ids[2]])["first_seen_at"].startswith("2026-11-10T10:00:00")
 
 
-def test_known_code_buckets_load_one_row_per_code(app, admin, workspace):
-    """分桶查询：已知 code 的失败作业每组只取最新一行；其余行走歧义查询。"""
+def test_grouped_query_loads_one_row_per_error_type(app, admin, workspace):
+    """分桶查询（30-4）：按完整 SQL 分类分桶，每种错误类型只取最新一行，附带
+    组内计数与首次出现时间；code/stage/文本/空错误/未分类五路口径同组合并，
+    不再分已知 code 分桶与无码/未知码两路取数。"""
     _, payload = prepare(app, admin, workspace)
     seed_failed(app, workspace, payload["model_version_id"], payload["dataset_version_id"], SEED)
     with app.state.sessions() as db:
-        buckets = db.execute(_known_code_latest_query(workspace)).mappings().all()
-        assert {row["code"]: row["code_count"] for row in buckets} == {
-            "OUT_OF_MEMORY": 1, "RUNTIME_ERROR": 1, "STORAGE_LIMIT": 1}
-        assert {row["code"]: row["code_first"].day for row in buckets} == {
-            "OUT_OF_MEMORY": 10, "RUNTIME_ERROR": 11, "STORAGE_LIMIT": 16}
-        ambiguous = db.scalars(_ambiguous_failed_jobs_query(workspace)).all()
-        assert sorted(job.name for job in ambiguous) == sorted([
-            "纯文本-显存", "未知码-显存", "空错误-无码", "阶段-产物上传", "未分类"])
+        buckets = db.execute(_grouped_failed_jobs_query(workspace)).mappings().all()
+        assert {row["error_type"]: row["type_count"] for row in buckets} == {
+            "out_of_memory": 3, "runtime_error": 1, "empty_error": 1,
+            "artifact_upload": 1, "storage_limit": 1, "unclassified": 1}
+        assert {row["error_type"]: row["type_first"].day for row in buckets} == {
+            "out_of_memory": 10, "runtime_error": 11, "empty_error": 14,
+            "artifact_upload": 15, "storage_limit": 16, "unclassified": 17}
+        latest = {row["error_type"]: row["name"] for row in buckets}
+        assert latest["out_of_memory"] == "未知码-显存"
+        assert latest["runtime_error"] == "码胜文本-运行"
 
 
-def test_bucket_query_compiles_for_sqlite_and_postgresql():
-    """分桶查询在 SQLite 与 PostgreSQL 方言下均可编译：窗口函数 + JSON 取值
-    （SQLite 为 JSON_EXTRACT，PostgreSQL 为 ->>），与 26-4 的核对口径一致。"""
+def test_grouped_query_compiles_for_sqlite_and_postgresql():
+    """分桶查询在 SQLite 与 PostgreSQL 方言下均可编译：窗口函数按完整分类
+    CASE 表达式分桶 + JSON 取值（SQLite 为 JSON_EXTRACT，PostgreSQL 为 ->>）。"""
     for dialect in (sqlite.dialect(), postgresql.dialect()):
-        sql = str(_known_code_latest_query("ws", "train").compile(dialect=dialect))
-        assert "OVER" in sql and "PARTITION BY" in sql
-    sqlite_sql = str(_known_code_latest_query("ws").compile(dialect=sqlite.dialect()))
+        sql = str(_grouped_failed_jobs_query("ws", "train").compile(dialect=dialect))
+        assert "OVER" in sql and "PARTITION BY" in sql and "CASE" in sql
+    sqlite_sql = str(_grouped_failed_jobs_query("ws").compile(dialect=sqlite.dialect()))
     assert "JSON_EXTRACT" in sqlite_sql
-    pg_sql = str(_known_code_latest_query("ws").compile(dialect=postgresql.dialect()))
+    pg_sql = str(_grouped_failed_jobs_query("ws").compile(dialect=postgresql.dialect()))
     assert "->>" in pg_sql
