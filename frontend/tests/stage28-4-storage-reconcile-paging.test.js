@@ -40,7 +40,7 @@ test("确认清理弹窗在孤儿超 100 个时说明本次只清前 100 个", (
   const dialog = administrationDialog({ kind: "storage-reconcile-confirm", item: { workspace_id: "ws_1", workspace_name: "研发空间", orphan_count: 250, orphan_size_bytes: 2500, missing_count: 0, batch_limit: 100 } }, ctx);
   assert.ok(dialog.fields.includes("本次最多清理前 100 个，清理后可继续下一批"));
   const small = administrationDialog({ kind: "storage-reconcile-confirm", item: { workspace_id: "ws_1", workspace_name: "研发空间", orphan_count: 2, orphan_size_bytes: 20, missing_count: 0, batch_limit: 100 } }, ctx);
-  assert.ok(!small.fields.includes("本次最多清理前 100 个"));
+  assert.ok(small.fields.includes("data-batch-notice hidden"), "孤儿不多时分批提示应隐藏（29-4：提示元素始终渲染，不适用时 hidden，供改选更小批大小时联动显示）");
 });
 
 test("分批清理后提示如实报剩余数：有剩余时可继续下一批", async () => {

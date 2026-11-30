@@ -1,8 +1,8 @@
-import { ACTIONS, badge, btn, can, card, clientAgent, date, e, fieldsInfo, input, link, options, pageHeader, pager, QUOTAS, raw, select, table, tag, TASKS, toolbar } from "./components.js?v=stage29-2";
-import { actionLabel } from "./labels.js?v=stage29-2";
-import { formatSize } from "./pages/assets.js?v=stage29-2";
-import { extraJobView, jobTabs, renderExtraJobs } from './admin-workflows.js?v=stage29-2';
-import { filterControls, auditExport } from './query-controls.js?v=stage29-2';
+import { ACTIONS, badge, btn, can, card, clientAgent, date, e, fieldsInfo, input, link, options, pageHeader, pager, QUOTAS, raw, select, table, tag, TASKS, toolbar } from "./components.js?v=stage29-4";
+import { actionLabel } from "./labels.js?v=stage29-4";
+import { formatSize } from "./pages/assets.js?v=stage29-4";
+import { extraJobView, jobTabs, renderExtraJobs } from './admin-workflows.js?v=stage29-4';
+import { filterControls, auditExport } from './query-controls.js?v=stage29-4';
 
 const catalogs = { "/admin/data": "datasets", "/admin/models": "models", "/admin/jobs": "jobs", "/admin/audit": "audit" };
 const titles = { datasets: "数据管理", models: "模型管理", jobs: "作业管理", audit: "操作记录" };
@@ -115,7 +115,14 @@ export function administrationDialog(modal, ctx) {
   if (modal.kind === "session-revoke-confirm") return { title: "踢出会话", fields: `<div class="notice">踢出后该会话立即失效，对方需重新登录；当前会话不可踢出。</div>` + fieldsInfo([["用户", e(item.user_display_name)], ["账号", e(item.user_account)], ["登录时间", date(item.created_at)], ["客户端 IP", e(item.client_ip || "—")], ["客户端标识", clientAgent(item.client_agent)]]) + `<label class="check-item"><input type="checkbox" name="confirm_revoke" required/>我已知晓：踢出后该会话将立即失效</label>`, submit: "确认踢出" };
   if (modal.kind === "session-revoke-own-confirm") return { title: "退出该设备", fields: `<div class="notice">退出后该设备上的会话立即失效，需重新登录。</div>` + fieldsInfo([["登录时间", date(item.created_at)], ["最后活跃", date(item.last_active_at)], ["客户端 IP", e(item.client_ip || "—")], ["客户端标识", clientAgent(item.client_agent)]]) + `<label class="check-item"><input type="checkbox" name="confirm_revoke" required/>我已知晓：退出后该设备上的会话将立即失效</label>`, submit: "确认退出" };
   if (modal.kind === "session-revoke-others-confirm") return { title: "踢出其他设备", fields: `<div class="notice">踢出后除当前会话外的全部会话立即失效，其他设备需重新登录；当前会话不受影响。</div>` + fieldsInfo([["其他会话", `${item.other_count ?? "—"} 个`]]) + `<label class="check-item"><input type="checkbox" name="confirm_revoke" required/>我已知晓：除当前会话外的全部会话将立即失效</label>`, submit: "确认踢出" };
-  if (modal.kind === "storage-reconcile-confirm") return { title: "确认清理孤儿文件", fields: `<div class="notice">清理将永久删除下列孤儿文件，不可恢复；缺失记账只报告，不删除记账行。</div>` + fieldsInfo([["工作空间", e(item.workspace_name)], ["孤儿文件", `${item.orphan_count} 个`], ["占用空间", formatSize(item.orphan_size_bytes)], ["缺失记账", `${item.missing_count} 条（仅报告）`]]) + (item.orphan_count > (item.batch_limit || 100) ? `<div class="notice">孤儿文件较多，本次最多清理前 ${item.batch_limit || 100} 个，清理后可继续下一批。</div>` : "") + `<label class="check-item"><input type="checkbox" name="confirm_reconcile" required/>我已知晓：清理后孤儿文件将永久删除，不可恢复</label>`, submit: "确认清理" };
+  if (modal.kind === "storage-reconcile-confirm") {
+    // 清理批大小可选（stage 29-4，28-4 残留）：默认每批 100 个，可改 50/200；
+    // 分批提示随所选批大小联动（events.js 的 [data-batch-limit] 处理），
+    // 孤儿数不超过所选批大小时提示隐藏；提示元素始终渲染（不适用时 hidden），
+    // 否则改选更小批大小时无处可改。
+    const batchLimit = item.batch_limit || 100;
+    return { title: "确认清理孤儿文件", fields: `<div class="notice">清理将永久删除下列孤儿文件，不可恢复；缺失记账只报告，不删除记账行。</div>` + fieldsInfo([["工作空间", e(item.workspace_name)], ["孤儿文件", `${item.orphan_count} 个`], ["占用空间", formatSize(item.orphan_size_bytes)], ["缺失记账", `${item.missing_count} 条（仅报告）`]]) + select("每批清理数量", "batch_limit", options([["50", "50 个"], ["100", "100 个"], ["200", "200 个"]], batchLimit), `data-batch-limit data-orphan-count="${item.orphan_count || 0}"`) + `<div class="notice" data-batch-notice${item.orphan_count > batchLimit ? "" : " hidden"}>孤儿文件较多，本次最多清理前 ${batchLimit} 个，清理后可继续下一批。</div>` + `<label class="check-item"><input type="checkbox" name="confirm_reconcile" required/>我已知晓：清理后孤儿文件将永久删除，不可恢复</label>`, submit: "确认清理" };
+  }
   if (modal.kind === "user-access") return { title: `${item.display_name}的有效权限`, readOnly: true, fields: `<div class="live-permissions">${item.access.actions.map(key => tag(ACTIONS.find(([action]) => action === key)?.[1] || key)).join("")}</div>` + fieldsInfo(QUOTAS.map(([key, label]) => [label, e(item.access.quota[key])])) };
   if (modal.kind === "group-members") return { title: `${item.name}的成员`, readOnly: true, wide: true, fields: table(["成员", "账号", "状态", "操作"], item.users.map(user => [user.display_name, user.account, raw(badge(user.active ? "启用" : "停用")), raw(btn("配置", "admin-edit-member-user", user.id))]), "暂无成员") };
   return null;
@@ -175,11 +182,13 @@ export async function saveAdministration(api, modal, form, ctx) {
     return { toast: `已退出其他 ${res.revoked} 个会话` };
   }
   if (modal.kind === "storage-reconcile-confirm") {
-    // 存储对账确认清理（stage 25-5，28-4 改分批清理）：显式 dry_run=false
-    // 才删孤儿文件；每批最多删 limit=100 个，剩余数由后端返回，提示里
-    // 如实报失败数与剩余数，页面刷新后可继续下一批。
+    // 存储对账确认清理（stage 25-5，28-4 改分批清理，29-4 批大小可选）：
+    // 显式 dry_run=false 才删孤儿文件；limit 按弹窗所选批大小（50/100/200，
+    // 默认 100，非法值回落 100）传，后端上限仍为 1000；剩余数由后端返回，
+    // 提示里如实报失败数与剩余数，页面刷新后可继续下一批。
     if (!form.has("confirm_reconcile")) throw new Error("请先勾选确认清理孤儿文件");
-    const res = (await api.request(`/admin/workspaces/${encodeURIComponent(item.workspace_id)}/storage/reconcile`, { method: "POST", body: { dry_run: false, limit: 100 } })).data;
+    const batchLimit = [50, 100, 200].includes(Number(form.get("batch_limit"))) ? Number(form.get("batch_limit")) : 100;
+    const res = (await api.request(`/admin/workspaces/${encodeURIComponent(item.workspace_id)}/storage/reconcile`, { method: "POST", body: { dry_run: false, limit: batchLimit } })).data;
     const failedCount = res.failed?.length || 0;
     const remaining = res.remaining_orphan_count || 0;
     let message = `已清理 ${res.deleted_count} 个孤儿文件`;

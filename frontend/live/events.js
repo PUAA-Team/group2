@@ -1,20 +1,20 @@
-import { errorMessage } from "./api.js?v=stage29-2";
-import { QUOTAS, options } from "./components.js?v=stage29-2";
-import { addExamples, CSV_TEMPLATE, JSONL_TEMPLATE } from "./examples.js?v=stage29-2";
-import { computeAction, saveCompute } from "./compute.js?v=stage29-2";
-import { workflowAction, saveWorkflow, workflowModelChanged, workflowOutputModeChanged } from "./workflows.js?v=stage29-2";
-import { pageAction, pageChanged, syncImport } from "./page-events.js?v=stage29-2";
-import { captureDraft, ensureDraft, persistTraining } from "./training-wizard.js?v=stage29-2";
-import { persistImport } from "./dataset-import.js?v=stage29-2";
-import { administrationAction, saveAdministration } from "./administration.js?v=stage29-2";
-import { captureAnnotation, dataAction, saveAnnotation, saveDataWorkflow, syncProcessing } from "./data-actions.js?v=stage29-2";
-import { assistantAction, saveAssistant } from "./assistant.js?v=stage29-2";
-import { governanceAction, saveGovernance } from './governance.js?v=stage29-2';
-import { parameterTemplateAction, saveParameterTemplate } from './parameter-templates.js?v=stage29-2';
-import { projectAction, saveProject } from './projects.js?v=stage29-2';
-import { keyAction, saveKey } from './key-management.js?v=stage29-2';
-import { queryAction, saveQuery } from './query-controls.js?v=stage29-2';
-import { syncResourceNodes } from './resource-options.js?v=stage29-2';
+import { errorMessage } from "./api.js?v=stage29-4";
+import { QUOTAS, options } from "./components.js?v=stage29-4";
+import { addExamples, CSV_TEMPLATE, JSONL_TEMPLATE } from "./examples.js?v=stage29-4";
+import { computeAction, saveCompute } from "./compute.js?v=stage29-4";
+import { workflowAction, saveWorkflow, workflowModelChanged, workflowOutputModeChanged } from "./workflows.js?v=stage29-4";
+import { pageAction, pageChanged, syncImport } from "./page-events.js?v=stage29-4";
+import { captureDraft, ensureDraft, persistTraining } from "./training-wizard.js?v=stage29-4";
+import { persistImport } from "./dataset-import.js?v=stage29-4";
+import { administrationAction, saveAdministration } from "./administration.js?v=stage29-4";
+import { captureAnnotation, dataAction, saveAnnotation, saveDataWorkflow, syncProcessing } from "./data-actions.js?v=stage29-4";
+import { assistantAction, saveAssistant } from "./assistant.js?v=stage29-4";
+import { governanceAction, saveGovernance } from './governance.js?v=stage29-4';
+import { parameterTemplateAction, saveParameterTemplate } from './parameter-templates.js?v=stage29-4';
+import { projectAction, saveProject } from './projects.js?v=stage29-4';
+import { keyAction, saveKey } from './key-management.js?v=stage29-4';
+import { queryAction, saveQuery } from './query-controls.js?v=stage29-4';
+import { syncResourceNodes } from './resource-options.js?v=stage29-4';
 
 function showError(selector, error) {
   const target = document.querySelector(selector);
@@ -125,6 +125,16 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
     }
     if (event.target.matches("[data-task-choice]") && ctx.ui.modal?.kind === "model-new") {
       document.querySelector('[name="trainer_id"]').innerHTML = options(ctx.templates.filter(item => item.task_type === event.target.value).map(item => [item.id, item.name]));
+    }
+    if (event.target.matches("[data-batch-limit]")) {
+      // 存储对账确认清理的批大小联动（stage 29-4）：分批提示按所选批大小
+      // 更新文案，孤儿数不超过所选批大小时隐藏提示。
+      const notice = document.querySelector("[data-batch-notice]");
+      if (notice) {
+        const limit = Number(event.target.value);
+        notice.hidden = Number(event.target.dataset.orphanCount || 0) <= limit;
+        notice.textContent = `孤儿文件较多，本次最多清理前 ${limit} 个，清理后可继续下一批。`;
+      }
     }
   });
 
