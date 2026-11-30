@@ -57,7 +57,7 @@ test("列表渲染：按分组出标题，首项高亮，无结果给空态，�
   assert.ok(html.includes('class="command-palette-item is-active"'), "首项应高亮");
   assert.ok(html.includes('data-action="command-palette-run" data-id="/home"'), "命令项应带执行动作与跳转地址");
   assert.ok(html.includes('role="option" aria-selected="true"'), "选中项应标注 aria-selected");
-  assert.equal(paletteListHtml([], 0), '<div class="command-palette-empty">没有匹配的命令</div>', "无结果应给空态");
+  assert.equal(paletteListHtml([], 0), '<div class="command-palette-empty">没有匹配的命令或内容</div>', "无结果应给空态（57-6 起含搜索直达，文案随之改）");
   const escaped = paletteListHtml([{ label: "<script>alert(1)</script>", group: "分组", href: "/home", keywords: "" }], 0);
   assert.ok(!escaped.includes("<script>"), "标签里的标记应转义");
   assert.ok(escaped.includes("&lt;script&gt;"), "转义后应为实体");
@@ -67,13 +67,16 @@ test("弹窗渲染：含搜索框与列表容器、页脚快捷键提示，且�
   const dialog = commandPaletteDialog({}, memberCtx);
   assert.equal(dialog.readOnly, true, "命令面板无提交按钮，应为只读弹窗");
   assert.ok(dialog.fields.includes('data-command-palette-input'), "应有搜索输入框");
-  assert.ok(dialog.fields.includes('placeholder="输入命令或页面名称…"'), "输入框应有中文提示");
+  assert.ok(dialog.fields.includes('placeholder="输入命令，或作业 / 数据集 / 模型名称…"'), "输入框应有中文提示（57-6 起说明可搜三类内容）");
   assert.ok(dialog.fields.includes('data-command-palette-list'), "应有列表容器");
   assert.ok(dialog.fields.includes("Ctrl/⌘ K 打开"), "页脚应写快捷键提示");
   assert.ok(dialog.fields.includes("工作台"), "空查询时列表应含全部命令");
   const filtered = commandPaletteDialog({ query: "训练", selected: 0 }, memberCtx);
   assert.ok(filtered.fields.includes("训练任务"), "带查询词时列表应只含匹配命令");
-  assert.ok(!filtered.fields.includes("数据集"), "带查询词时不应含无关命令");
+  // 57-6 起占位文案与页脚也含“数据集”三字，否定断言只看列表段（输入框
+  // 之后、页脚之前），不看整段 fields。
+  const listPart = filtered.fields.split("data-command-palette-list")[1].split("command-palette-footer")[0];
+  assert.ok(!listPart.includes("数据集"), "带查询词时列表不应含无关命令");
 });
 
 async function installWithSpies(modal) {
@@ -158,6 +161,6 @@ test("点击命令项应关闭面板并导航", async () => {
   assert.deepEqual(navigations, ["/datasets"], "点击应导航到该命令页面");
 });
 
-test("缓存版本：ASSET_VERSION 已 bump 到 stage57-5", () => {
-  assert.equal(ASSET_VERSION, "stage57-5");
+test("缓存版本：ASSET_VERSION 已 bump 到 stage57-6", () => {
+  assert.equal(ASSET_VERSION, "stage57-6");
 });

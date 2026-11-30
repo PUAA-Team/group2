@@ -1,22 +1,22 @@
-import { errorMessage } from "./api.js?v=stage57-5";
-import { rememberFocus } from "./focus-restore.js?v=stage57-5";
-import { QUOTAS, options } from "./components.js?v=stage57-5";
-import { addExamples, CSV_TEMPLATE, JSONL_TEMPLATE } from "./examples.js?v=stage57-5";
-import { computeAction, saveCompute } from "./compute.js?v=stage57-5";
-import { workflowAction, saveWorkflow, workflowModelChanged, workflowOutputModeChanged } from "./workflows.js?v=stage57-5";
-import { pageAction, pageChanged, syncImport } from "./page-events.js?v=stage57-5";
-import { captureDraft, ensureDraft, persistTraining, validateParamValue } from "./training-wizard.js?v=stage57-5";
-import { persistImport } from "./dataset-import.js?v=stage57-5";
-import { administrationAction, saveAdministration } from "./administration.js?v=stage57-5";
-import { captureAnnotation, dataAction, saveAnnotation, saveDataWorkflow, syncProcessing } from "./data-actions.js?v=stage57-5";
-import { assistantAction, saveAssistant } from "./assistant.js?v=stage57-5";
-import { governanceAction, saveGovernance } from './governance.js?v=stage57-5';
-import { parameterTemplateAction, saveParameterTemplate } from './parameter-templates.js?v=stage57-5';
-import { projectAction, saveProject } from './projects.js?v=stage57-5';
-import { keyAction, saveKey } from './key-management.js?v=stage57-5';
-import { queryAction, saveQuery } from './query-controls.js?v=stage57-5';
-import { syncMockNodeHint, syncResourceNodes } from './resource-options.js?v=stage57-5';
-import { clampSelected, filterCommands, paletteCommands, paletteListHtml } from "./command-palette.js?v=stage57-5";
+import { errorMessage } from "./api.js?v=stage57-6";
+import { rememberFocus } from "./focus-restore.js?v=stage57-6";
+import { QUOTAS, options } from "./components.js?v=stage57-6";
+import { addExamples, CSV_TEMPLATE, JSONL_TEMPLATE } from "./examples.js?v=stage57-6";
+import { computeAction, saveCompute } from "./compute.js?v=stage57-6";
+import { workflowAction, saveWorkflow, workflowModelChanged, workflowOutputModeChanged } from "./workflows.js?v=stage57-6";
+import { pageAction, pageChanged, syncImport } from "./page-events.js?v=stage57-6";
+import { captureDraft, ensureDraft, persistTraining, validateParamValue } from "./training-wizard.js?v=stage57-6";
+import { persistImport } from "./dataset-import.js?v=stage57-6";
+import { administrationAction, saveAdministration } from "./administration.js?v=stage57-6";
+import { captureAnnotation, dataAction, saveAnnotation, saveDataWorkflow, syncProcessing } from "./data-actions.js?v=stage57-6";
+import { assistantAction, saveAssistant } from "./assistant.js?v=stage57-6";
+import { governanceAction, saveGovernance } from './governance.js?v=stage57-6';
+import { parameterTemplateAction, saveParameterTemplate } from './parameter-templates.js?v=stage57-6';
+import { projectAction, saveProject } from './projects.js?v=stage57-6';
+import { keyAction, saveKey } from './key-management.js?v=stage57-6';
+import { queryAction, saveQuery } from './query-controls.js?v=stage57-6';
+import { syncMockNodeHint, syncResourceNodes } from './resource-options.js?v=stage57-6';
+import { clampSelected, filterCommands, paletteCommands, paletteListHtml, searchPaletteItems, visiblePaletteItems } from "./command-palette.js?v=stage57-6";
 
 function showError(selector, error) {
   const target = document.querySelector(selector);
@@ -44,6 +44,10 @@ function template(task) {
 
 export function installEvents({ api, ctx, load, render, persist, navigate, toast, openModal, closeModal }) {
   let busy = false;
+  // 命令面板搜索直达的防抖定时器与在途请求（stage 57-6）：新输入先取消旧请求，
+  // 避免慢响应覆盖新查询的结果；面板关闭或查询变化后，旧响应直接丢弃。
+  let paletteSearchTimer = null;
+  let paletteSearchController = null;
   function changedQuery(changes) {
     const [path, query] = location.hash.slice(1).split("?");
     const params = new URLSearchParams(query);
@@ -285,12 +289,31 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
     if (event.target.matches("[data-command-palette-input]")) {
       // 命令面板输入即筛（stage 57-5）：只改列表 DOM，不导航、不重渲染；
       // 查询词与选中序号记在 modal 上，供 ↑↓/回车复用。
+      // stage 57-6 搜索直达：先立即按命令筛选给即时反馈，再 300ms 防抖查
+      // 作业/数据集/模型（查询词 ≥2 字且有工作空间时才发请求），结果回来后
+      // 只在面板仍开着且查询词未变时合并进列表；请求失败静默保留命令列表。
       const modal = ctx.ui.modal;
       if (!modal || modal.kind !== "command-palette") return;
       modal.query = event.target.value;
       modal.selected = 0;
+      modal.searchResults = [];
       const list = document.querySelector("[data-command-palette-list]");
       if (list) list.innerHTML = paletteListHtml(filterCommands(paletteCommands(ctx), modal.query), 0);
+      clearTimeout(paletteSearchTimer);
+      paletteSearchController?.abort();
+      const query = modal.query;
+      paletteSearchTimer = setTimeout(() => {
+        if (query.trim().length < 2 || !ctx.workspace) return;
+        paletteSearchController = new AbortController();
+        searchPaletteItems(api, ctx.workspace.id, query, paletteSearchController.signal)
+          .then(results => {
+            if (ctx.ui.modal !== modal || modal.query !== query) return;
+            modal.searchResults = results;
+            const current = document.querySelector("[data-command-palette-list]");
+            if (current) current.innerHTML = paletteListHtml(visiblePaletteItems(ctx, modal), modal.selected ?? 0);
+          })
+          .catch(() => {});
+      }, 300);
       return;
     }
     if (event.target.matches("[data-param-range]")) {
@@ -432,7 +455,9 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
     if (!dialog) return;
     if (ctx.ui.modal?.kind === "command-palette" && event.target?.matches?.("[data-command-palette-input]")) {
       const modal = ctx.ui.modal;
-      const filtered = filterCommands(paletteCommands(ctx), modal.query || "");
+      // stage 57-6：键盘导航与列表渲染共用 visiblePaletteItems（已筛命令 +
+      // 已返回的搜索结果），避免 ↑↓/回车跳过搜索直达项。
+      const filtered = visiblePaletteItems(ctx, modal);
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
         modal.selected = clampSelected((modal.selected ?? 0) + (event.key === "ArrowDown" ? 1 : -1), filtered.length);
