@@ -1,6 +1,6 @@
-import { badge, btn, can, card, date, dsMetaGrid, dsNodeCard, dsPageHeader, e, input, link, options, pager, progressBar, raw, sectionCard, select, table, tableBare, tag, toolbar } from "./components.js?v=stage58-7";
-import { historyHtml } from './governance.js?v=stage58-7';
-import { devicePurposes } from './labels.js?v=stage58-7';
+import { badge, btn, can, card, date, dsMetaGrid, dsNodeCard, dsPageHeader, e, input, link, options, pager, progressBar, raw, sectionCard, select, table, tableBare, tag, toolbar } from "./components.js?v=stage57-1";
+import { historyHtml } from './governance.js?v=stage57-1';
+import { devicePurposes } from './labels.js?v=stage57-1';
 
 export const isComputePage = path => ["/monitor", "/admin/resources"].includes(path);
 

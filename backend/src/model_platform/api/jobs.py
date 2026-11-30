@@ -14,7 +14,7 @@ from ..schemas import Input, TaskType
 from pydantic import Field
 from ..services.common import audit, commit, find_asset, page_data, revision_update, search_query, serialize
 from ..services.dataset_files import controlled_path
-from ..services.jobs import TERMINAL, action_for, create_job, get_job, inputs, job_view, stop_job, submit_job, update_job_priority
+from ..services.jobs import TERMINAL, action_for, compare_jobs, create_job, get_job, inputs, job_view, stop_job, submit_job, update_job_priority
 from ..services.job_failures import classify_failure_sql, failure_summary, is_known_error_type, mock_condition
 from ..services.presets import seed_presets
 from ..services.inference_contracts import inference_suggestion
@@ -126,6 +126,12 @@ def job_failure_summary(workspace_id: str, request: Request, actor: Actor, db: D
     if error_type is not None and not is_known_error_type(error_type):
         raise Problem(422, "VALIDATION_ERROR", "未知的失败原因类型")
     return response(request, failure_summary(db, workspace_id, kind, error_type))
+
+
+@router.get("/jobs/compare")
+def compare(workspace_id: str, request: Request, actor: Actor, db: Db,
+            job_ids: Annotated[list[str], Query(min_length=2, max_length=2)]):
+    return response(request, compare_jobs(db, actor, workspace_id, job_ids, request.app.state.settings))
 
 
 @router.get("/jobs/{job_id}")

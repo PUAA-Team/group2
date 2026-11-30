@@ -1,6 +1,6 @@
-import { badge, date, dsMetaGrid, dsPageHeader, e, fieldsInfo, link, options, pager, raw, sectionCard, table, tableBare, tag, TASKS } from "./components.js?v=stage58-7";
+import { badge, date, dsMetaGrid, dsPageHeader, e, fieldsInfo, jobDuration, link, options, pager, raw, sectionCard, table, tableBare, tag, TASKS } from "./components.js?v=stage57-1";
 
-const METRICS = { accuracy: "准确率", macro_f1: "Macro F1", loss: "Loss", validation_loss: "验证 Loss", perplexity: "困惑度", samples: "样本数", response_tokens: "响应 Token" };
+const METRICS = { accuracy: "准确率", macro_f1: "Macro F1", loss: "Loss", validation_loss: "验证 Loss", perplexity: "困惑度", samples: "样本数", training_samples: "训练样本", validation_samples: "验证样本", response_tokens: "响应 Token" };
 const PARAMETERS = { epochs: '训练轮次', batch_size: '批量大小', learning_rate: '学习率', validation_ratio: '验证比例', seed: '随机种子', max_length: '最大序列长度', lora_rank: 'LoRA 秩' };
 const format = (key, value) => value == null ? "—" : key === "accuracy" ? `${(value * 100).toFixed(2)}%` : Number.isInteger(value) ? e(value) : e(Number(value).toFixed(4));
 // 对比表最佳值：准确率 / Macro F1 越高越好，Loss 类越低越好；样本数与 Token 数不参与比较。
@@ -23,10 +23,15 @@ const worstF1 = classes => {
   if (scored.length < 2) return null;
   return scored.reduce((worst, item) => item.f1 < worst.f1 ? item : worst);
 };
-export const isResultPage = path => path === "/evaluation/compare" || /^\/evaluation\/errors\/[^/]+$/.test(path);
+export const isResultPage = path => path === "/evaluation/compare" || path === "/runs/compare" || /^\/evaluation\/errors\/[^/]+$/.test(path);
 
 export async function loadResults(api, ctx, signal) {
   const base = `/workspaces/${ctx.workspace.id}`;
+  if (ctx.path === "/runs/compare") {
+    const query = new URLSearchParams();
+    for (const id of ctx.params.getAll("job_ids")) query.append("job_ids", id);
+    return (await api.request(`${base}/jobs/compare?${query}`, { signal })).data;
+  }
   if (ctx.path === "/evaluation/compare") {
     const query = new URLSearchParams();
     for (const id of ctx.params.getAll("ids")) query.append("ids", id);
@@ -38,6 +43,7 @@ export async function loadResults(api, ctx, signal) {
 
 export function renderResults(ctx) {
   const data = ctx.data;
+  if (ctx.path === "/runs/compare") return renderJobCompare(ctx);
   if (ctx.path !== "/evaluation/compare") {
     const heading = dsPageHeader("错误样本", data.error_sample_count == null ? "" : `共 ${data.error_sample_count} 条错误样本`, link("返回评估", `/runs/${data.job_id}`));
     if (!data.supported) return heading + '<div class="empty-state">此评估未报告样本级结果</div>';
@@ -60,6 +66,52 @@ export function renderResults(ctx) {
     sectionCard("评估配置", fieldsInfo(Object.entries(data.config || {}).filter(([key, value]) => value != null && (data.task_type === 'llm_sft' || !['max_length', 'lora_rank'].includes(key))).map(([key, value]) => [PARAMETERS[key] || key, e(value)]))) +
     items.filter(item => Array.isArray(item.confusion_matrix) && Array.isArray(item.labels)).map(item =>
       sectionCard("", `<div class="section-heading"><h2>${e(item.name)}</h2></div>` + confusionMatrix(item.labels, item.confusion_matrix), "", false)).join("");
+}
+
+// 作业对比（stage 57-1，方向 57 新功能）：两条训练作业并排对比——
+// 指标、配置差异与结果摘要。状态文案与 workflows.js 的 JOB_STATUS 同口径，
+// 此处单列一份（results.js 被 workflows.js 引用，反向引用会成环）。
+const JOB_STATUS = { draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中", ready: "运行中", stopping: "停止中", stopped: "已停止", cancelled: "已取消", succeeded: "已完成", failed: "失败" };
+// 配置值展示：缺失为“—”，对象/数组按 JSON 原样展示（转义后输出），其余按字符串展示。
+const configValue = value => value == null ? "—" : typeof value === "object" ? e(JSON.stringify(value)) : e(String(value));
+const diffCell = (value, same) => same ? configValue(value) : raw(`<strong>${configValue(value)}</strong>`);
+
+export function renderJobCompare(ctx) {
+  const { jobs = [], config_diff = [], metrics = [] } = ctx.data;
+  const [a, b] = jobs;
+  if (!a || !b) return dsPageHeader("作业对比") + '<div class="empty-state"><h3>请选择两条训练作业进行对比</h3></div>';
+  const items = jobs.map((job, index) => ({ name: job.name, metrics: Object.fromEntries(metrics.map(row => [row.key, row[index === 0 ? "a" : "b"]])) }));
+  const identity = (label, cellA, cellB) => [label, cellA, cellB];
+  const jobCell = job => raw(link(job.name, `/runs/${job.id}`));
+  const statusCell = job => raw(badge(JOB_STATUS[job.status] || job.status));
+  const mockCell = job => job.is_mock || job.result?.mock ? raw(badge("演示数据")) : "—";
+  const datasetCell = job => job.dataset_name ? e(`${job.dataset_name}${job.dataset_number ? ` / v${job.dataset_number}` : ""}`) : "—";
+  const modelCell = job => job.model_name ? e(`${job.model_name}${job.model_version ? ` / ${job.model_version}` : ""}`) : "—";
+  const summary = job => fieldsInfo([["状态", statusCell(job)], ["用时", e(jobDuration(job))],
+    ["样本数", e(job.result?.samples ?? job.result?.training_samples ?? "—")],
+    ...(job.error ? [["错误", e(job.error)]] : [])]) +
+    (Array.isArray(job.result?.labels) && Array.isArray(job.result?.confusion_matrix)
+      ? confusionMatrix(job.result.labels, job.result.confusion_matrix) : "");
+  // 57-1：作业信息 / 指标对比 / 配置差异 / 结果摘要四张卡片；
+  // 指标最佳值高亮复用评估对比的 bestValues/metricCell 口径（准确率与
+  // Macro F1 越高越好、Loss 类越低越好，单值或两值相同时不标注）；
+  // 配置差异行：不同的值加粗并在标题行注明，相同行不加粗。
+  return `<div class="breadcrumb">${link("训练任务", "/runs")} / 作业对比</div>` + dsPageHeader("作业对比", `${a.name} 对比 ${b.name}`) +
+    sectionCard("作业信息", table(["", a.name, b.name], [
+      identity("作业", jobCell(a), jobCell(b)),
+      identity("状态", statusCell(a), statusCell(b)),
+      identity("模型", modelCell(a), modelCell(b)),
+      identity("数据集", datasetCell(a), datasetCell(b)),
+      identity("设备", e(a.device_kind === "cuda" ? "GPU" : "CPU"), e(b.device_kind === "cuda" ? "GPU" : "CPU")),
+      identity("创建时间", date(a.created_at), date(b.created_at)),
+      identity("演示", mockCell(a), mockCell(b))]), "", false) +
+    sectionCard("指标对比", table(["指标", a.name, b.name], metrics.map(row => {
+      const best = bestValues(row.key, items);
+      return [METRICS[row.key] || row.key, metricCell(row.key, row.a, best), metricCell(row.key, row.b, best)];
+    }), "暂无可对比指标"), "", false) +
+    sectionCard("配置差异", table(["参数", a.name, b.name], config_diff.map(row =>
+      [PARAMETERS[row.key] || row.key, diffCell(row.a, row.same), diffCell(row.b, row.same)]), "两份配置完全相同"), tag("加粗表示不同"), false) +
+    sectionCard("结果摘要", jobs.map(job => `<div class="section-heading"><h2>${e(job.name)}</h2></div>` + summary(job)).join(""), "", false);
 }
 
 export function renderCallHistory(ctx) {

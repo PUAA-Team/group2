@@ -1,21 +1,21 @@
-import { errorMessage } from "./api.js?v=stage58-7";
-import { rememberFocus } from "./focus-restore.js?v=stage58-7";
-import { QUOTAS, options } from "./components.js?v=stage58-7";
-import { addExamples, CSV_TEMPLATE, JSONL_TEMPLATE } from "./examples.js?v=stage58-7";
-import { computeAction, saveCompute } from "./compute.js?v=stage58-7";
-import { workflowAction, saveWorkflow, workflowModelChanged, workflowOutputModeChanged } from "./workflows.js?v=stage58-7";
-import { pageAction, pageChanged, syncImport } from "./page-events.js?v=stage58-7";
-import { captureDraft, ensureDraft, persistTraining, validateParamValue } from "./training-wizard.js?v=stage58-7";
-import { persistImport } from "./dataset-import.js?v=stage58-7";
-import { administrationAction, saveAdministration } from "./administration.js?v=stage58-7";
-import { captureAnnotation, dataAction, saveAnnotation, saveDataWorkflow, syncProcessing } from "./data-actions.js?v=stage58-7";
-import { assistantAction, saveAssistant } from "./assistant.js?v=stage58-7";
-import { governanceAction, saveGovernance } from './governance.js?v=stage58-7';
-import { parameterTemplateAction, saveParameterTemplate } from './parameter-templates.js?v=stage58-7';
-import { projectAction, saveProject } from './projects.js?v=stage58-7';
-import { keyAction, saveKey } from './key-management.js?v=stage58-7';
-import { queryAction, saveQuery } from './query-controls.js?v=stage58-7';
-import { syncMockNodeHint, syncResourceNodes } from './resource-options.js?v=stage58-7';
+import { errorMessage } from "./api.js?v=stage57-1";
+import { rememberFocus } from "./focus-restore.js?v=stage57-1";
+import { QUOTAS, options } from "./components.js?v=stage57-1";
+import { addExamples, CSV_TEMPLATE, JSONL_TEMPLATE } from "./examples.js?v=stage57-1";
+import { computeAction, saveCompute } from "./compute.js?v=stage57-1";
+import { workflowAction, saveWorkflow, workflowModelChanged, workflowOutputModeChanged } from "./workflows.js?v=stage57-1";
+import { pageAction, pageChanged, syncImport } from "./page-events.js?v=stage57-1";
+import { captureDraft, ensureDraft, persistTraining, validateParamValue } from "./training-wizard.js?v=stage57-1";
+import { persistImport } from "./dataset-import.js?v=stage57-1";
+import { administrationAction, saveAdministration } from "./administration.js?v=stage57-1";
+import { captureAnnotation, dataAction, saveAnnotation, saveDataWorkflow, syncProcessing } from "./data-actions.js?v=stage57-1";
+import { assistantAction, saveAssistant } from "./assistant.js?v=stage57-1";
+import { governanceAction, saveGovernance } from './governance.js?v=stage57-1';
+import { parameterTemplateAction, saveParameterTemplate } from './parameter-templates.js?v=stage57-1';
+import { projectAction, saveProject } from './projects.js?v=stage57-1';
+import { keyAction, saveKey } from './key-management.js?v=stage57-1';
+import { queryAction, saveQuery } from './query-controls.js?v=stage57-1';
+import { syncMockNodeHint, syncResourceNodes } from './resource-options.js?v=stage57-1';
 
 function showError(selector, error) {
   const target = document.querySelector(selector);
@@ -308,6 +308,12 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
       if (ids.length < 2 || ids.length > 6) { toast("请选择2～6个已完成评估"); return; }
       const query = new URLSearchParams(); ids.forEach(id => query.append("ids", id));
       navigate(`/evaluation/compare?${query}`); return;
+    }
+    if (type === "job-compare") {
+      const ids = data.getAll("job_ids");
+      if (ids.length !== 2) { toast("请选择两条训练作业"); return; }
+      const query = new URLSearchParams(); ids.forEach(id => query.append("job_ids", id));
+      navigate(`/runs/compare?${query}`); return;
     }
     if (type === "training-wizard") {
       const draft = ensureDraft(ctx); captureDraft(draft, data);

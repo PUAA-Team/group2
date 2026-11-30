@@ -1,8 +1,8 @@
-import { ADMIN_NAV, badge, card, escapeHtml as e, icon, NAV_GROUPS, pageHeader } from "./ui/ui.js?v=stage58-7";
+import { ADMIN_NAV, badge, card, escapeHtml as e, icon, NAV_GROUPS, pageHeader } from "./ui/ui.js?v=stage57-1";
 export { badge, card, e, icon, pageHeader };
 // Stage 56-1 设计基座：共享组件（页面头 / 统计卡片行 / 区块卡片 / 元数据网格）统一经此 re-export，
 // 各页面仍从 ../components.js 导入，导入路径不变。
-export { dsJobHero, dsMetaGrid, dsNodeCard, dsPageHeader, sectionCard, statStrip } from "./ui/components.js?v=stage58-7";
+export { dsJobHero, dsMetaGrid, dsNodeCard, dsPageHeader, sectionCard, statStrip } from "./ui/components.js?v=stage57-1";
 export const pageTitle = path => [...NAV_GROUPS.flatMap(group => group.children), ...ADMIN_NAV].find(([, href]) => path === href || path.startsWith(`${href}/`))?.[0] || "工作空间";
 
 export const TASKS = { text_classification: "文本分类", image_classification: "图像分类", llm_sft: "指令微调" };

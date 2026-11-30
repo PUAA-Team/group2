@@ -178,6 +178,6 @@ test("作业新建/编辑弹窗：训练参数输入框带 inline 提示位", ()
   assert.ok(edit.fields.includes('data-param-range="epochs"'), "编辑弹窗同样应有提示位");
 });
 
-test("缓存版本：ASSET_VERSION 已 bump 到 stage58-7", () => {
-  assert.equal(ASSET_VERSION, "stage58-7");
+test("缓存版本：ASSET_VERSION 已 bump 到 stage57-1", () => {
+  assert.equal(ASSET_VERSION, "stage57-1");
 });

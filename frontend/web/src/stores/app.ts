@@ -277,6 +277,7 @@ export async function load() {
                   : ["/services", "/api-keys"].includes(ctx.path)
                     ? "services.read"
                     : ["/projects", "/runs", "/evaluation"].includes(ctx.path) ||
+                        ctx.path === "/runs/compare" ||
                         ctx.path.startsWith("/projects/") ||
                         ctx.path.startsWith("/evaluation/")
                       ? "training.read"

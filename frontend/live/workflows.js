@@ -1,13 +1,13 @@
-import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, icon, input, jobDuration, link, options, pageHeader, pager, raw, sectionCard, select, tableBare, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage58-7";
-import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage58-7";
+import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, icon, input, jobDuration, link, options, pageHeader, pager, raw, sectionCard, select, tableBare, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage57-1";
+import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage57-1";
 import { autoRefreshControl } from "./auto-refresh.js";
-import { renderTrainingDetail, failureSummaryCard } from "./job-detail.js?v=stage58-7";
-import { renderWizard } from "./training-wizard.js?v=stage58-7";
-import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage58-7";
-import { reviewButton } from './governance.js?v=stage58-7';
-import { renderProjectDetail } from './projects.js?v=stage58-7';
-import { renderKeys } from './key-management.js?v=stage58-7';
-import { mockNodeHintText, nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage58-7";
+import { renderTrainingDetail, failureSummaryCard } from "./job-detail.js?v=stage57-1";
+import { renderWizard } from "./training-wizard.js?v=stage57-1";
+import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage57-1";
+import { reviewButton } from './governance.js?v=stage57-1';
+import { renderProjectDetail } from './projects.js?v=stage57-1';
+import { renderKeys } from './key-management.js?v=stage57-1';
+import { mockNodeHintText, nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage57-1";
 
 const routes = { "/runs": "train", "/admin/jobs": "train", "/evaluation": "evaluate", "/services": "service" };
 const titles = { train: "训练任务", evaluate: "模型评估", service: "在线服务" };
@@ -209,7 +209,9 @@ export function renderWorkflow(ctx) {
       item.dataset_name ? `${item.dataset_name}${item.dataset_number ? ` / v${item.dataset_number}` : ""}` : "—",
       item.device_kind === "cuda" ? "GPU" : "CPU", date(item.created_at)].join(" · ");
     const checkbox = kind === "evaluate"
-      ? `<input type="checkbox" name="ids" value="${e(item.id)}" aria-label="选择 ${e(item.name)}" ${item.status === "succeeded" ? "" : "disabled"}/>` : "";
+      ? `<input type="checkbox" name="ids" value="${e(item.id)}" aria-label="选择 ${e(item.name)}" ${item.status === "succeeded" ? "" : "disabled"}/>`
+      : kind === "train"
+        ? `<input type="checkbox" name="job_ids" value="${e(item.id)}" aria-label="选择 ${e(item.name)}"/>` : "";
     return `<li class="ds-job-row ${jobDotClass[item.status] || "is-idle"}">${checkbox}<span class="ds-job-row-dot" aria-hidden="true"></span>` +
       `<div class="ds-job-row-body"><div class="ds-job-row-title"><span class="live-source" title="${e(item.name)}">${link(item.name, `/runs/${item.id}`)}</span>${item.is_mock || item.result?.mock ? badge("演示数据") : ""}</div>` +
       `<div class="ds-job-row-meta">${e(meta)}</div></div>` +
@@ -232,7 +234,8 @@ export function renderWorkflow(ctx) {
   // 收进 .ds-filter-bar 白底横条（56-5 同款），表格改为行列表。
   const total = ctx.data.pagination?.total;
   const subtitle = total == null ? "" : { train: `共 ${total} 个训练任务`, evaluate: `共 ${total} 个评估任务`, service: `共 ${total} 个在线服务` }[kind];
-  const listBody = kind === "evaluate" ? `<form data-form="evaluation-compare"><div class="ds-job-compare-bar"><button type="submit" class="btn btn-secondary">对比所选评估</button><span>勾选两条已完成的评估进行对比</span></div>${rowsHtml}</form>` : rowsHtml;
+  const listBody = kind === "evaluate" ? `<form data-form="evaluation-compare"><div class="ds-job-compare-bar"><button type="submit" class="btn btn-secondary">对比所选评估</button><span>勾选两条已完成的评估进行对比</span></div>${rowsHtml}</form>`
+    : kind === "train" ? `<form data-form="job-compare"><div class="ds-job-compare-bar"><button type="submit" class="btn btn-secondary">对比所选作业</button><span>勾选两条训练作业进行对比</span></div>${rowsHtml}</form>` : rowsHtml;
   return dsPageHeader(title, subtitle, add) + `<div class="ds-filter-bar">${toolbar(ctx.q, filters, "搜索任务")}</div>` + failureSummaryStrip(ctx) + listBody + pager(ctx.data.pagination);
 }
 

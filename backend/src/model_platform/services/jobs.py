@@ -1,5 +1,6 @@
 import hashlib
 import json
+import math
 
 from sqlalchemy import func, select, update
 
@@ -273,3 +274,38 @@ def job_view(db, job, settings=None):
     if job.status == "failed":
         view["failure"] = failure_detail(db, job)
     return view
+
+
+# 作业对比（57-1）：两份 result 里可比的数值指标并集；训练配置的已知参数排前、其余按字母序。
+COMPARE_METRICS = ("accuracy", "macro_f1", "loss", "validation_loss", "perplexity",
+                   "samples", "training_samples", "validation_samples", "response_tokens")
+CONFIG_ORDER = ("epochs", "batch_size", "learning_rate", "validation_ratio", "seed", "max_length", "lora_rank")
+
+
+def _compare_number(result, key):
+    value = (result or {}).get(key)
+    return value if type(value) in (float, int) and math.isfinite(value) else None
+
+
+def compare_jobs(db, actor, workspace_id, job_ids, settings=None):
+    """两条训练作业并排对比：指标、配置差异与结果摘要（57-1）。
+    仅支持训练任务（评估对比走 /evaluation-comparison，2～6 条）；
+    配置差异取两份 config 的并集键，指标取两份 result 里已知数值指标的
+    并集；每条作业仍返回完整 job_view（含执行记录、排队原因与失败摘要），
+    供对比页渲染结果摘要；未完成作业的指标缺失时记 null、不补零。"""
+    if len(job_ids) != 2 or len(set(job_ids)) != 2:
+        raise Problem(422, "INVALID_SELECTION", "请选择两条不同的训练作业")
+    jobs = [get_job(db, actor, workspace_id, job_id) for job_id in job_ids]
+    if any(job.kind != "train" for job in jobs):
+        raise Problem(422, "INVALID_JOB_KIND", "作业对比仅支持训练任务")
+    configs = [job.config or {} for job in jobs]
+    keys = sorted({*configs[0], *configs[1]},
+                  key=lambda key: (CONFIG_ORDER.index(key) if key in CONFIG_ORDER else len(CONFIG_ORDER), key))
+    config_diff = [{"key": key, "a": configs[0].get(key), "b": configs[1].get(key),
+                    "same": configs[0].get(key) == configs[1].get(key)} for key in keys]
+    metric_keys = [key for key in COMPARE_METRICS
+                   if key in (jobs[0].result or {}) or key in (jobs[1].result or {})]
+    metrics = [{"key": key, "a": _compare_number(jobs[0].result, key),
+                "b": _compare_number(jobs[1].result, key)} for key in metric_keys]
+    return {"jobs": [job_view(db, job, settings) for job in jobs],
+            "config_diff": config_diff, "metrics": metrics}
