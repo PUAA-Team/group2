@@ -1,4 +1,4 @@
-import { ADMIN_NAV, badge, card, escapeHtml as e, icon, NAV_GROUPS, pageHeader } from "./ui/ui.js?v=stage29-1";
+import { ADMIN_NAV, badge, card, escapeHtml as e, icon, NAV_GROUPS, pageHeader } from "./ui/ui.js?v=stage29-2";
 export { badge, card, e, icon, pageHeader };
 export const pageTitle = path => [...NAV_GROUPS.flatMap(group => group.children), ...ADMIN_NAV].find(([, href]) => path === href || path.startsWith(`${href}/`))?.[0] || "工作空间";
 
@@ -57,6 +57,10 @@ export const btn = (text, action, value = "", kind = "secondary", disabled = fal
 export const tag = text => `<span class="chip">${e(text)}</span>`;
 export const link = (name, href) => `<a class="row-link" href="#${e(href)}">${e(name)}</a>`;
 export const options = (items, selected = "") => items.map(([value, label]) => `<option value="${e(value)}" ${String(selected) === String(value) ? "selected" : ""}>${e(label)}</option>`).join("");
+// 客户端标识省略 + 悬停查看（stage 29-2，28-1/27-5 残留）：与管理端会话页
+// 客户端列同一写法（.live-source 省略 + title 悬停全文）；缺失时显示“—”，
+// 内容经 e() 转义。会话弹窗与会话列表共用这一写法。
+export const clientAgent = agent => agent ? `<span class="secondary live-source" title="${e(agent)}">${e(agent)}</span>` : "—";
 // 邀请列表宽限期选择器回显（stage 29-1，28-2 残留）：以后端接口返回的
 // grace_days 为准（7 天对应默认空选项，0/30 对应预设值）；接口未返回
 // 有效值时回落到 URL 参数，仍无有效值时选中默认。非预设值（如 14 天）

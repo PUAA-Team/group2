@@ -1,8 +1,8 @@
-import { ACTIONS, badge, btn, can, card, date, e, fieldsInfo, input, link, options, pageHeader, pager, QUOTAS, raw, select, table, tag, TASKS, toolbar } from "./components.js?v=stage29-1";
-import { actionLabel } from "./labels.js?v=stage29-1";
-import { formatSize } from "./pages/assets.js?v=stage29-1";
-import { extraJobView, jobTabs, renderExtraJobs } from './admin-workflows.js?v=stage29-1';
-import { filterControls, auditExport } from './query-controls.js?v=stage29-1';
+import { ACTIONS, badge, btn, can, card, clientAgent, date, e, fieldsInfo, input, link, options, pageHeader, pager, QUOTAS, raw, select, table, tag, TASKS, toolbar } from "./components.js?v=stage29-2";
+import { actionLabel } from "./labels.js?v=stage29-2";
+import { formatSize } from "./pages/assets.js?v=stage29-2";
+import { extraJobView, jobTabs, renderExtraJobs } from './admin-workflows.js?v=stage29-2';
+import { filterControls, auditExport } from './query-controls.js?v=stage29-2';
 
 const catalogs = { "/admin/data": "datasets", "/admin/models": "models", "/admin/jobs": "jobs", "/admin/audit": "audit" };
 const titles = { datasets: "数据管理", models: "模型管理", jobs: "作业管理", audit: "操作记录" };
@@ -112,8 +112,8 @@ export function administrationDialog(modal, ctx) {
   if (modal.kind === "workspace-join") return { title: "通过邀请码加入空间", fields: input("空间邀请码", "code", item.code || "", 'required minlength="12" maxlength="200" autocomplete="off"'), submit: "加入" };
   if (modal.kind === "workspace-delete") return { title: "删除工作空间", fields: `<div class="notice">删除前需已清空空间内所有节点、任务、项目、模型和数据集。空间目录下的存储文件将一并从磁盘清除，不可恢复。</div>` + input(`请输入「${ctx.workspace.name}」确认删除`, "confirm_name", "", 'required maxlength="100"'), submit: "确认删除" };
   if (modal.kind === "member-remove") return { title: "移除空间成员", fields: fieldsInfo([["成员", e(item.display_name)], ["账号", e(item.account)]]), submit: "确认移除" };
-  if (modal.kind === "session-revoke-confirm") return { title: "踢出会话", fields: `<div class="notice">踢出后该会话立即失效，对方需重新登录；当前会话不可踢出。</div>` + fieldsInfo([["用户", e(item.user_display_name)], ["账号", e(item.user_account)], ["登录时间", date(item.created_at)], ["客户端 IP", e(item.client_ip || "—")], ["客户端标识", e(item.client_agent || "—")]]) + `<label class="check-item"><input type="checkbox" name="confirm_revoke" required/>我已知晓：踢出后该会话将立即失效</label>`, submit: "确认踢出" };
-  if (modal.kind === "session-revoke-own-confirm") return { title: "退出该设备", fields: `<div class="notice">退出后该设备上的会话立即失效，需重新登录。</div>` + fieldsInfo([["登录时间", date(item.created_at)], ["最后活跃", date(item.last_active_at)], ["客户端 IP", e(item.client_ip || "—")], ["客户端标识", e(item.client_agent || "—")]]) + `<label class="check-item"><input type="checkbox" name="confirm_revoke" required/>我已知晓：退出后该设备上的会话将立即失效</label>`, submit: "确认退出" };
+  if (modal.kind === "session-revoke-confirm") return { title: "踢出会话", fields: `<div class="notice">踢出后该会话立即失效，对方需重新登录；当前会话不可踢出。</div>` + fieldsInfo([["用户", e(item.user_display_name)], ["账号", e(item.user_account)], ["登录时间", date(item.created_at)], ["客户端 IP", e(item.client_ip || "—")], ["客户端标识", clientAgent(item.client_agent)]]) + `<label class="check-item"><input type="checkbox" name="confirm_revoke" required/>我已知晓：踢出后该会话将立即失效</label>`, submit: "确认踢出" };
+  if (modal.kind === "session-revoke-own-confirm") return { title: "退出该设备", fields: `<div class="notice">退出后该设备上的会话立即失效，需重新登录。</div>` + fieldsInfo([["登录时间", date(item.created_at)], ["最后活跃", date(item.last_active_at)], ["客户端 IP", e(item.client_ip || "—")], ["客户端标识", clientAgent(item.client_agent)]]) + `<label class="check-item"><input type="checkbox" name="confirm_revoke" required/>我已知晓：退出后该设备上的会话将立即失效</label>`, submit: "确认退出" };
   if (modal.kind === "session-revoke-others-confirm") return { title: "踢出其他设备", fields: `<div class="notice">踢出后除当前会话外的全部会话立即失效，其他设备需重新登录；当前会话不受影响。</div>` + fieldsInfo([["其他会话", `${item.other_count ?? "—"} 个`]]) + `<label class="check-item"><input type="checkbox" name="confirm_revoke" required/>我已知晓：除当前会话外的全部会话将立即失效</label>`, submit: "确认踢出" };
   if (modal.kind === "storage-reconcile-confirm") return { title: "确认清理孤儿文件", fields: `<div class="notice">清理将永久删除下列孤儿文件，不可恢复；缺失记账只报告，不删除记账行。</div>` + fieldsInfo([["工作空间", e(item.workspace_name)], ["孤儿文件", `${item.orphan_count} 个`], ["占用空间", formatSize(item.orphan_size_bytes)], ["缺失记账", `${item.missing_count} 条（仅报告）`]]) + (item.orphan_count > (item.batch_limit || 100) ? `<div class="notice">孤儿文件较多，本次最多清理前 ${item.batch_limit || 100} 个，清理后可继续下一批。</div>` : "") + `<label class="check-item"><input type="checkbox" name="confirm_reconcile" required/>我已知晓：清理后孤儿文件将永久删除，不可恢复</label>`, submit: "确认清理" };
   if (modal.kind === "user-access") return { title: `${item.display_name}的有效权限`, readOnly: true, fields: `<div class="live-permissions">${item.access.actions.map(key => tag(ACTIONS.find(([action]) => action === key)?.[1] || key)).join("")}</div>` + fieldsInfo(QUOTAS.map(([key, label]) => [label, e(item.access.quota[key])])) };

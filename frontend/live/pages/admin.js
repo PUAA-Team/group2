@@ -1,5 +1,5 @@
-import { badge, btn, date, e, graceDaysSelected, options, pageHeader, pager, raw, table, tag, toolbar } from "../components.js?v=stage29-1";
-import { formatSize } from "./assets.js?v=stage29-1";
+import { badge, btn, clientAgent, date, e, graceDaysSelected, options, pageHeader, pager, raw, table, tag, toolbar } from "../components.js?v=stage29-2";
+import { formatSize } from "./assets.js?v=stage29-2";
 
 export function renderUsers(ctx) {
   const groups = ctx.tab === "groups";
@@ -36,7 +36,7 @@ export function renderSessions(ctx) {
     date(item.last_active_at),
     date(item.expires_at),
     raw(item.client_ip || item.client_agent
-      ? `<div>${e(item.client_ip || "—")}</div>${item.client_agent ? `<span class="secondary live-source" title="${e(item.client_agent)}">${e(item.client_agent)}</span>` : ""}`
+      ? `<div>${e(item.client_ip || "—")}</div>${item.client_agent ? clientAgent(item.client_agent) : ""}`
       : "—"),
     item.current ? raw(tag("当前会话")) : raw(badge("在线")),
     item.current ? "—" : raw(btn("踢出", "admin-revoke-session", item.id)),
