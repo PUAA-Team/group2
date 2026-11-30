@@ -53,3 +53,27 @@
 .auth-switch { gap: 0; align-items: center; }
 .auth-switch a { padding: 0 12px; }
 .auth-switch a + a { border-left: 1px solid var(--line); }
+
+/* Stage 58-6 注册登录页再打磨（56-4 版基础上再推一档）：表单区改走
+   灰底白卡（.auth-main 走 --gray-100 画布，.auth-box 成带边框的白卡），
+   品牌区底部能力行改为三行能力清单（标签 + 说明，行间细线分隔），
+   kicker 改柔和底色小标签，品牌标识改圆形，品牌区收窄到 38%、表单区
+   放宽，切换链接上方加分隔线；只作用于 live 页（.auth-layout-v2），
+   旧演示原型（frontend/js/）共用本文件但不带 v2 类名，版式原样不动；
+   字段、校验、data-form 与切换链接口径全部不变；新规则只用基座变量，
+   不引入新色值（能力清单描边用白字 14% 透明细线，色值白名单不变）。 */
+.auth-layout-v2 { grid-template-columns: minmax(360px, 38%) minmax(0, 1fr); }
+.auth-layout-v2 .auth-aside { padding: 44px clamp(32px, 4vw, 64px); }
+.auth-layout-v2 .auth-brand-mark { border-radius: 50%; }
+.auth-capabilities { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.auth-capabilities li { display: flex; flex-direction: column; gap: 2px; padding: 14px 0; }
+.auth-capabilities li + li { border-top: 1px solid rgba(255, 255, 255, .14); }
+.auth-capabilities strong { font-size: 14px; font-weight: 600; color: #fff; }
+.auth-capabilities span { font-size: 14px; color: #b2bdc4; }
+.auth-layout-v2 .auth-main { background: var(--gray-100); }
+.auth-layout-v2 .auth-box { width: min(100%, 420px); background: #fff; border: 1px solid var(--line); border-radius: var(--radius-panel); padding: 32px 32px 28px; }
+.auth-layout-v2 .auth-intro { margin-bottom: 24px; }
+.auth-layout-v2 .auth-kicker { display: inline-block; padding: 3px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-dark); font-size: 14px; }
+.auth-layout-v2 .auth-form { gap: 16px; }
+.auth-layout-v2 .auth-switch { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--line); }
+@media(max-width:800px){.auth-layout-v2 .auth-main{padding:64px 20px 48px}.auth-layout-v2 .auth-box{padding:24px 20px}}

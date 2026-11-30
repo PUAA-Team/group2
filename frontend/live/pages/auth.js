@@ -1,4 +1,4 @@
-import { e, icon, input } from "../components.js?v=stage58-5";
+import { e, icon, input } from "../components.js?v=stage58-6";
 
 // Stage 56-4 登录/注册页重做（Smith 2026-11-30：按钮太丑，要高级一点）：
 // 五态（登录/注册/邀请注册/重置密码/初始设置）共用同一版式——左侧品牌区
@@ -6,6 +6,11 @@ import { e, icon, input } from "../components.js?v=stage58-5";
 // 主按钮改满宽居中 CTA（见 styles/auth.css 的 .auth-submit）；字段、
 // 校验属性、表单 data-form 与切换链接口径全部不变，Vue 的 AuthView.vue
 // 直接复用同一 renderAuth，同口径生效。
+// Stage 58-6 注册登录页再打磨（56-4 版基础上再推一档）：根节点加
+// .auth-layout-v2 作用域（只作用于 live 页，旧演示原型共用 styles/auth.css
+// 但不带 v2 类名、版式原样不动）；品牌区底部能力行改为三行能力清单
+// （数据集/模型/训练，各带一行说明），表单区改走灰底白卡、kicker 改
+// 柔和底色小标签、品牌标识改圆形，见 styles/auth.css 的 Stage 58-6 一节。
 export function renderAuth({ initialized = true, enabled = false, registration = false, reset = false, invitation = "", invitations_enabled = false, self_registration_enabled = false, platform_name = "模训平台" } = {}, error = "") {
   const setup = !initialized && enabled;
   const locked = !initialized && !enabled;
@@ -18,7 +23,7 @@ export function renderAuth({ initialized = true, enabled = false, registration =
     : reset ? ["找回账号", "重置密码", "输入管理员签发的 8 位重置码，设置新密码。"]
     : locked ? ["欢迎回来", "登录工作空间", "平台尚未完成初始化，请联系管理员。"]
     : ["欢迎回来", "登录工作空间", "登录后继续管理你的数据集、模型与训练任务。"];
-  return `<div class="auth-layout"><section class="auth-aside"><div class="auth-brand"><span class="auth-brand-mark">模</span><span>${e(platform_name)}</span></div><div class="auth-aside-content"><span class="auth-eyebrow">MODEL TRAINING PLATFORM</span><h1>模型研发<br/>工作空间</h1><div class="auth-rule"></div><p>在同一个工作空间里管理数据集、模型与训练任务。</p></div><div class="auth-aside-foot">训练 · 评估 · 在线服务</div></section>
+  return `<div class="auth-layout auth-layout-v2"><section class="auth-aside"><div class="auth-brand"><span class="auth-brand-mark">模</span><span>${e(platform_name)}</span></div><div class="auth-aside-content"><span class="auth-eyebrow">MODEL TRAINING PLATFORM</span><h1>模型研发<br/>工作空间</h1><div class="auth-rule"></div><p>在同一个工作空间里管理数据集、模型与训练任务。</p></div><ul class="auth-capabilities"><li><strong>数据集</strong><span>版本管理与样本浏览</span></li><li><strong>模型</strong><span>版本、评估与在线服务</span></li><li><strong>训练</strong><span>作业编排与节点调度</span></li></ul></section>
     <main class="auth-main"><div class="auth-mobile-brand"><span class="auth-brand-mark">模</span>${e(platform_name)}</div><div class="auth-box"><div class="auth-intro"><span class="auth-kicker">${e(kicker)}</span><h2>${e(title)}</h2><p>${e(desc)}</p></div>
     <div data-auth-error class="notice notice-danger" role="alert" ${error ? "" : "hidden"}>${e(error)}</div>
     ${locked || register && !canRegister ? `<div class="notice">${locked ? "请联系管理员完成初始化" : "注册已关闭"}</div>` : reset ? `<form class="auth-form" data-form="reset-password">

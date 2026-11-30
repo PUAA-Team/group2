@@ -100,12 +100,18 @@ test("输入框与标签：与按钮同高 48px，聚焦环与主色一致，标
   assert.ok(authCss.includes(".password-toggle:hover { background: #f4f5f7;"), "密码可见切换悬停应有浅底色");
 });
 
-test("品牌区：eyebrow、分隔线、副文案与底部能力行齐全", () => {
+test("品牌区：eyebrow、分隔线、副文案与底部能力清单齐全", () => {
   const html = renderAuth({ initialized: true });
   assert.ok(html.includes('<span class="auth-eyebrow">MODEL TRAINING PLATFORM</span>'), "品牌区应有 eyebrow");
   assert.ok(html.includes('<div class="auth-rule"></div>'), "标题下应有分隔线");
   assert.ok(html.includes("在同一个工作空间里管理数据集、模型与训练任务。"), "品牌区应有副文案");
-  assert.ok(html.includes('<div class="auth-aside-foot">训练 · 评估 · 在线服务</div>'), "品牌区底部应有能力行");
+  // Stage 58-6：品牌区底部能力行改为三行能力清单（数据集/模型/训练，
+  // 各带一行说明），旧的单行 .auth-aside-foot 不再渲染（演示原型仍用旧口径）。
+  assert.ok(html.includes('<ul class="auth-capabilities">'), "品牌区底部应有能力清单");
+  assert.ok(html.includes("<strong>数据集</strong><span>版本管理与样本浏览</span>"), "能力清单应有数据集一行");
+  assert.ok(html.includes("<strong>模型</strong><span>版本、评估与在线服务</span>"), "能力清单应有模型一行");
+  assert.ok(html.includes("<strong>训练</strong><span>作业编排与节点调度</span>"), "能力清单应有训练一行");
+  assert.ok(!html.includes("auth-aside-foot"), "live 页不应再渲染旧的单行能力行");
   assert.ok(html.includes('<span class="auth-brand-mark">模</span>'), "品牌标识应保留");
   assert.ok(html.includes("模型研发<br/>工作空间"), "品牌区标题应保留");
 });
@@ -140,6 +146,6 @@ test("色值克制：auth.css 只用 muted 配色，无新亮色、无 !importan
   for (const shadow of shadows) assert.ok(shadow.startsWith("var(--shadow") || shadow === "0 0 0 3px rgba(39,109,98,.15)" || shadow === "0 0 0 3px rgba(49,94,114,.13)" || shadow === "none", `阴影应克制：${shadow}`);
 });
 
-test("缓存版本：ASSET_VERSION 已 bump 到 stage58-5", () => {
-  assert.equal(ASSET_VERSION, "stage58-5");
+test("缓存版本：ASSET_VERSION 已 bump 到 stage58-6", () => {
+  assert.equal(ASSET_VERSION, "stage58-6");
 });
