@@ -3,7 +3,7 @@
 // 供全站继续使用；新组件用 ds- 前缀 class，只在迁移后的页面上出现，侧边栏不动。
 // 表格与空态、徽标沿用已有共享口径：table()（live/components.js）、
 // emptyState()/badge()（live/ui/ui.js），不再另造一套。
-import { badge, card, emptyState, escapeHtml as e, icon } from "./ui.js?v=stage58-2";
+import { badge, card, emptyState, escapeHtml as e, icon } from "./ui.js?v=stage58-3";
 
 export { badge, card, emptyState, icon };
 
@@ -55,4 +55,17 @@ export function dsNodeCard(titleHtml, bodyHtml, actions = "") {
 export function dsMetaGrid(items) {
   const list = items || [];
   return `<dl class="ds-meta-grid">${list.map(([label, value]) => `<div><dt>${e(label)}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
+}
+
+// 作业详情 hero 带（58-3，取代 56-3 的 dsMetaGrid）：左侧为状态徽标 +
+// 关键事实行（任务类型 · 模型 · 数据 · 设备 · 创建时间），右侧为关键数字
+// （已完成时为准确率/F1/Loss，运行中时为已用时长/进度）；与总览页的
+// ds-dash-hero 同一视觉语言（大数字 + 弱化标签），但为详情页单条横带。
+// statusHtml 与 factsHtml 为调用方传入的受信任 HTML，numbers 为
+// [标签, 值] 二元组（标签转义、值按受信任 HTML 原样输出）。
+export function dsJobHero(statusHtml, factsHtml, numbers = []) {
+  const nums = numbers.length
+    ? `<div class="ds-job-hero-numbers">${numbers.map(([label, value]) => `<div><strong>${value}</strong><span>${e(label)}</span></div>`).join("")}</div>`
+    : "";
+  return `<section class="ds-job-hero"><div class="ds-job-hero-main">${statusHtml}${factsHtml ? `<div class="ds-job-hero-facts">${factsHtml}</div>` : ""}</div>${nums}</section>`;
 }

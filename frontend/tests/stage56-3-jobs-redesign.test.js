@@ -2,6 +2,10 @@
 // 行密度、失败分组条进卡片、详情页头（副标题 + 元数据网格）与分段区块
 // 各自进 sectionCard、评估对比/错误样本/调用记录/评估报告同口径重做、
 // 向导表单面板进卡片且数值参数输入时给 inline 提示；侧边栏不动。
+// 58-3 已取代其中四处：列表表格改为行列表、失败分组条改为无框 chip 行、
+// 详情页头元数据网格改为 hero 带、概况双栏改为定义列表 + 参数表、向导
+// 表单面板改为无框区块；以下相关断言已按 58-3 版式同步更新，口径
+// （筛选/链接/高亮/计数/空态/mock 徽标）一律不变。
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -71,33 +75,39 @@ test("tableBare：只输出表格体不套卡片，table() 仍套卡片且输出
   assert.ok(table(["甲"], [], "暂无记录").includes("暂无记录"), "空表仍应走 table() 的空态口径");
 });
 
-test("作业列表：页头副标题给任务总数，表格包 .ds-job-list，列与筛选口径不变", () => {
+test("作业列表：页头副标题给任务总数，行列表取代十二列表格，筛选口径不变", () => {
   const html = check(renderWorkflow(jobsCtx()), "作业列表");
   assert.ok(html.includes('<div class="ds-page-header">'), "列表页头应走 dsPageHeader");
   assert.ok(html.includes('<p class="ds-page-subtitle">共 2 个训练任务</p>'), "副标题应给出任务总数");
-  assert.ok(html.includes('<div class="ds-job-list">'), "表格应包一层 .ds-job-list");
-  assert.ok(html.includes("<th>数据集</th>") && html.includes("<th>耗时</th>"), "列结构应不变");
-  assert.ok(html.includes("数据A / v2") && html.includes("进行中 "), "数据集与耗时列应不变");
+  // 58-3：十二列表格改为行列表（状态点 + 名称 + 元数据行 + 右侧指标区），
+  // 筛选行收进 .ds-filter-bar 白底横条；列结构、空态、mock 徽标口径不变。
+  assert.ok(html.includes('<ul class="ds-job-rows">'), "列表应为行列表");
+  assert.ok(!html.includes("<th>"), "行列表不应再用表格列");
+  assert.ok(html.includes('<div class="ds-filter-bar">'), "筛选行应收进白底横条");
+  assert.ok(html.includes("数据A / v2") && html.includes("进行中 "), "数据集与耗时应在行内");
+  assert.ok(html.includes("90.0%") && html.includes("0.850"), "已完成作业右侧应给指标数");
   assert.ok(html.includes('data-query-filter="status"') && html.includes('data-query-filter="device_kind"'), "筛选栏应不变");
-  assert.ok(tokensCss.includes(".ds-job-list .live-table .table td{height:44px}"), "列表行高应收紧到 44px");
+  assert.ok(tokensCss.includes(".ds-job-row{display:flex"), "行列表应有行样式");
   const noPage = check(renderWorkflow(jobsCtx({ data: { pagination: null } })), "无分页列表");
   assert.ok(!noPage.includes("ds-page-subtitle"), "无分页总数时不应渲染副标题");
 });
 
-test("失败原因分组条：进 sectionCard，分组区保留 .console-summary 结构并改走平铺卡片", () => {
+test("失败原因分组条：无框 chip 行，分组链接与计数口径不变", () => {
   const html = check(failureSummaryStrip({ path: "/runs", params: new URLSearchParams(), data: { failureSummary: summary } }), "失败分组条");
-  assert.ok(html.includes('<section class="card ds-section-card">'), "分组条应进 sectionCard");
-  assert.ok(html.includes("<h2>失败原因</h2>"), "卡头应有失败原因标题");
-  assert.ok(html.includes('<section class="console-summary ds-failure-groups" aria-label="失败原因汇总">'), "分组区应保留 .console-summary 结构并追加新类");
+  // 58-3：分组条由 sectionCard 里的横向平铺卡片改为无框 chip 行（标题行
+  // + chips 列表），分组链接 href / 高亮 / 组合筛选口径一律不变。
+  assert.ok(html.includes('<section class="ds-failure-chips">'), "分组条应为无框 chip 行");
+  assert.ok(html.includes("<h2>失败原因</h2>"), "标题行应有失败原因标题");
+  assert.ok(html.includes('<div class="ds-failure-chips-list" aria-label="失败原因汇总">'), "chips 列表应保留失败原因汇总标记");
   assert.ok(html.includes("显存不足") && html.includes("2 次") && html.includes("3 个失败任务"), "分组计数与总数应不变");
   assert.ok(html.includes('href="#/runs?status=failed&failure_type=out_of_memory"'), "分组链接应不变");
-  assert.ok(html.indexOf("3 个失败任务") < html.indexOf('<section class="console-summary'), "计数应在卡头、分组区之前");
-  assert.ok(tokensCss.includes(".console-summary.ds-failure-groups{display:flex;flex-wrap:wrap"), "分组应改走横向平铺");
-  assert.ok(tokensCss.includes(".console-summary.ds-failure-groups>a{flex:1 1 220px"), "每组应为带边框的平铺卡片");
+  assert.ok(html.indexOf("3 个失败任务") < html.indexOf('<div class="ds-failure-chips-list"'), "计数应在标题行、chips 列表之前");
+  assert.ok(tokensCss.includes(".ds-failure-chips-list{display:flex;flex-wrap:wrap"), "分组应改走 chip 行");
+  assert.ok(tokensCss.includes(".ds-failure-chips-list>a{display:inline-flex"), "每组应为一行内联 chip");
   assert.equal(failureSummaryStrip({ data: { failureSummary: null } }), "", "无聚合时仍不渲染");
 });
 
-test("评估/服务详情：页头副标题 + 元数据网格，执行结果/调用测试/运行日志各自进卡片", () => {
+test("评估/服务详情：页头事实进 hero 带，执行结果/调用测试/运行日志各自进卡片", () => {
   const job = { id: "j9", name: "评估任务", kind: "evaluate", status: "succeeded", task_type: "text_classification",
     model_version_id: "mv1", dataset_version_id: "dv1", config: { epochs: 2 }, snapshot: { task_type: "text_classification" },
     result: { accuracy: 0.9, macro_f1: 0.85, validation_loss: 0.5 }, created_at: "2026-11-27T00:00:00Z",
@@ -105,9 +115,12 @@ test("评估/服务详情：页头副标题 + 元数据网格，执行结果/调
   const ctx = { ...base, path: "/runs", data: { item: job, events: [{ type: "log", payload: { message: "done" } }],
     options: { models: [{ id: "mv1", name: "模型A", version: "v1" }], datasets: [{ id: "dv1", name: "数据A", number: 2 }] } } };
   const html = check(renderWorkflow(ctx), "评估详情");
-  assert.ok(html.includes('<p class="ds-page-subtitle">文本分类 · 模型A / v1 · 数据A / v2 · CPU</p>'), "副标题应为任务类型 · 模型 / 数据版本 · 设备");
-  assert.ok(html.includes('<dl class="ds-meta-grid">'), "关键元数据应走 dsMetaGrid");
-  assert.ok(html.includes("<dt>模型版本</dt>") && html.includes("模型A / v1"), "元数据网格应含模型版本");
+  // 58-3：页头副标题并入 hero 事实行（任务类型 · 模型 / 数据版本 · 设备），
+  // 右侧给准确率/F1/Loss 大数字；元数据网格不再用于详情页。
+  assert.ok(html.includes('<section class="ds-job-hero">'), "详情页头下应有 hero 带");
+  assert.ok(html.includes("文本分类 · 模型A / v1 · 数据A / v2 · CPU"), "hero 事实行应为任务类型 · 模型 / 数据版本 · 设备");
+  assert.ok(html.includes("90.0%"), "已完成作业 hero 右侧应给准确率大数字");
+  assert.ok(!html.includes('<dl class="ds-meta-grid">'), "评估详情不再用元数据网格");
   assert.ok(html.includes("<h2>执行结果</h2>") && html.includes("90.0%"), "执行结果应进卡片");
   assert.ok(html.includes("下载产物") && html.includes("创建评估"), "执行结果卡头应保留操作区");
   assert.ok(html.includes("<h2>运行日志</h2>") && html.includes("done"), "运行日志应进卡片");
@@ -126,7 +139,7 @@ test("失败原因卡片：改走 sectionCard，徽标与标签进卡头，空�
   assert.equal(failureSummaryCard({ failure: null }), "", "失败为空时仍返回空串");
 });
 
-test("训练详情：概况双栏、执行结果、指标明细、运行日志、模型产物全部进 sectionCard", () => {
+test("训练详情：概况单列纵向分区（定义列表 + 参数表），执行结果、指标明细、运行日志、模型产物各自进卡片", () => {
   const job = { id: "j1", name: "训练任务", kind: "train", status: "succeeded", task_type: "text_classification",
     model_version_id: "mv1", dataset_version_id: "dv1", config: { epochs: 2, batch_size: 8, learning_rate: 0.01, validation_ratio: 0.2, seed: 42 },
     snapshot: { task_type: "text_classification" }, result: { accuracy: 0.9, macro_f1: 0.85, validation_loss: 0.5,
@@ -137,13 +150,19 @@ test("训练详情：概况双栏、执行结果、指标明细、运行日志�
       { type: "log", payload: { message: "epoch 1 done" } }],
     options: { models: [{ id: "mv1", name: "模型A", version: "v1" }], datasets: [{ id: "dv1", name: "数据A", number: 2 }] } } };
   const overview = check(renderTrainingDetail(ctx, () => ""), "训练详情概况");
-  assert.ok(overview.includes('<p class="ds-page-subtitle">文本分类 · 模型A / v1 · 数据A / v2 · CPU</p>'), "副标题口径应与评估/服务详情一致");
-  assert.ok(overview.includes('<div class="console-detail-grid">'), "概况仍为双栏网格");
-  assert.ok(overview.includes("<h2>执行信息</h2>") && overview.includes("<h2>训练参数</h2>"), "双栏两张卡应保留标题");
+  // 58-3：页头副标题并入 hero（状态徽标 + 事实行 + 右侧大数字），概况
+  // 双栏卡片网格改为单列纵向分区（执行信息定义列表 + 训练参数两列表）。
+  assert.ok(overview.includes('<section class="ds-job-hero">'), "详情页头下应有 hero 带");
+  assert.ok(overview.includes("文本分类 · 模型A / v1 · 数据A / v2 · CPU"), "hero 事实行应为任务类型 · 模型 / 数据版本 · 设备");
+  assert.ok(!overview.includes('<p class="ds-page-subtitle">'), "副标题已并入 hero，不再单独渲染");
+  assert.ok(!overview.includes('<div class="console-detail-grid">'), "概况不再用双栏网格");
+  assert.ok(overview.includes('<dl class="ds-def-list">'), "执行信息应走定义列表");
+  assert.ok(overview.includes("<h2>执行信息</h2>") && overview.includes("<h2>训练参数</h2>"), "两分区标题应保留");
+  assert.ok(overview.includes("<th>参数</th>") && overview.includes("<th>取值</th>"), "训练参数应走两列无框表");
   assert.ok(overview.includes("<h2>执行结果</h2>") && overview.includes("90.0%"), "执行结果应进卡片");
   assert.ok(overview.includes("混淆矩阵") && overview.includes("<th>类别</th>"), "混淆矩阵应在执行结果卡内");
   assert.ok(!overview.includes('class="card live-table"'), "卡内表格不应再套卡片");
-  assert.ok(tokensCss.includes(".console-detail-grid .ds-section-card{margin-bottom:0}"), "双栏网格内卡片不应另加下边距");
+  assert.ok(tokensCss.includes(".ds-def-list>div{display:grid;grid-template-columns:160px"), "定义列表应为标签/值两列");
   const metrics = check(renderTrainingDetail({ ...ctx, params: new URLSearchParams("tab=metrics") }, () => ""), "训练详情指标");
   assert.ok(metrics.includes("<h2>指标明细</h2>"), "指标表明细应进卡片");
   const logs = check(renderTrainingDetail({ ...ctx, params: new URLSearchParams("tab=logs") }, () => ""), "训练详情日志");
@@ -190,7 +209,7 @@ test("调用记录与评估报告：调用记录进卡片（计数走元数据�
   assert.ok(report.indexOf("评估报告") < report.indexOf("混淆矩阵"), "混淆矩阵应在报告卡之后另起区块");
 });
 
-test("训练向导：页头副标题给步骤，表单面板进卡片，数值参数带 inline 提示位", () => {
+test("训练向导：页头副标题给步骤，表单面板改为无框区块，数值参数带 inline 提示位", () => {
   const ctx = { workspace, params: new URLSearchParams(), access: { actions: ["training.write", "datasets.write"] },
     data: { options: { models: [{ id: "m1", name: "文本模型", version: "v1", task_type: "text_classification", trainer_id: "text-classifier-v1" }],
       datasets: [{ id: "d1", dataset_id: "data1", name: "文本数据", task_type: "text_classification", number: 1, sample_count: 20 }] },
@@ -199,7 +218,11 @@ test("训练向导：页头副标题给步骤，表单面板进卡片，数值�
   draft.values.name = "真实任务"; draft.values.dataset_version_id = "d1"; draft.step = 2;
   const html = check(renderWizard(ctx), "训练向导第 3 步");
   assert.ok(html.includes('<p class="ds-page-subtitle">第 3 步 / 共 4 步 · 参数与资源</p>'), "副标题应给出当前步骤");
-  assert.ok(html.includes('<section class="card ds-section-card">') && html.includes("<h2>参数与资源</h2>"), "表单面板应进 sectionCard");
+  // 58-3：表单面板由 sectionCard 卡片改为无框区块（外包 .ds-wizard-panel，
+  // 标题行下加分隔线），与 56-3 的卡片版式区分开。
+  assert.ok(html.includes('<div class="ds-wizard-panel">') && html.includes("<h2>参数与资源</h2>"), "表单面板应为无框区块");
+  assert.ok(!html.includes('<section class="card ds-section-card">'), "向导表单面板不再套卡片");
+  assert.ok(tokensCss.includes(".ds-wizard-panel .ds-section-card-head{border-bottom:1px solid var(--line)"), "无框面板标题行下应有分隔线");
   assert.ok(!html.includes("console-form-panel"), "旧表单面板类应已撤下");
   assert.ok(html.includes('data-param-range="epochs"') && html.includes('data-param-hint="epochs"'), "数值参数应带校验标记与提示位");
   assert.ok(html.includes('data-param-range="learning_rate"') && html.includes('data-param-hint="learning_rate"'), "学习率同样应带提示位");

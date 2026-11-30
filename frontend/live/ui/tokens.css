@@ -150,24 +150,78 @@
 .ds-meta-grid dd{margin:0;font-size:var(--text-md);font-weight:500;overflow-wrap:anywhere}
 @media(max-width:1279px){.ds-meta-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:767px){.ds-meta-grid{grid-template-columns:1fr}}
-/* 56-3 作业列表：行密度收紧（行高 48px → 44px）与状态列不换行。
-   tokens.css 在 console.css 之前加载，复合选择器保证覆盖旧规则。 */
-.ds-job-list .live-table .table td{height:44px}
-/* 56-3 失败原因分组：仍保留 .console-summary 的外层类名（47-2 测试钉住
-   该结构），但改走横向平铺的分组卡片——每组带边框、圆角与留白，标签、
-   次数、首次出现与最近错误纵向排布；窄屏单列。复合选择器保证覆盖
-   console.css 里 .console-summary 的五列网格规则。 */
-.console-summary.ds-failure-groups{display:flex;flex-wrap:wrap;gap:var(--space-3);margin:0;padding:0;background:none;border:0}
-.console-summary.ds-failure-groups>a{flex:1 1 220px;display:flex;flex-direction:column;gap:var(--space-1);min-width:0;padding:var(--space-3) var(--space-4);border:1px solid var(--line);border-radius:var(--radius-panel);color:var(--ink)}
-.console-summary.ds-failure-groups>a>span{font-size:var(--text-base)}
-.console-summary.ds-failure-groups>a>strong{font-size:var(--text-lg)}
-.console-summary.ds-failure-groups>a>span:nth-child(3){color:var(--muted);font-size:var(--text-sm)}
-.console-summary.ds-failure-groups>a .live-source{color:var(--muted);font-size:var(--text-sm)}
-.console-summary.ds-failure-groups>a:hover{border-color:var(--accent)}
-.console-summary.ds-failure-groups>a.is-active{border-color:var(--accent)}
-.console-summary.ds-failure-groups>a.is-active strong{color:var(--accent-dark)}
-/* 56-3 详情页双栏网格里的 sectionCard 不再另加下边距（网格 gap 已分隔）。 */
-.console-detail-grid .ds-section-card{margin-bottom:0}
+/* 58-3 作业列表：十二列表格改为行列表（与 58-2 总览页最近训练同款
+   状态点行，但更密：两行信息 + 右侧指标区）。行高由内容定，不再钉
+   44px 表格行高；56-3 的 .ds-job-list 表格规则随表格一并删除。 */
+.ds-job-rows{list-style:none;margin:0;padding:0}
+.ds-job-row{display:flex;gap:var(--space-3);align-items:flex-start;padding:var(--space-3) 0;border-bottom:1px solid var(--line)}
+.ds-job-row:first-child{padding-top:0}
+.ds-job-row:last-child{border-bottom:0}
+.ds-job-row>input[type="checkbox"]{flex:none;margin-top:4px}
+.ds-job-row-dot{flex:none;width:8px;height:8px;margin-top:6px;border-radius:50%;background:var(--gray-400)}
+.ds-job-row.is-running .ds-job-row-dot{background:var(--accent)}
+.ds-job-row.is-ok .ds-job-row-dot{background:var(--green)}
+.ds-job-row.is-bad .ds-job-row-dot{background:var(--red)}
+.ds-job-row-body{flex:1;min-width:0}
+.ds-job-row-title{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);font-size:var(--text-base);font-weight:500}
+.ds-job-row-meta{margin-top:2px;color:var(--muted);font-size:var(--text-sm);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ds-job-row-side{flex:none;text-align:right}
+.ds-job-row-metrics{display:flex;gap:var(--space-4);margin-bottom:2px;color:var(--muted);font-size:var(--text-sm)}
+.ds-job-row-metrics strong{color:var(--ink);font-weight:600}
+.ds-job-row-status{display:flex;align-items:center;justify-content:flex-end;gap:var(--space-2);color:var(--muted);font-size:var(--text-sm)}
+.ds-job-row-status .job-duration{white-space:nowrap}
+.ds-job-compare-bar{display:flex;align-items:center;gap:var(--space-3);margin-bottom:var(--space-3);color:var(--muted);font-size:var(--text-sm)}
+/* 58-3 失败原因分组：sectionCard 里的横向平铺卡片改为无框 chip 行——
+   标题行（失败原因 + 计数 + “仅失败任务”入口）与 chips 列表上下排布，
+   每组为一行内联 chip（标签 + 次数 + 首次出现，悬停看最近错误）；
+   56-3 的 .console-summary.ds-failure-groups 规则随卡片一并删除。 */
+.ds-failure-chips{margin-bottom:var(--space-5)}
+.ds-failure-chips-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--space-2) var(--space-4);margin-bottom:var(--space-3)}
+.ds-failure-chips-head h2{margin:0;font-size:var(--text-lg);font-weight:600}
+.ds-failure-chips-head>span{color:var(--muted);font-size:var(--text-sm)}
+.ds-failure-chips-list{display:flex;flex-wrap:wrap;gap:var(--space-2)}
+.ds-failure-chips-list>a{display:inline-flex;flex-wrap:wrap;align-items:baseline;gap:var(--space-1) var(--space-2);padding:var(--space-2) var(--space-3);border:1px solid var(--line);border-radius:999px;background:#fff;color:var(--ink);font-size:var(--text-sm)}
+.ds-failure-chips-list>a>strong{font-weight:600}
+.ds-failure-chips-list>a>span:nth-child(3){color:var(--muted)}
+.ds-failure-chips-list>a .live-source{max-width:280px;color:var(--muted)}
+.ds-failure-chips-list>a:hover{border-color:var(--accent)}
+.ds-failure-chips-list>a.is-active{border-color:var(--accent)}
+.ds-failure-chips-list>a.is-active strong{color:var(--accent-dark)}
+/* 58-3 作业详情 hero 带：左侧状态徽标 + 事实行，右侧关键数字（已完成
+   时为准确率/F1/Loss，运行中时为已用时长）；与总览页 ds-dash-hero
+   同一视觉语言（大数字 + 弱化标签），但为详情页单条横带。 */
+.ds-job-hero{display:flex;justify-content:space-between;gap:var(--space-4) var(--space-6);align-items:center;margin:0 0 var(--space-5);padding:var(--space-4) var(--space-5);background:#fff;border:1px solid var(--line);border-radius:var(--radius-panel)}
+.ds-job-hero-main{display:flex;flex-direction:column;gap:var(--space-2);min-width:0}
+.ds-job-hero-facts{color:var(--muted);font-size:var(--text-base);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ds-job-hero-numbers{display:flex;gap:var(--space-6);flex:none}
+.ds-job-hero-numbers>div{display:flex;flex-direction:column;gap:var(--space-1);text-align:right}
+.ds-job-hero-numbers strong{font-size:28px;line-height:1;font-weight:650}
+.ds-job-hero-numbers span{color:var(--muted);font-size:var(--text-sm)}
+/* 58-3 训练详情概况：执行信息改走定义列表（标签/值分行、行间分隔线），
+   训练参数改走两列无框表；单列纵向分区取代 56-3 的双栏卡片网格，
+   .console-detail-grid 不再用于训练详情（管理端统计面板仍在用，见
+   console.css，规则保留）。 */
+.ds-job-section{margin-bottom:var(--space-5)}
+.ds-def-list{margin:0}
+.ds-def-list>div{display:grid;grid-template-columns:160px minmax(0,1fr);gap:var(--space-2) var(--space-4);padding:10px 0;border-bottom:1px solid var(--line)}
+.ds-def-list>div:last-child{border-bottom:0}
+.ds-def-list dt{color:var(--muted);font-size:var(--text-base)}
+.ds-def-list dd{margin:0;font-size:var(--text-base);overflow-wrap:anywhere}
+/* 58-3 向导表单面板：卡片改为无框区块，标题行下加分隔线（与 56-3 的
+   卡片版式区分开）；步骤条与页脚口径不变。 */
+.ds-wizard-panel .ds-section-card-head{border-bottom:1px solid var(--line);padding-bottom:var(--space-3);margin-bottom:var(--space-4)}
+@media(max-width:1279px){.ds-job-hero-numbers{gap:var(--space-4)}}
+@media(max-width:767px){
+.ds-job-row{flex-wrap:wrap}
+.ds-job-row-side{flex-basis:100%;display:flex;justify-content:space-between;align-items:center;gap:var(--space-3);text-align:left}
+.ds-job-row-meta{white-space:normal}
+.ds-job-hero{flex-direction:column;align-items:stretch}
+.ds-job-hero-facts{white-space:normal}
+.ds-job-hero-numbers{justify-content:flex-start}
+.ds-job-hero-numbers strong{font-size:24px}
+.ds-def-list>div{grid-template-columns:120px minmax(0,1fr)}
+.ds-failure-chips-list>a .live-source{max-width:180px}
+}
 /* 56-5 节点与资源页重做：节点卡片、资源目录表格行密度、筛选行、资产卡片
    密度与资产详情汇总条；只用 tokens 变量、不引入新色值；侧边栏不动。 */
 /* 节点卡片：标题行（节点名链接 + 状态/演示徽标 + 操作区）+ 元数据网格 +

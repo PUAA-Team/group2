@@ -45,8 +45,9 @@ test("表格：全站行高 44px、表头字重 500 且上下内边距收至 8px
   assert.match(baseCss, /\.table th\s*\{[^}]*font-weight:\s*500[^}]*padding:\s*8px 12px/s);
   assert.doesNotMatch(baseCss, /height:\s*58px/);
   assert.match(liveCss, /\.live-table \.table td\{vertical-align:middle;height:44px\}/);
-  // 56-3/56-5 的页级 44px 覆盖规则仍在（测试钉住它们），现为无操作冗余，暂不删。
-  assert.ok(tokensCss.includes(".ds-job-list .live-table .table td{height:44px}"));
+  // 58-3：作业列表由表格改为行列表，56-3 的页级 44px 表格覆盖规则
+  // （.ds-job-list）随表格一并删除；56-5 的资源目录表格规则仍在。
+  assert.ok(!tokensCss.includes(".ds-job-list .live-table"), "作业列表不再用表格，旧规则应已删除");
   assert.ok(tokensCss.includes(".ds-resource-table .table td{height:44px}"));
 });
 
@@ -136,6 +137,6 @@ test("侧边栏与顶栏不动：layout.css 仍走原有侧边栏口径", () => 
   assert.doesNotMatch(layoutCss, /--text-stat|--space-4/);
 });
 
-test("缓存版本：ASSET_VERSION 已 bump 到 stage58-2", () => {
-  assert.equal(ASSET_VERSION, "stage58-2");
+test("缓存版本：ASSET_VERSION 已 bump 到 stage58-3", () => {
+  assert.equal(ASSET_VERSION, "stage58-3");
 });

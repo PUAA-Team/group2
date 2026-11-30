@@ -34,11 +34,11 @@ test("组合态与单筛选态均出现“仅失败任务”链接且指向仅�
   assert.ok(typed.includes(resetLink), "仅选类型时也应出现该链接");
   const mocked = strip(new URLSearchParams("status=failed&mock=true"));
   assert.ok(mocked.includes(resetLink), "仅选 mock 时也应出现该链接");
-  // 链接在标题行（分组汇总区之前），不是分组链接、不带高亮
-  //（56-3：分组汇总区改走横向平铺卡片 .ds-failure-groups，类名追加在
-  // .console-summary 之后，链接仍应在标题行、汇总区之前）。
-  assert.ok(combined.indexOf(resetLink) < combined.indexOf('<section class="console-summary ds-failure-groups"'), "该链接应在标题行、分组汇总区之前");
-  assert.ok(!combined.split('<section class="console-summary ds-failure-groups"')[0].includes('class="is-active"'), "标题行链接不应带分组高亮");
+  // 链接在标题行（chips 列表之前），不是分组链接、不带高亮
+  //（58-3：分组区由 sectionCard 里的横向平铺卡片改为无框 chip 行，
+  // 链接仍应在标题行、chips 列表之前）。
+  assert.ok(combined.indexOf(resetLink) < combined.indexOf('<div class="ds-failure-chips-list"'), "该链接应在标题行、chips 列表之前");
+  assert.ok(!combined.split('<div class="ds-failure-chips-list"')[0].includes('class="is-active"'), "标题行链接不应带分组高亮");
 });
 
 test("未选任何筛选时不出现“仅失败任务”链接", () => {

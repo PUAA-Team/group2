@@ -1,6 +1,6 @@
-import { badge, btn, can, date, dsPageHeader, e, fieldsInfo, jobDuration, progressBar, sectionCard, tableBare, tag, TASKS } from "./components.js?v=stage58-2";
+import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, jobDuration, progressBar, sectionCard, tableBare, tag, TASKS } from "./components.js?v=stage58-3";
 import { autoRefreshControl } from "./auto-refresh.js";
-import { reviewButton } from './governance.js?v=stage58-2';
+import { reviewButton } from './governance.js?v=stage58-3';
 
 const statusNames = { draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中", stopping: "停止中", stopped: "已停止", cancelled: "已取消", succeeded: "已完成", failed: "失败" };
 const parameterNames = { epochs: "Epochs", batch_size: "Batch size", learning_rate: "Learning rate", validation_ratio: "验证比例", seed: "Seed", max_length: "最大长度", lora_rank: "LoRA rank" };
@@ -55,20 +55,28 @@ export function renderTrainingDetail(ctx, metricChart) {
       (job.output_model_version_id && write ? btn("创建评估", "workflow-evaluate", job.output_model_version_id) : "") +
       (job.output_model_version_id && can(ctx, "services.write") ? btn("部署服务", "workflow-deploy", job.output_model_version_id, "primary") : "");
     panel = job.status === "succeeded" ? sectionCard("模型产物", fieldsInfo([["模型版本", e(job.output_model_version_id || "—")], ["文件大小", job.artifact_bytes == null ? "—" : `${(job.artifact_bytes / 1024).toFixed(1)} KiB`], ["SHA256", `<span class="live-break">${e(job.artifact_sha256 || "—")}</span>`]]), controls) : '<div class="empty-state"><h3>暂无模型产物</h3></div>';
-  } else panel = `<div class="console-detail-grid">${sectionCard("执行信息", fieldsInfo([["模型", e(model ? `${model.name} / ${model.version}` : job.model_name || job.model_version_id)], ["数据集", e(dataset ? `${dataset.name} / v${dataset.number}` : job.dataset_name || job.dataset_version_id || "—")], ["任务类型", tag(TASKS[job.task_type || job.snapshot?.task_type] || "待提交")], ["执行设备", tag(job.device_kind === "cuda" ? "GPU" : "CPU")], ["优先级", e(job.priority ?? 0)], ["创建时间", date(job.created_at)], ["结束时间", date(job.execution?.finished_at)], ["已用时长", spent], ["当前进度", progress]]), badge(statusNames[job.status] || job.status))}${sectionCard("训练参数", fieldsInfo(Object.entries(parameterNames).filter(([key]) => config[key] != null && (llm || !["max_length", "lora_rank"].includes(key))).map(([key, label]) => [label, e(config[key])])))}</div>` +
+  // 58-3：概况 tab 由双栏卡片网格改为单列纵向分区——执行信息改走
+  // 定义列表（标签/值分行、行间分隔线），训练参数改走两列无框表
+  // （参数/取值），与 56-3 的双栏 sectionCard 版式区分开；执行结果
+  // 仍走 sectionCard + 数字统计条，混淆矩阵仍在执行结果卡内。
+  } else panel = `<section class="ds-job-section"><div class="ds-dash-section-head"><h2>执行信息</h2></div><dl class="ds-def-list">${[["模型", e(model ? `${model.name} / ${model.version}` : job.model_name || job.model_version_id)], ["数据集", e(dataset ? `${dataset.name} / v${dataset.number}` : job.dataset_name || job.dataset_version_id || "—")], ["任务类型", tag(TASKS[job.task_type || job.snapshot?.task_type] || "待提交")], ["执行设备", tag(job.device_kind === "cuda" ? "GPU" : "CPU")], ["优先级", e(job.priority ?? 0)], ["创建时间", date(job.created_at)], ["结束时间", date(job.execution?.finished_at)], ["已用时长", spent], ["当前进度", progress]].map(([label, value]) => `<div><dt>${e(label)}</dt><dd>${value}</dd></div>`).join("")}</dl></section>` +
+    `<section class="ds-job-section"><div class="ds-dash-section-head"><h2>训练参数</h2></div>${tableBare(["参数", "取值"], Object.entries(parameterNames).filter(([key]) => config[key] != null && (llm || !["max_length", "lora_rank"].includes(key))).map(([key, label]) => [label, e(config[key])]))}</section>` +
     (job.status === "succeeded" ? sectionCard("执行结果", `<section class="console-summary console-summary-three">${outcomes.map(([label, value]) => `<div><span>${e(label)}</span><strong>${e(value)}</strong></div>`).join("")}</section>` +
       (([["训练样本", result.training_samples], ["验证样本", result.validation_samples], ["响应 Token", result.response_tokens], ["困惑度", result.perplexity]].filter(([, value]) => value != null).length)
         ? fieldsInfo([["训练样本", result.training_samples], ["验证样本", result.validation_samples], ["响应 Token", result.response_tokens], ["困惑度", result.perplexity]].filter(([, value]) => value != null).map(([key, value]) => [key, e(value)])) : "") +
       (result.confusion_matrix && Array.isArray(result.labels) ? `<div class="section-heading"><h2>混淆矩阵</h2>${tag("行：实际 / 列：预测")}</div>${tableBare(["类别", ...result.labels], result.confusion_matrix.map((row, index) => [result.labels[index], ...row]))}` : ""), result.mock ? badge("演示数据") : "") : "");
-  // 56-3：详情页头改走 dsPageHeader，副标题为任务类型 · 模型 / 数据版本 · 设备；
-  // 概况 tab 的两张卡、执行结果、指标明细、运行日志、模型产物全部改走
-  // sectionCard（卡内表格用 tableBare，不再卡片嵌套卡片）；指标图与
-  // 日志搜索工具栏结构不变，标签页与状态徽标口径不变。
-  const subtitle = [TASKS[job.task_type || job.snapshot?.task_type] || "待提交",
+  // 58-3：详情页头副标题并入 hero 事实行（与评估/服务详情同一口径），
+  // hero 在标签页下方：左侧状态徽标 + 事实行，右侧已完成时给准确率/
+  // F1/Loss 三个大数字，运行中时给已用时长；概况 tab 的执行信息仍保留
+  // 完整字段（结束时间/当前进度等），与 hero 不重复。
+  const heroFacts = [TASKS[job.task_type || job.snapshot?.task_type] || "待提交",
     model ? `${model.name} / ${model.version}` : "", dataset ? `${dataset.name} / v${dataset.number}` : "",
     job.device_kind === "cuda" ? "GPU" : "CPU"].filter(Boolean).join(" · ");
-  return `<div class="breadcrumb"><a href="#/runs">训练任务</a><span>/</span><span>${e(job.name)}</span></div>` + dsPageHeader(job.name, subtitle, actions) +
-    `<div class="tabs">${tabs.map(([key, label]) => `<a class="tab ${key === tab ? "active" : ""}" href="#/runs/${e(job.id)}?tab=${key}" ${key === tab ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</div>` +
+  const heroNumbers = job.status === "succeeded" ? outcomes.filter(([, value]) => value !== "—")
+    : ["running", "preparing", "stopping"].includes(job.status) ? [["已用时长", spent.replace(/^进行中 /, "")]] : [];
+  const hero = dsJobHero(badge(statusNames[job.status] || job.status), e(heroFacts), heroNumbers);
+  return `<div class="breadcrumb"><a href="#/runs">训练任务</a><span>/</span><span>${e(job.name)}</span></div>` + dsPageHeader(job.name, "", actions) +
+    `<div class="tabs">${tabs.map(([key, label]) => `<a class="tab ${key === tab ? "active" : ""}" href="#/runs/${e(job.id)}?tab=${key}" ${key === tab ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</div>` + hero +
     (job.queue_reason ? `<div class="notice">${e(job.queue_reason)}</div>` : "") +
     (job.status === "failed" && job.failure ? failureSummaryCard(job) : "") +
     (job.error ? `<div class="notice notice-danger" role="alert">${e(job.error)}</div>` : "") + panel;

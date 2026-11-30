@@ -36,14 +36,16 @@ function check(html, label) {
   return html;
 }
 
-test("训练列表：数据集与耗时列齐全，名称超长省略悬停可见", () => {
+test("训练列表：数据集与耗时在行内元数据行，名称超长省略悬停可见", () => {
   const html = check(renderWorkflow(jobsCtx()), "训练列表");
-  assert.ok(html.includes("<th>数据集</th>") && html.includes("<th>耗时</th>"), "列表应有数据集与耗时列");
-  assert.ok(html.includes("数据A / v2"), "已完成任务应显示数据集名与版本号");
+  // 58-3：十二列表格改为行列表，不再有表头列；数据集与耗时进每行的
+  // 元数据行（任务类型 · 模型 · 数据集 · 设备 · 创建时间）与右侧耗时。
+  assert.ok(html.includes('<ul class="ds-job-rows">') && !html.includes("<th>"), "列表应为行列表、不再用表格");
+  assert.ok(html.includes("数据A / v2"), "已完成任务应在元数据行显示数据集名与版本号");
   assert.ok(html.includes("1小时0分"), "已完成任务应显示总耗时");
   assert.ok(html.includes("进行中 "), "运行中任务应显示进行中耗时");
   assert.ok(html.includes(`class="live-source"`) && html.includes(`title="超长名称任务${LONG}"`), "超长名称应省略并悬停查看");
-  assert.ok(html.includes('class="job-duration"'), "耗时单元格应用不换行样式");
+  assert.ok(html.includes('class="job-duration"'), "耗时应用不换行样式");
 });
 
 test("训练列表：筛选工具栏含任务类型、状态、设备、项目与排序", () => {

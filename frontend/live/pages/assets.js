@@ -1,5 +1,5 @@
-import { badge, btn, can, date, dsMetaGrid, dsPageHeader, e, link, pager, raw, sectionCard, STATUS, table, tableBare, tag, TASKS, toolbar, workspaceRequired } from "../components.js?v=stage58-2";
-import { renderAssetCatalog } from "../catalog.js?v=stage58-2";
+import { badge, btn, can, date, dsMetaGrid, dsPageHeader, e, link, pager, raw, sectionCard, STATUS, table, tableBare, tag, TASKS, toolbar, workspaceRequired } from "../components.js?v=stage58-3";
+import { renderAssetCatalog } from "../catalog.js?v=stage58-3";
 
 // 文件大小中文：B / KiB / MiB；缺失或非法返回 "—"，不输出 NaN。
 export function formatSize(bytes) {

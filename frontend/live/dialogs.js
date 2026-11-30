@@ -1,14 +1,14 @@
-import { ACTIONS, badge, btn, description, e, fieldsInfo, input, options, QUOTAS, select, table, taskOptions } from "./components.js?v=stage58-2";
-import { computeDialog } from "./compute.js?v=stage58-2";
-import { workflowDialog } from "./workflows.js?v=stage58-2";
-import { administrationDialog } from "./administration.js?v=stage58-2";
-import { dataDialog } from "./data-workflows.js?v=stage58-2";
-import { assistantDialog } from "./assistant.js?v=stage58-2";
-import { governanceDialog } from './governance.js?v=stage58-2';
-import { parameterTemplateDialog } from './parameter-templates.js?v=stage58-2';
-import { projectDialog } from './projects.js?v=stage58-2';
-import { keyDialog } from './key-management.js?v=stage58-2';
-import { queryDialog } from './query-controls.js?v=stage58-2';
+import { ACTIONS, badge, btn, description, e, fieldsInfo, input, options, QUOTAS, select, table, taskOptions } from "./components.js?v=stage58-3";
+import { computeDialog } from "./compute.js?v=stage58-3";
+import { workflowDialog } from "./workflows.js?v=stage58-3";
+import { administrationDialog } from "./administration.js?v=stage58-3";
+import { dataDialog } from "./data-workflows.js?v=stage58-3";
+import { assistantDialog } from "./assistant.js?v=stage58-3";
+import { governanceDialog } from './governance.js?v=stage58-3';
+import { parameterTemplateDialog } from './parameter-templates.js?v=stage58-3';
+import { projectDialog } from './projects.js?v=stage58-3';
+import { keyDialog } from './key-management.js?v=stage58-3';
+import { queryDialog } from './query-controls.js?v=stage58-3';
 
 function policyFields(item = {}, personal = false) {
   const checks = (name, label) => `<fieldset class="live-check-field"><legend>${label}</legend><div class="live-checks">${ACTIONS.map(([key, text]) => `<label><input type="checkbox" name="${name}" value="${key}" ${(item[name] || []).includes(key) ? "checked" : ""}/>${e(text)}</label>`).join("")}</div></fieldset>`;

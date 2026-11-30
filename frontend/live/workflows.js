@@ -1,13 +1,13 @@
-import { badge, btn, can, date, dsMetaGrid, dsPageHeader, e, fieldsInfo, input, jobDuration, link, options, pageHeader, pager, raw, sectionCard, select, table, tableBare, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage58-2";
-import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage58-2";
+import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, icon, input, jobDuration, link, options, pageHeader, pager, raw, sectionCard, select, tableBare, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage58-3";
+import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage58-3";
 import { autoRefreshControl } from "./auto-refresh.js";
-import { renderTrainingDetail, failureSummaryCard } from "./job-detail.js?v=stage58-2";
-import { renderWizard } from "./training-wizard.js?v=stage58-2";
-import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage58-2";
-import { reviewButton } from './governance.js?v=stage58-2';
-import { renderProjectDetail } from './projects.js?v=stage58-2';
-import { renderKeys } from './key-management.js?v=stage58-2';
-import { mockNodeHintText, nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage58-2";
+import { renderTrainingDetail, failureSummaryCard } from "./job-detail.js?v=stage58-3";
+import { renderWizard } from "./training-wizard.js?v=stage58-3";
+import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage58-3";
+import { reviewButton } from './governance.js?v=stage58-3';
+import { renderProjectDetail } from './projects.js?v=stage58-3';
+import { renderKeys } from './key-management.js?v=stage58-3';
+import { mockNodeHintText, nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage58-3";
 
 const routes = { "/runs": "train", "/admin/jobs": "train", "/evaluation": "evaluate", "/services": "service" };
 const titles = { train: "训练任务", evaluate: "模型评估", service: "在线服务" };
@@ -109,10 +109,19 @@ function detail(ctx) {
   const languageModel = job.snapshot?.task_type === "llm_sft";
   const source = ctx.data.options?.models.find(item => item.id === job.model_version_id);
   const dataset = ctx.data.options?.datasets.find(item => item.id === job.dataset_version_id);
-  const meta = [["状态", badge(JOB_STATUS[job.status])], ["任务类型", tag(TASKS[job.snapshot?.task_type || source?.task_type] || "待提交")],
-    ["模型版本", e(source ? `${source.name} / ${source.version}` : job.model_version_id)], ["数据版本", e(dataset ? `${dataset.name} / v${dataset.number}` : job.dataset_version_id || "—")],
-    ["执行设备", tag(job.device_kind === "cuda" ? "GPU" : "CPU")], ["优先级", e(job.priority ?? 0)], ["创建时间", e(date(job.created_at))]];
-  if (job.kind === "service" && (job.snapshot?.trainer_id === "qwen-lora-v1" || source?.trainer_id === "qwen-lora-v1")) meta.push(["输出方式", tag(job.config.inference?.mode === "label" ? "标签分类" : "自由生成")], ...(job.config.inference?.mode === "label" ? [["输出标签", job.config.inference.labels.map(tag).join(" ")]] : []));
+  // 58-3：详情页头下方的 dsMetaGrid 改为 dsJobHero——左侧状态徽标 + 事实行
+  // （任务类型 · 模型 / 数据版本 · 设备 · 优先级 · 创建时间），右侧已完成
+  // 时给准确率/F1/Loss 三个大数字；页头副标题并入 hero，不再单独渲染。
+  const facts = [TASKS[job.snapshot?.task_type || source?.task_type] || "待提交",
+    source ? `${source.name} / ${source.version}` : job.model_version_id,
+    dataset ? `${dataset.name} / v${dataset.number}` : job.dataset_version_id || "—",
+    job.device_kind === "cuda" ? "GPU" : "CPU", `优先级 ${job.priority ?? 0}`, date(job.created_at)];
+  if (job.kind === "service" && (job.snapshot?.trainer_id === "qwen-lora-v1" || source?.trainer_id === "qwen-lora-v1")) {
+    facts.push(`输出方式：${job.config.inference?.mode === "label" ? "标签分类" : "自由生成"}`);
+    if (job.config.inference?.mode === "label") facts.push(`输出标签：${job.config.inference.labels.join(" / ")}`);
+  }
+  const numbers = job.status === "succeeded" ? metricValues(result).filter(([, value]) => value !== "—") : [];
+  const hero = dsJobHero(badge(JOB_STATUS[job.status]), e(facts.join(" · ")), numbers);
   const configuration = sectionCard("训练配置", fieldsInfo([["Epochs", e(job.config.epochs)], ["Batch size", e(job.config.batch_size)], ["Learning rate", e(job.config.learning_rate)], ["验证比例", e(job.config.validation_ratio)], ["Seed", e(job.config.seed)], ...(job.snapshot?.trainer_id === "qwen-lora-v1" ? [["最大长度", e(job.config.max_length)], ["LoRA rank", e(job.config.lora_rank)]] : [])]));
   const outcomeActions = `${job.artifact_sha256 ? `<a class="btn btn-secondary" href="/api/v1/workspaces/${e(ctx.workspace.id)}/jobs/${e(job.id)}/artifact">下载产物</a>` : ""}${job.output_model_version_id && can(ctx, "training.write") ? btn("创建评估", "workflow-evaluate", job.output_model_version_id) : ""}${job.output_model_version_id && can(ctx, "services.write") ? btn("部署服务", "workflow-deploy", job.output_model_version_id, "primary") : ""}`;
   const outcome = job.status === "succeeded" ? sectionCard("执行结果", fieldsInfo([...metricValues(result).map(([key, value]) => [key, e(value)]), ...["samples", "training_samples", "validation_samples", "response_tokens", "perplexity"].filter(key => result[key] !== undefined).map(key => [({ samples: "样本数", training_samples: "训练样本", validation_samples: "验证样本", response_tokens: "响应 Token", perplexity: "困惑度" })[key], e(Number(result[key]).toFixed(key === "perplexity" ? 3 : 0))])]) +
@@ -120,15 +129,10 @@ function detail(ctx) {
   const prediction = ctx.callResult?.job_id === job.id ? ctx.callResult.result : null;
   const predictionHtml = prediction?.label ? fieldsInfo([["分类结果", tag(prediction.label)]]) : prediction ? `<pre class="execution-output">${e(typeof prediction.text === "string" ? prediction.text : JSON.stringify(prediction, null, 2))}</pre>` : "";
   const invoke = job.kind === "service" && can(ctx, "services.invoke") ? sectionCard("调用测试", predictionHtml, btn("发送请求", "workflow-invoke", job.id, "primary", job.status !== "ready")) : "";
-  // 56-3 详情页头：标题 + 副标题（任务类型 · 模型 / 数据版本 · 设备）+ 操作区；
-  // 关键元数据改走 dsMetaGrid（标签在上、值在下），与 fieldsInfo 的纵向
-  // 定义列表区分开；各分段区块（执行结果 / 调用测试 / 训练配置 / 运行日志）
-  // 各自进 sectionCard，视觉上彼此区分。
-  const subtitle = [TASKS[job.snapshot?.task_type || source?.task_type] || "待提交",
-    source ? `${source.name} / ${source.version}` : "", dataset ? `${dataset.name} / v${dataset.number}` : "",
-    job.device_kind === "cuda" ? "GPU" : "CPU"].filter(Boolean).join(" · ");
-  return `<div class="breadcrumb"><a href="#${job.kind === "train" ? "/runs" : job.kind === "service" ? "/services" : "/evaluation"}">${titles[job.kind]}</a><span>/</span>${e(job.name)}</div>` + dsPageHeader(job.name, subtitle, actions) +
-    dsMetaGrid(meta) + (job.queue_reason ? `<div class="notice">${e(job.queue_reason)}</div>` : "") +
+  // 58-3：详情页头副标题并入 hero 事实行（见上），执行结果/调用测试/
+  // 训练配置/运行日志/指标明细/模型产物仍各自进 sectionCard，版式不变。
+  return `<div class="breadcrumb"><a href="#${job.kind === "train" ? "/runs" : job.kind === "service" ? "/services" : "/evaluation"}">${titles[job.kind]}</a><span>/</span>${e(job.name)}</div>` + dsPageHeader(job.name, "", actions) +
+    hero + (job.queue_reason ? `<div class="notice">${e(job.queue_reason)}</div>` : "") +
     (job.status === "failed" && job.failure ? failureSummaryCard(job) : "") +
     (job.error ? `<div class="notice notice-danger" role="alert">${e(job.error)}</div>` : "") + outcome + invoke +
     (job.kind === "train" ? `<div class="execution-charts ${languageModel ? "execution-single-chart" : ""}">${metricChart(events, ["loss", "val_loss"], "Loss")}${languageModel ? "" : metricChart(events, ["accuracy", "val_accuracy"], "准确率")}</div>${configuration}` : "") +
@@ -173,13 +177,13 @@ export function failureSummaryStrip(ctx) {
   const countHtml = typeof realFailed === "number" && realFailed < summary.total_failed
     ? `<span>${summary.total_failed} 个失败任务（其中真实 ${realFailed} 个）</span>`
     : `<span>${summary.total_failed} 个失败任务</span>`;
-  // 56-3：失败原因分组条进 sectionCard（标题行放计数与“仅失败任务”入口，
-  // 分组链接改走横向平铺卡片 .ds-failure-groups）；外层仍保留
-  // .console-summary 类名与 aria-label（47-2/24-5 测试钉住该结构），
-  // 分组链接 href / 高亮 / 组合筛选口径（45-3/46-2/47-2/47-5）一律不变。
-  return sectionCard("失败原因",
-    `<section class="console-summary ds-failure-groups" aria-label="失败原因汇总">${groups}${mockHtml}</section>`,
-    `${countHtml}${resetHtml}`);
+  // 58-3：失败原因分组条由 sectionCard 里的横向平铺卡片改为无框 chip 行——
+  // 标题行（失败原因 + 计数 + “仅失败任务”入口）与 chips 列表上下排布，
+  // 每组为一行内联 chip（标签 + 次数 + 首次出现，悬停看最近错误）；分组
+  // 链接 href / 高亮 / 组合筛选口径（45-3/46-2/47-2/47-5）一律不变，
+  // aria-label 仍为“失败原因汇总”（24-5 测试钉住该口径）。
+  const chips = `<div class="ds-failure-chips-list" aria-label="失败原因汇总">${groups}${mockHtml}</div>`;
+  return `<section class="ds-failure-chips"><div class="ds-failure-chips-head"><h2>失败原因</h2>${countHtml}${resetHtml}</div>${chips}</section>`;
 }
 
 export function renderWorkflow(ctx) {
@@ -192,31 +196,44 @@ export function renderWorkflow(ctx) {
   if (ctx.path === "/projects") return renderProjectCatalog(ctx);
   if (ctx.path === "/api-keys") return renderKeys(ctx);
   const kind = routes[ctx.path] || "train", write = can(ctx, kind === "service" ? "services.write" : "training.write");
-  // 列表行：名称超长省略（悬停看全名）、数据集与耗时两列与工作台最近训练表一致。
-  // mock 作业在名称旁打“演示数据”徽标（判定走列表行已有的 job_summary.is_mock，
-  // 46-1 的节点判定口径现已进列表行；result.mock 保留作旧响应/无 is_mock 字段时
-  // 的回落；失败作业的 result 恒为空，靠 is_mock 也能打上徽标，见 47-4）。
-  let rows = (ctx.data.data || []).map(item => [raw(`<span class="live-source" title="${e(item.name)}">${link(item.name, `/runs/${item.id}`)}</span>${item.is_mock || item.result?.mock ? badge("演示数据") : ""}`),
-    item.model_name || "—", item.dataset_name ? `${item.dataset_name}${item.dataset_number ? ` / v${item.dataset_number}` : ""}` : "—",
-    raw(tag(TASKS[item.task_type] || "—")), raw(badge(JOB_STATUS[item.status])), raw(tag(item.device_kind === "cuda" ? "GPU" : "CPU")),
-    ...metricValues(item.result).map(([, value]) => value), raw(`<span class="job-duration">${jobDuration(item)}</span>`), date(item.created_at)]);
+  // 58-3：十二列表格改为行列表（与 58-2 总览页最近训练同款状态点行，
+  // 但更密：每行两行信息 + 右侧指标区）。行结构：状态点 + 名称（超长
+  // 省略悬停查看，mock 徽标仍紧跟名称链接之后、47-4 口径不变）+ 元数据
+  // 行（任务类型 · 模型 · 数据集 · 设备 · 创建时间）；右侧为指标区
+  // （已完成作业给准确率/F1/Loss 三数，未完成只给耗时 + 状态徽标），
+  // 运行中行状态点走 is-running 脉冲；筛选、空态、分页口径不变。
+  const jobDotClass = { running: "is-running", preparing: "is-running", stopping: "is-running", succeeded: "is-ok", failed: "is-bad" };
+  const jobRow = item => {
+    const metrics = metricValues(item.result).filter(([, value]) => value !== "—");
+    const meta = [TASKS[item.task_type] || "—", item.model_name || "—",
+      item.dataset_name ? `${item.dataset_name}${item.dataset_number ? ` / v${item.dataset_number}` : ""}` : "—",
+      item.device_kind === "cuda" ? "GPU" : "CPU", date(item.created_at)].join(" · ");
+    const checkbox = kind === "evaluate"
+      ? `<input type="checkbox" name="ids" value="${e(item.id)}" aria-label="选择 ${e(item.name)}" ${item.status === "succeeded" ? "" : "disabled"}/>` : "";
+    return `<li class="ds-job-row ${jobDotClass[item.status] || "is-idle"}">${checkbox}<span class="ds-job-row-dot" aria-hidden="true"></span>` +
+      `<div class="ds-job-row-body"><div class="ds-job-row-title"><span class="live-source" title="${e(item.name)}">${link(item.name, `/runs/${item.id}`)}</span>${item.is_mock || item.result?.mock ? badge("演示数据") : ""}</div>` +
+      `<div class="ds-job-row-meta">${e(meta)}</div></div>` +
+      `<div class="ds-job-row-side">${metrics.length ? `<div class="ds-job-row-metrics">${metrics.map(([label, value]) => `<span>${e(label)} <strong>${e(value)}</strong></span>`).join("")}</div>` : ""}` +
+      `<div class="ds-job-row-status"><span class="job-duration">${jobDuration(item)}</span>${badge(JOB_STATUS[item.status])}</div></div></li>`;
+  };
+  const emptyByKind = { train: "暂无训练任务", evaluate: "暂无评估任务", service: "暂无在线服务" };
+  const hasFilter = ctx.q || ["status", "device_kind", "task_type", "project", "failure_type", "mock"].some(key => ctx.params?.get(key));
+  const emptyText = hasFilter ? "没有符合筛选条件的任务" : emptyByKind[kind];
+  const rowsHtml = (ctx.data.data || []).length
+    ? `<ul class="ds-job-rows">${(ctx.data.data || []).map(jobRow).join("")}</ul>`
+    : `<div class="empty-state"><div class="empty-icon">${icon("data", 24)}</div><h3>${e(emptyText)}</h3></div>`;
   const add = write ? btn(kind === "train" ? "新建训练" : kind === "evaluate" ? "创建评估" : "部署服务", "workflow-new", kind, "primary") : "";
   const filters = taskFilter(ctx) + `<select class="select filter-select" data-query-filter="status" aria-label="任务状态">${options([["", "全部状态"], ...Object.entries(JOB_STATUS)], ctx.params?.get("status") || "")}</select>` +
     `<select class="select filter-select" data-query-filter="device_kind" aria-label="设备">${options([["", "全部设备"], ["cpu", "CPU"], ["cuda", "GPU"]], ctx.params?.get("device_kind") || "")}</select>` +
     `<select class="select filter-select" data-query-filter="mock" aria-label="来源">${options([["", "全部来源"], ["false", "真实"], ["true", "演示"]], ctx.params?.get("mock") || "")}</select>` +
     ((ctx.data.projects || []).length ? `<select class="select filter-select" data-query-filter="project" aria-label="训练项目">${options([["", "全部项目"], ...(ctx.data.projects || []).map(project => [project.id, project.name])], ctx.params?.get("project") || "")}</select>` : "") +
     `<select class="select filter-select" data-query-filter="sort" aria-label="排序">${options([["newest", "最新在前"], ["oldest", "最早在前"]], ctx.params?.get("sort") || "newest")}</select>`;
-  if (kind === "evaluate") rows = rows.map((row, index) => [raw(`<input type="checkbox" name="ids" value="${e(ctx.data.data[index].id)}" aria-label="选择 ${e(ctx.data.data[index].name)}" ${ctx.data.data[index].status === "succeeded" ? "" : "disabled"}/>`), ...row]);
-  const emptyByKind = { train: "暂无训练任务", evaluate: "暂无评估任务", service: "暂无在线服务" };
-  const hasFilter = ctx.q || ["status", "device_kind", "task_type", "project", "failure_type", "mock"].some(key => ctx.params?.get(key));
-  const results = table([...(kind === "evaluate" ? ["选择"] : []), "名称", "模型", "数据集", "任务类型", "状态", "资源", "准确率", "Macro F1", "Loss", "耗时", "创建时间"], rows, hasFilter ? "没有符合筛选条件的任务" : emptyByKind[kind]);
-  // 56-3：列表页头改走 dsPageHeader，副标题给出任务总数；表格包一层
-  // .ds-job-list（行高 48px → 44px，状态徽标列不换行），列结构与筛选、
-  // 空态、mock 徽标口径（22-5/45-2/46-3/47-4）一律不变。
+  // 56-3：列表页头改走 dsPageHeader，副标题给出任务总数；58-3：筛选行
+  // 收进 .ds-filter-bar 白底横条（56-5 同款），表格改为行列表。
   const total = ctx.data.pagination?.total;
   const subtitle = total == null ? "" : { train: `共 ${total} 个训练任务`, evaluate: `共 ${total} 个评估任务`, service: `共 ${total} 个在线服务` }[kind];
-  const listBody = kind === "evaluate" ? `<form data-form="evaluation-compare"><div class="toolbar"><button type="submit" class="btn btn-secondary">对比所选评估</button></div>${results}</form>` : results;
-  return dsPageHeader(title, subtitle, add) + toolbar(ctx.q, filters, "搜索任务") + failureSummaryStrip(ctx) + `<div class="ds-job-list">${listBody}</div>` + pager(ctx.data.pagination);
+  const listBody = kind === "evaluate" ? `<form data-form="evaluation-compare"><div class="ds-job-compare-bar"><button type="submit" class="btn btn-secondary">对比所选评估</button><span>勾选两条已完成的评估进行对比</span></div>${rowsHtml}</form>` : rowsHtml;
+  return dsPageHeader(title, subtitle, add) + `<div class="ds-filter-bar">${toolbar(ctx.q, filters, "搜索任务")}</div>` + failureSummaryStrip(ctx) + listBody + pager(ctx.data.pagination);
 }
 
 export function workflowDialog(modal, ctx) {

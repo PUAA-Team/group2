@@ -1,5 +1,5 @@
-import { btn, can, dsMetaGrid, dsPageHeader, e, input, options, pageHeader, sectionCard, select, tag, TASKS, workspaceRequired } from "./components.js?v=stage58-2";
-import { mockNodeHintText, nodeOptions } from "./resource-options.js?v=stage58-2";
+import { btn, can, dsMetaGrid, dsPageHeader, e, input, options, pageHeader, sectionCard, select, tag, TASKS, workspaceRequired } from "./components.js?v=stage58-3";
+import { mockNodeHintText, nodeOptions } from "./resource-options.js?v=stage58-3";
 
 const steps = ["任务与模型", "数据集", "参数与资源", "核对提交"];
 // 核对页不直接显示 epochs/validation_ratio 这类配置键，统一用表单同款中文标签。
@@ -94,12 +94,12 @@ export function renderWizard(ctx) {
       `<div class="notice" data-mock-node-hint ${mockHint ? "" : "hidden"}>${e(mockHint)}</div>`;
   }
   const archivedProject = (ctx.data.projects || []).find(item => item.id === v.project_id)?.archived;
-  // 56-3：向导页头改走 dsPageHeader，副标题给出当前步骤（第 X 步 / 共 4 步）；
-  // 表单面板改走 sectionCard（步骤名进卡头，“智能参数”按钮进卡头操作区），
+  // 58-3：向导表单面板由 sectionCard 卡片改为无框区块（frame=false，
+  // 外包 .ds-wizard-panel，标题行下加分隔线），与 56-3 的卡片版式区分开；
   // 步骤条、页脚与 mock 提示口径不变。
   return `<div class="breadcrumb"><a href="#/runs">训练任务</a><span>/</span><span>${draft.editId ? "编辑草稿" : "新建训练"}</span></div>` + dsPageHeader(draft.editId ? "编辑训练草稿" : "新建训练", `第 ${draft.step + 1} 步 / 共 4 步 · ${steps[draft.step]}`) + (archivedProject ? '<div class="notice">项目已归档，请先恢复项目或选择其他项目。</div>' : '') +
     `<ol class="console-stepper">${steps.map((name, index) => `<li class="${index === draft.step ? "active" : index < draft.step ? "complete" : ""}" ${index === draft.step ? 'aria-current="step"' : ""}><span>${index < draft.step ? "✓" : index + 1}</span><strong>${name}</strong></li>`).join("")}</ol>` +
-    `<form data-form="training-wizard" class="console-wizard-form"><div class="notice notice-danger" data-wizard-error role="alert" ${draft.error ? "" : "hidden"}>${e(draft.error || "")}</div>${sectionCard(steps[draft.step], `<div class="stack">${fields}</div>`, draft.step === 2 && can(ctx, "assistants.use") ? btn("智能参数", "assistant-parameters-new") : "")}<div class="console-wizard-footer"><a class="btn btn-secondary" href="#/runs">返回列表</a><div class="heading-actions">${draft.step ? btn("上一步", "wizard-back") : ""}${draft.step < 3 ? btn("下一步", "wizard-next", "", "primary") : '<button class="btn btn-secondary" type="submit" name="intent" value="draft">保存草稿</button><button class="btn btn-primary" type="submit" name="intent" value="submit">提交训练</button>'}</div></div></form>`;
+    `<form data-form="training-wizard" class="console-wizard-form"><div class="notice notice-danger" data-wizard-error role="alert" ${draft.error ? "" : "hidden"}>${e(draft.error || "")}</div><div class="ds-wizard-panel">${sectionCard(steps[draft.step], `<div class="stack">${fields}</div>`, draft.step === 2 && can(ctx, "assistants.use") ? btn("智能参数", "assistant-parameters-new") : "", false)}</div><div class="console-wizard-footer"><a class="btn btn-secondary" href="#/runs">返回列表</a><div class="heading-actions">${draft.step ? btn("上一步", "wizard-back") : ""}${draft.step < 3 ? btn("下一步", "wizard-next", "", "primary") : '<button class="btn btn-secondary" type="submit" name="intent" value="draft">保存草稿</button><button class="btn btn-primary" type="submit" name="intent" value="submit">提交训练</button>'}</div></div></form>`;
 }
 
 export function jobPayload(v) {
