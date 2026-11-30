@@ -58,6 +58,17 @@ KNOWN_ERROR_TYPES = frozenset(
     | {code for _, (code, _) in TEXT_TYPES}
     | {EMPTY_TYPE[0], UNKNOWN_TYPE[0]})
 
+# 错误类型代码 -> 中文标签：三路口径的标签一致（同代码在 code/stage/文本三处
+# 的标签相同，见 24-5 种子对照），供 SQL 聚合后直接取标签，不再逐行分类。
+ERROR_TYPE_LABELS = {}
+for _mapping in (CODE_TYPES, STAGE_TYPES):
+    for _code, (_type, _label) in _mapping.items():
+        ERROR_TYPE_LABELS.setdefault(_type, _label)
+for _keywords, (_type, _label) in TEXT_TYPES:
+    ERROR_TYPE_LABELS.setdefault(_type, _label)
+ERROR_TYPE_LABELS.setdefault(EMPTY_TYPE[0], EMPTY_TYPE[1])
+ERROR_TYPE_LABELS.setdefault(UNKNOWN_TYPE[0], UNKNOWN_TYPE[1])
+
 
 def is_known_error_type(error_type):
     """failure_type/error_type 取值是否在已知错误类型清单内。"""
@@ -69,7 +80,9 @@ def failure_code_prefilter(error_type):
     的作业。failure_code 在分类口径里优先级最高，这类作业不可能再归为目标类型；
     无 failure_code 或 code 未知的作业仍保留候选，由 Python 侧按固定口径精筛
     （stage/错误文本/空错误兜底），所以预筛结果与精筛结果一致，只是少加载行。
-    返回 SQLAlchemy 条件；无可排除的 code 时返回 None。"""
+    返回 SQLAlchemy 条件；无可排除的 code 时返回 None。
+    30-1 起生产路径（列表 failure_type、聚合 error_type、单条摘要）已改走
+    完整 SQL 分类，本函数仅作已测试的通用预筛工具保留（26-4 测试仍钉住其口径）。"""
     other_codes = [code for code, (code_type, _) in CODE_TYPES.items() if code_type != error_type]
     if not other_codes:
         return None
@@ -155,20 +168,13 @@ def failure_detail(db, job):
     code, label = classify_failure(job)
     execution = db.scalar(select(Execution).where(Execution.job_id == job.id))
     failed_at = execution.finished_at if execution and execution.finished_at else job.created_at
-    # 同类型首次出现：同空间内最早出现该错误类型的失败作业时间；没有可比对的
-    # 历史时退化为本条作业自身的失败时间。
-    # 先按 failure_code 在 SQL 层预筛候选：failure_code 已明确映射到其他错误
-    # 类型的作业不可能归为本条类型，直接不加载；无 code 或未知 code 的作业仍
-    # 保留候选，由 Python 侧按固定口径精筛，首次出现时间与原来一致。
-    same_type_first = None
-    query = select(Job).where(Job.workspace_id == job.workspace_id, Job.status == "failed")
-    prefilter = failure_code_prefilter(code)
-    if prefilter is not None:
-        query = query.where(prefilter)
-    for other in db.scalars(query.order_by(Job.created_at.asc(), Job.id.asc())).all():
-        if classify_failure(other)[0] == code:
-            same_type_first = other.created_at
-            break
+    # 同类型首次出现：同空间内该错误类型失败作业的最早创建时间；分类直接在 SQL
+    # 里按完整口径算（classify_failure_sql），不再先按 failure_code 预筛再
+    # 逐行精筛——本条作业自身必属同类，MIN 恒有值，fallback 只是防御。
+    # 没有可比对的历史时退化为本条作业自身的失败时间。
+    same_type_first = db.scalar(select(func.min(Job.created_at)).where(
+        Job.workspace_id == job.workspace_id, Job.status == "failed",
+        classify_failure_sql() == code))
     return {"error_type": code, "error_label": label, "failed_at": _iso(failed_at),
             "first_seen_at": _iso(same_type_first or failed_at),
             "latest_error": latest_error_line(job.error)}
@@ -228,32 +234,45 @@ def _ambiguous_failed_jobs_query(workspace_id, kind=None):
     return query.order_by(Job.created_at.asc(), Job.id.asc())
 
 
+def _typed_failed_jobs_query(workspace_id, error_type, kind=None):
+    """按完整 SQL 分类取某一错误类型的失败作业（stage 30-1）：分类直接在数据库
+    里按固定口径算（classify_failure_sql() == error_type），每组只取最新一行，
+    并附带组内计数与首次出现时间（窗口函数，与 _known_code_latest_query 同一模式）。
+    kind 给定时只取该任务类型的失败作业。"""
+    conditions = [Job.workspace_id == workspace_id, Job.status == "failed",
+                  classify_failure_sql() == error_type]
+    if kind:
+        conditions.append(Job.kind == kind)
+    ranked = select(
+        Job.id, Job.name, Job.created_at, Job.error,
+        func.count().over().label("type_count"),
+        func.min(Job.created_at).over().label("type_first"),
+        func.row_number().over(
+            order_by=[Job.created_at.desc(), Job.id.desc()]).label("rn"),
+    ).where(*conditions).subquery()
+    return select(ranked).where(ranked.c.rn == 1)
+
+
 def failure_summary(db, workspace_id, kind=None, error_type=None):
     """失败作业按错误类型分组计数：每组含数量、首次/最近出现时间、最新一条作业与错误行。
 
     ``error_type`` 给定时只返回该类型一组，``total_failed`` 也只计该类型的
-    失败作业数；该类型无失败作业时返回空分组。
+    失败作业数；该类型无失败作业时返回空分组。带 ``error_type`` 时分类直接在
+    数据库里按完整口径算（stage 30-1），不再先按 failure_code 预筛再逐行精筛。
     不带 ``error_type`` 时不再全量加载全部失败作业：failure_code 已明确映射
     到已知类型的作业按 code 分桶聚合一次取数（每组只取最新一行，附带组内计数
     与首次出现时间），无 code 或未知 code 的作业仍加载全行按固定口径在
     Python 侧分类后并入各组；两路结果与旧的全量扫描口径一致。
     """
-    query = select(Job).where(Job.workspace_id == workspace_id, Job.status == "failed")
-    if kind:
-        query = query.where(Job.kind == kind)
     groups = {}
     if error_type:
-        # 先按 failure_code 在 SQL 层预筛候选（code 已映射到其他类型的作业不可能
-        # 归为该类型），再按固定口径在 Python 侧精筛，与列表 failure_type 同一口径。
-        prefilter = failure_code_prefilter(error_type)
-        if prefilter is not None:
-            query = query.where(prefilter)
-        jobs = db.scalars(query.order_by(Job.created_at.asc(), Job.id.asc())).all()
-        for job in jobs:
-            code, label = classify_failure(job)
-            if code != error_type:
-                continue
-            _group_add(groups, code, label, job.created_at, job.id, job.name, job.error)
+        # 按完整 SQL 分类取该类型失败作业（stage 30-1）：分类直接在数据库里按
+        # 固定口径算，不再先按 failure_code 预筛再逐行精筛；窗口函数一次取数
+        # 即得组内计数、首次出现时间与最新一条作业，与旧口径一致。
+        for row in db.execute(_typed_failed_jobs_query(workspace_id, error_type, kind)).mappings().all():
+            _group_add(groups, error_type, ERROR_TYPE_LABELS[error_type], row["created_at"],
+                       row["id"], row["name"], row["error"],
+                       count=row["type_count"], first_at=row["type_first"])
     else:
         # 已知 code 的作业：分桶聚合一次取数，每组只取最新一行。
         for row in db.execute(_known_code_latest_query(workspace_id, kind)).mappings().all():
