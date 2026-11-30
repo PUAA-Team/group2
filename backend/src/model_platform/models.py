@@ -43,6 +43,12 @@ class SessionToken(Timestamp, Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     token_digest: Mapped[str] = mapped_column(String(64), unique=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    # 最后活跃时间（stage 24-4 会话管理面）：最近一次经鉴权的请求时间，
+    # 登录时等于登录时间，历史行由迁移按 created_at 回填。
+    last_active_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # 客户端标识（stage 24-4）：登录来源 IP 与 User-Agent（截断存 300 字符）。
+    client_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    client_agent: Mapped[str | None] = mapped_column(String(300), nullable=True)
 
 
 class LoginAttempt(Base):

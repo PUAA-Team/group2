@@ -27,4 +27,7 @@ def filter_catalog(query, model, kind, filters=None):
         query = query.where(model.created_at <= end)
     if kind == 'audit' and filters.get('action'):
         query = query.where(AuditEvent.action == filters['action'])
+    if kind == 'audit' and filters.get('object_type'):
+        # 对象类型即操作代码首段（如 datasets.*）；autoescape 转义 LIKE 通配符，通配字符只按字面匹配
+        query = query.where(AuditEvent.action.startswith(filters['object_type'].strip() + '.', autoescape=True))
     return query

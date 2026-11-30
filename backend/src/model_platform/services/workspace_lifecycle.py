@@ -1,3 +1,5 @@
+import shutil
+
 from sqlalchemy import delete, func, select, update
 
 from ..administration_models import Invitation, WorkspaceInvite, WorkspaceJoinRequest
@@ -12,6 +14,12 @@ from ..permissions import workspace_access
 from ..template_models import TrainingParameterTemplate
 from .common import audit, commit, find_asset
 from .file_storage import delete_object
+
+
+def _delete_storage_keys(settings, keys):
+    """提交后清理磁盘文件：逐个删除，单个失败不影响其余清理。"""
+    for key in keys:
+        delete_object(settings, key)
 
 
 def delete_project(db, actor, workspace_id, project_id):
@@ -41,13 +49,20 @@ def delete_model(db, settings, actor, workspace_id, model_id):
         ))
         if used:
             raise Problem(409, "ASSET_IN_USE", "该模型版本已被任务记录引用，无法删除")
+        # 先取走存储记账行的 storage_key 再删行：版本文件与记账文件是同一批
+        # 磁盘文件，提交后按 key 逐个清理，避免只删版本行而漏掉记账文件。
+        stored_keys = list(db.scalars(select(StoredObject.storage_key).where(
+            StoredObject.workspace_id == workspace_id, StoredObject.object_id.in_(version_ids))))
         db.execute(delete(StoredObject).where(StoredObject.workspace_id == workspace_id, StoredObject.object_id.in_(version_ids)))
         db.execute(delete(ModelVersion).where(ModelVersion.model_id == model.id))
+    else:
+        stored_keys = []
     db.delete(model)
     audit(db, actor, "models.delete", model_id, workspace_id)
     commit(db)
     for item in versions:
         delete_object(settings, item.storage_key)
+    _delete_storage_keys(settings, stored_keys)
     return {"deleted": True, "id": model_id}
 
 
@@ -68,17 +83,23 @@ def delete_dataset(db, settings, actor, workspace_id, dataset_id):
         ))
         if used_jobs or used_ann or used_ops:
             raise Problem(409, "ASSET_IN_USE", "该数据集版本已被任务或数据处理记录引用，无法删除")
+        # 先取走存储记账行的 storage_key 再删行，提交后按 key 逐个清理磁盘文件。
+        stored_keys = list(db.scalars(select(StoredObject.storage_key).where(
+            StoredObject.workspace_id == workspace_id, StoredObject.object_id.in_(version_ids))))
         db.execute(delete(StoredObject).where(StoredObject.workspace_id == workspace_id, StoredObject.object_id.in_(version_ids)))
         db.execute(delete(DatasetVersion).where(DatasetVersion.dataset_id == dataset.id))
+    else:
+        stored_keys = []
     db.delete(dataset)
     audit(db, actor, "datasets.delete", dataset_id, workspace_id)
     commit(db)
     for item in versions:
         delete_object(settings, item.storage_key)
+    _delete_storage_keys(settings, stored_keys)
     return {"deleted": True, "id": dataset_id}
 
 
-def delete_workspace(db, actor, workspace_id, confirm_name, expected):
+def delete_workspace(db, settings, actor, workspace_id, confirm_name, expected):
     workspace = workspace_access(db, actor, workspace_id, "members.manage")
     if workspace.revision != expected:
         raise Problem(412, "REVISION_MISMATCH", "工作空间已更新，请重新读取")
@@ -104,6 +125,11 @@ def delete_workspace(db, actor, workspace_id, confirm_name, expected):
     if blockers:
         raise Problem(409, "WORKSPACE_NOT_EMPTY", "工作空间仍有未清空内容：" + "、".join(blockers))
 
+    # 先取走全部存储记账文件的 storage_key 再删行：此前只删行不删文件，
+    # 残留的版本文件/产物文件会永久留在磁盘上。提交后按 key 清理文件，
+    # 再整体移除空间存储目录，兜底清理中断上传留下的临时文件等无记账文件。
+    stored_keys = list(db.scalars(select(StoredObject.storage_key).where(
+        StoredObject.workspace_id == workspace_id)))
     # 清理空间附属记录并保留审计事件（脱敏置空 workspace_id）
     db.execute(update(AuditEvent).where(AuditEvent.workspace_id == workspace_id).values(workspace_id=None))
     db.execute(delete(StoredObject).where(StoredObject.workspace_id == workspace_id))
@@ -117,4 +143,7 @@ def delete_workspace(db, actor, workspace_id, confirm_name, expected):
     db.delete(workspace)
     audit(db, actor, "workspaces.delete", workspace_id)
     commit(db)
+    _delete_storage_keys(settings, stored_keys)
+    if "/" not in workspace_id and "\\" not in workspace_id:
+        shutil.rmtree(settings.storage_dir / workspace_id, ignore_errors=True)
     return {"deleted": True, "id": workspace_id}

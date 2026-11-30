@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Request
+from typing import Annotated
+
+from fastapi import APIRouter, Query, Request
 from sqlalchemy import func, select
 
 from ..administration_schemas import WorkspaceInviteInput, WorkspaceJoinInput, WorkspaceJoinReviewInput
@@ -19,6 +21,7 @@ from ..permissions import (
 from ..schemas import MemberInput, WorkspaceCreate, WorkspaceOwnerTransfer
 from ..services.common import audit, commit, page_data, revision_update, serialize
 from ..services.workspace_invites import (
+    DEFAULT_INVITE_SWEEP_GRACE_DAYS,
     create_workspace_invite,
     join_workspace_by_code,
     list_join_requests,
@@ -57,12 +60,18 @@ def join_workspace(payload: WorkspaceJoinInput, request: Request, actor: Actor, 
 
 @router.delete("/{workspace_id}")
 def remove_workspace(workspace_id: str, confirm_name: str, request: Request, actor: Actor, db: Db, expected: Expected):
-    return response(request, delete_workspace(db, actor, workspace_id, confirm_name, expected))
+    return response(request, delete_workspace(db, request.app.state.settings, actor, workspace_id, confirm_name, expected))
 
 
 @router.get("/{workspace_id}/invites")
-def get_invites(workspace_id: str, request: Request, actor: Actor, db: Db):
-    return response(request, list_workspace_invites(db, actor, workspace_id))
+def get_invites(workspace_id: str, request: Request, actor: Actor, db: Db,
+                grace_days: Annotated[int, Query(ge=0, le=365)] = DEFAULT_INVITE_SWEEP_GRACE_DAYS):
+    # 28-2：列表展示宽限期与清理口径对齐，显式 grace_days 透传给
+    # list_workspace_invites（0–365，默认 7 天，与手动清理接口同一校验与默认值）。
+    # 29-1（28-2 残留）：响应顶层回显当前生效的宽限期天数，供前端选择器
+    # 按接口返回回显，不再只按 URL 参数回显。
+    return response(request, list_workspace_invites(db, actor, workspace_id, grace_days=grace_days),
+                    extra={"grace_days": grace_days})
 
 
 @router.post("/{workspace_id}/invites", status_code=201)

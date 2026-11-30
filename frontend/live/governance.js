@@ -1,5 +1,5 @@
-import { btn, date, e, fieldsInfo, input, options, select } from './components.js?v=stage20a-2';
-import { devicePurposes } from './labels.js?v=stage20a-2';
+import { btn, date, e, fieldsInfo, input, options, select } from './components.js?v=stage29-1';
+import { devicePurposes } from './labels.js?v=stage29-1';
 
 export const reviewButton = (ctx, job) => ctx.session?.user?.is_admin && ctx.session?.access?.actions?.includes('resources.manage') && job.execution ?
   btn(job.execution.finished_at ? '核查记录' : '执行核查', 'gov-review', job.execution.id) : '';
@@ -25,7 +25,7 @@ export function historyHtml(history, kind = 'cpu') {
     if (segment.length) segments.push(segment);
     return segments.map(part => `<polyline fill="none" stroke="${colors[index]}" stroke-width="2" points="${part.map(p => `${p.x},${p.y}`).join(' ')}"/>` + part.map(p => `<circle cx="${p.x}" cy="${p.y}" r="3" fill="${colors[index]}"><title>${e(date(p.at))} ${p.val.toFixed(1)}%</title></circle>`).join('')).join('');
   }).join('');
-  return `<section class="execution-chart"><div class="section-heading"><h2>历史监控</h2><div class="heading-actions"><span class="chart-legend" style="--line:${colors[0]}">利用率</span><span class="chart-legend" style="--line:${colors[1]}">${kind === 'cuda' ? '显存' : '内存'}</span></div></div><svg viewBox="0 0 600 210" role="img" aria-label="真实资源历史采样">${[0, 50, 100].map(n => `<text x="40" y="${183 - n * 1.5}" text-anchor="end">${n}%</text><line x1="48" x2="568" y1="${178 - n * 1.5}" y2="${178 - n * 1.5}" stroke="#e6eaf0"/>`).join('')}${lines}<text x="48" y="203">${e(new Date(start).toLocaleTimeString('zh-CN'))}</text><text x="568" y="203" text-anchor="end">${e(new Date(end).toLocaleTimeString('zh-CN'))}</text></svg></section>`;
+  return `<section class="execution-chart"><div class="section-heading"><h2>历史监控</h2><div class="heading-actions"><span class="chart-legend" data-palette="history" data-line="0">利用率</span><span class="chart-legend" data-palette="history" data-line="1">${kind === 'cuda' ? '显存' : '内存'}</span></div></div><svg viewBox="0 0 600 210" role="img" aria-label="真实资源历史采样">${[0, 50, 100].map(n => `<text x="40" y="${183 - n * 1.5}" text-anchor="end">${n}%</text><line x1="48" x2="568" y1="${178 - n * 1.5}" y2="${178 - n * 1.5}" stroke="#e6eaf0"/>`).join('')}${lines}<text x="48" y="203">${e(new Date(start).toLocaleTimeString('zh-CN'))}</text><text x="568" y="203" text-anchor="end">${e(new Date(end).toLocaleTimeString('zh-CN'))}</text></svg></section>`;
 }
 
 export function governanceDialog(modal) {
@@ -45,7 +45,7 @@ export function governanceDialog(modal) {
       input(text, key, item.budget[key] ?? '', 'type="number" min="0" step="1" placeholder="不另设上限"')).join('') +
       fieldsInfo([['已占并发', e(item.budget.usage.concurrent_jobs)], ['已占 GPU', e(item.budget.usage.gpu_count)], ['已存文件', `${(item.budget.usage.storage_bytes / 1048576).toFixed(2)} MiB`]]) };
   if (modal.kind === 'gov-archive') return { title: item.archived ? '恢复资产' : '归档资产', fields: `<div>${e(item.name)}</div>`, submit: item.archived ? '恢复' : '归档' };
-  if (modal.kind === 'gov-delete') return { title: '彻底删除资产', fields: `<div class="notice">将永久删除已归档资产「${e(item.name)}」及其版本文件，且不可恢复。</div>`, submit: '确认删除' };
+  if (modal.kind === 'gov-delete') return { title: '彻底删除资产', fields: `<div class="notice">将永久删除已归档资产「${e(item.name)}」及其${item.versionCount == null ? '全部版本' : `${item.versionCount} 个版本`}文件，且不可恢复。</div><label class="check-item"><input type="checkbox" name="confirm_delete" required/>我已知晓：删除后资产与版本文件不可恢复</label>`, submit: '确认删除' };
   if (modal.kind === 'gov-review') {
     const blocked = item.review || item.execution.finished_at || item.node.enabled || item.node.online && item.node.active_executions.includes(item.execution.id);
     return { title: '执行核查', wide: true, readOnly: !!blocked, submit: '确认结案', fields:
@@ -72,6 +72,7 @@ export async function saveGovernance(api, modal, form) {
     path = `/workspaces/${item.workspace_id}/${item.assetKind}/${item.id}/archive`;
     body = { revision: item.revision, archived: !item.archived };
   } else if (modal.kind === 'gov-delete') {
+    if (!form.has('confirm_delete')) throw new Error('请先勾选确认删除不可恢复');
     await api.request(`/workspaces/${item.workspace_id}/${item.assetKind}/${item.id}`, { method: 'DELETE' });
     return { destination: `/${item.assetKind}` };
   } else if (modal.kind === 'gov-review') {
@@ -93,7 +94,7 @@ export async function governanceAction(action, id, { api, ctx, openModal }) {
   } else if (action === 'gov-group-budget') openModal(action, { id, budget: (await api.request(`/admin/groups/${id}/budget`)).data });
   else if (action === 'gov-workspace-budget') openModal(action, { id, budget: (await api.request(`/admin/workspaces/${id}/budget`)).data });
   else if (action === 'gov-review') openModal(action, (await api.request(`/admin/executions/${id}/review`)).data);
-  else if (action === 'gov-archive' || action === 'gov-delete') openModal(action, { ...ctx.data.item, assetKind: ctx.path.startsWith('/models/') ? 'models' : 'datasets' });
+  else if (action === 'gov-archive' || action === 'gov-delete') openModal(action, { ...ctx.data.item, assetKind: ctx.path.startsWith('/models/') ? 'models' : 'datasets', versionCount: (ctx.data.versions?.data || []).length });
   else return false;
   return true;
 }

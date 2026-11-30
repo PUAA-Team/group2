@@ -8,6 +8,12 @@ import shutil
 import subprocess
 import sys
 import uuid
+from pathlib import Path
+
+# cgroup 挂载点：容器内 Worker 优先读这里，区分容器配额与宿主机总量。
+CGROUP_ROOT = Path("/sys/fs/cgroup")
+# cgroup v1 的 limit_in_bytes 不受限时是很大的哨兵值（2**63 附近），按不受限处理。
+_UNLIMITED_BYTES = 1 << 60
 
 RUNTIME_CODE = r'''
 import importlib.util, importlib.metadata, json, platform, sys
@@ -44,6 +50,68 @@ def machine_id():
     return hashlib.sha256(f"{platform.system()}|{platform.node()}|{uuid.getnode()}".encode()).hexdigest()
 
 
+def _read_int(path):
+    try:
+        return int(Path(path).read_text(encoding="utf-8").strip().split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _read_limit_bytes(path):
+    """读 cgroup 内存上限（字节），"max" 或哨兵大值表示不受限，返回 None。"""
+    try:
+        text = Path(path).read_text(encoding="utf-8").strip().split()[0]
+    except (OSError, ValueError, IndexError):
+        return None
+    if text == "max":
+        return None
+    try:
+        value = int(text)
+    except ValueError:
+        return None
+    return None if value >= _UNLIMITED_BYTES else value
+
+
+def cgroup_memory(root=None):
+    """返回 (容器内存上限 MiB, 容器已用内存 MiB)。
+
+    优先读 cgroup v2（memory.max / memory.current），读不到再读 v1
+    （memory.limit_in_bytes / memory.usage_in_bytes）；不受限或不在容器内时
+    对应项为 None。
+    """
+    root = Path(CGROUP_ROOT if root is None else root)
+    used = _read_int(Path(root) / "memory.current")
+    if used is None:
+        used = _read_int(Path(root) / "memory.usage_in_bytes")
+    limit = _read_limit_bytes(Path(root) / "memory.max")
+    if limit is None:
+        limit = _read_limit_bytes(Path(root) / "memory.limit_in_bytes")
+    if used is None and limit is None:
+        return None, None
+    return (limit // 1048576 if limit is not None else None,
+            used // 1048576 if used is not None else None)
+
+
+def cpu_quota(root=None):
+    """返回 cgroup 配额折算的有效 CPU 核数，不受限或读不到返回 None。
+
+    优先读 cgroup v2（cpu.max 的 "quota period"），再读 v1
+    （cpu.cfs_quota_us / cpu.cfs_period_us）。
+    """
+    root = Path(CGROUP_ROOT if root is None else root)
+    try:
+        parts = Path(root, "cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(parts) == 2 and parts[0] != "max":
+            return int(parts[0]) / int(parts[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    quota = _read_int(Path(root) / "cpu.cfs_quota_us")
+    period = _read_int(Path(root) / "cpu.cfs_period_us")
+    if quota is not None and quota > 0 and period:
+        return quota / period
+    return None
+
+
 def memory_mb():
     try:
         if os.name == "nt":
@@ -60,7 +128,10 @@ def memory_mb():
 def devices(fingerprint):
     from .system_metrics import sample
     utilization, used = sample()
-    result = [{"uuid": fingerprint, "kind": "cpu", "name": platform.processor() or "CPU", "memory_mb": memory_mb(), "utilization": utilization, "used_memory_mb": used, "driver": None}]
+    limit_mb, _ = cgroup_memory()
+    result = [{"uuid": fingerprint, "kind": "cpu", "name": platform.processor() or "CPU", "memory_mb": memory_mb(),
+               # memory_mb 是宿主机总量，memory_limit_mb 是容器配额（不受限为 None）。
+               "memory_limit_mb": limit_mb, "utilization": utilization, "used_memory_mb": used, "driver": None}]
     errors = []
     executable = shutil.which("nvidia-smi")
     if not executable:
@@ -88,5 +159,7 @@ def full_probe(fingerprint, training_python, bundle):
         runtime = json.loads(process.stdout.strip().splitlines()[-1])
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         runtime = {"error": "training_python_unavailable"}
+    limit_mb, used_mb = cgroup_memory()
     return {"hostname": platform.node() or "worker", "platform": platform.platform(), "cpu_count": os.cpu_count() or 1,
-            "memory_mb": memory_mb(), "runtime": runtime, "devices": hardware, "errors": errors}
+            "cpu_quota": cpu_quota(), "memory_mb": memory_mb(), "memory_limit_mb": limit_mb, "memory_used_mb": used_mb,
+            "runtime": runtime, "devices": hardware, "errors": errors}

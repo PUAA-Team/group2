@@ -9,13 +9,15 @@ server {
 
     # 安全响应头（与 nginx-https.conf.template 保持同步；HSTS 仅 HTTPS）：
     # nosniff 防 MIME 嗅探；DENY 禁止一切 framing；Referrer-Policy 默认；
-    # CSP 只放行同源脚本/连接与同源样式。前端 JS 模板里有少量 style="..."
-    # 行内样式（如图表图例），故 style-src 保留 'unsafe-inline'；
-    # 后续把这几处行内样式迁到 CSS 类后可收紧，见 stage20b-1 验收文档。
+    # CSP 只放行同源脚本/连接与同源样式。stage23-1 已把 live/ 全部行内样式迁走
+    # （进度条宽度改 data-progress + 渲染后 CSSOM 赋值，图表图例颜色改
+    # data-palette/data-line 的 CSS 规则，见 stage23-1 验收文档），
+    # 故 style-src 不再需要 'unsafe-inline'；状态提示条的定位经 JS 设置
+    # style 属性，不受 style-src 限制。
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-Frame-Options "DENY" always;
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
-    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
 
     location / {
         proxy_pass http://api:8000;

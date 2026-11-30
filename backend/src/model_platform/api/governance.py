@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from ..compute_models import ComputeDevice
 from ..errors import Problem, response
-from ..governance_schemas import ArchiveInput, BudgetInput, DevicePolicyInput, ReconcileInput
+from ..governance_schemas import ArchiveInput, BudgetInput, DevicePolicyInput, ReconcileInput, StorageReconcileInput
 from ..models import Dataset, Membership, ModelAsset, User, UserGroup
 from ..permissions import require_admin, require_workspace_admin, workspace_access
 from ..services.asset_lifecycle import set_archive
@@ -22,6 +22,7 @@ from ..services.compute import get_visible_node
 from ..services.execution_reviews import reconcile, review_view
 from ..services.monitoring import history
 from ..services.resource_policies import device_policy, save_device_policy
+from ..services.storage_reconciliation import reconcile_workspace_storage
 from .deps import Actor, Db
 
 router = APIRouter(prefix='/api/v1', tags=['资源治理与归档'])
@@ -164,3 +165,15 @@ def execution_review(execution_id: str, request: Request, actor: Actor, db: Db):
 def execution_reconcile(execution_id: str, payload: ReconcileInput, request: Request, actor: Actor, db: Db):
     require_admin(db, actor, 'resources.manage')
     return response(request, reconcile(db, actor, execution_id, payload, request.app.state.settings))
+
+
+@router.post('/admin/workspaces/{workspace_id}/storage/reconcile')
+def storage_reconcile(workspace_id: str, payload: StorageReconcileInput, request: Request, actor: Actor, db: Db):
+    # 阶段 24-1：空间存储对账清理。默认 dry_run=true 只预览；显式
+    # dry_run=false 时删除孤儿文件并记审计；缺失记账只报告不删行。
+    # 阶段 28-4：预览按 limit/offset 分页（默认每页 100），清理按批次
+    # 只删前 limit 个孤儿并返回剩余数。
+    require_admin(db, actor, 'resources.manage')
+    return response(request, reconcile_workspace_storage(
+        db, request.app.state.settings, actor, workspace_id, dry_run=payload.dry_run,
+        limit=payload.limit, offset=payload.offset))

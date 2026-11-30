@@ -2,7 +2,7 @@ from fastapi import APIRouter, Request, Response
 from typing import Literal
 from sqlalchemy import delete, func, select, update
 
-from ..database import new_id
+from ..database import aware, new_id, utcnow
 from ..errors import Problem, response
 from ..models import SessionToken, User, UserGroup
 from ..outputs import Envelope, GroupOut, PageEnvelope, UserOut
@@ -31,6 +31,17 @@ def list_users(request: Request, actor: Actor, db: Db, page: Page = 1, page_size
         query = query.where(User.active.is_(user_status == "active"))
     items, pagination = page_data(db, search_query(query, q, User.account, User.display_name), page, page_size)
     return response(request, items, pagination=pagination)
+
+
+@router.get("/users/{user_id}", response_model=Envelope[UserOut])
+def get_user(user_id: str, request: Request, actor: Actor, db: Db):
+    # 会话页用户筛选下拉（stage 27-2）：只按输入取第一页用户时，仍需
+    # 回显已选中的用户；单查一条不走分页。
+    require_admin(db, actor, "users.manage")
+    user = db.get(User, user_id)
+    if user is None:
+        raise Problem(404, "NOT_FOUND", "用户不存在")
+    return response(request, serialize(user))
 
 
 @router.post("/users", status_code=201, response_model=Envelope[UserOut])
@@ -73,6 +84,65 @@ def patch_user(user_id: str, payload: UserPatch, request: Request, output: Respo
     commit(db)
     output.headers["ETag"] = f'"{user.revision}"'
     return response(request, serialize(user))
+
+
+@router.get("/sessions")
+def list_sessions(request: Request, actor: Actor, db: Db, page: Page = 1, page_size: PageSize = 20,
+                  q: Search = "", user_id: str | None = None):
+    """管理员查看全部在线会话（stage 24-4 会话管理面，25-2 补筛选与搜索）。
+
+    只列未过期会话：用户、登录时间、最后活跃时间、过期时间、客户端标识
+    （登录 IP 与 User-Agent）与是否当前会话；按最后活跃时间倒序。
+    支持按用户筛选（user_id 精确匹配）与按账号/姓名搜索（q，关联用户表
+    左连接匹配，未关联到用户的会话只按 user_id 兜底展示）。
+    """
+    require_admin(db, actor, "users.manage")
+    now = utcnow()
+    base = select(SessionToken).outerjoin(User, User.id == SessionToken.user_id).where(SessionToken.expires_at > now)
+    if user_id:
+        base = base.where(SessionToken.user_id == user_id)
+    base = search_query(base, q, User.account, User.display_name)
+    total = db.scalar(select(func.count()).select_from(base.subquery()))
+    rows = db.scalars(
+        base.order_by(SessionToken.last_active_at.desc().nulls_last(),
+                      SessionToken.created_at.desc(), SessionToken.id.desc())
+        .offset((page - 1) * page_size).limit(page_size)
+    ).all()
+    users = {user.id: user for user in db.scalars(
+        select(User).where(User.id.in_({row.user_id for row in rows}))).all()} if rows else {}
+    current_id = request.state.session_id
+    items = [{
+        "id": row.id,
+        "user_id": row.user_id,
+        "user_account": users[row.user_id].account if row.user_id in users else row.user_id,
+        "user_display_name": users[row.user_id].display_name if row.user_id in users else row.user_id,
+        "created_at": aware(row.created_at).isoformat(),
+        "last_active_at": aware(row.last_active_at).isoformat() if row.last_active_at else None,
+        "expires_at": aware(row.expires_at).isoformat(),
+        "client_ip": row.client_ip,
+        "client_agent": row.client_agent,
+        "current": row.id == current_id,
+    } for row in rows]
+    return response(request, items, pagination={"page": page, "page_size": page_size, "total": total})
+
+
+@router.delete("/sessions/{session_id}")
+def revoke_session(request: Request, actor: Actor, db: Db, session_id: str):
+    """管理员踢出指定会话（stage 24-4 会话管理面）。
+
+    删除会话行后该会话下一次请求即 401，立即失效；不能踢出自己的当前
+    会话（否则会把自己登出且失去操作上下文），踢自己请走个人会话页。
+    """
+    require_admin(db, actor, "users.manage")
+    if session_id == request.state.session_id:
+        raise Problem(409, "CANNOT_REVOKE_CURRENT_SESSION", "不能踢出当前会话")
+    row = db.get(SessionToken, session_id)
+    if row is None:
+        raise Problem(404, "NOT_FOUND", "会话不存在")
+    db.delete(row)
+    audit(db, actor, "auth.session.admin_revoke", session_id)
+    commit(db)
+    return response(request, {"revoked": True})
 
 
 @router.get("/groups", response_model=PageEnvelope[GroupOut])

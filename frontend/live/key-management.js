@@ -1,4 +1,4 @@
-import { badge, btn, can, date, e, fieldsInfo, input, link, options, pageHeader, raw, table } from './components.js?v=stage20a-2';
+import { badge, btn, can, date, e, fieldsInfo, input, link, options, pageHeader, raw, table } from './components.js?v=stage29-1';
 
 const localDate = value => { const item = new Date(value); return new Date(item.getTime() - item.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
 
@@ -14,18 +14,28 @@ export function keyExample(ctx, key) {
 
 export function renderKeys(ctx) {
   const write = can(ctx, 'services.write');
+  const keys = ctx.data.data || [];
+  const expired = key => !key.revoked_at && new Date(key.expires_at) <= new Date();
+  const stats = [["密钥总数", keys.length], ["启用中", keys.filter(key => !key.revoked_at && !expired(key)).length],
+    ["已过期", keys.filter(key => expired(key)).length], ["已撤销", keys.filter(key => key.revoked_at).length]];
+  const filtered = ["key_service", "key_status"].some(key => ctx.params?.get(key));
   const filters = `<select class="select filter-select" data-query-filter="key_service" aria-label="关联服务">${options([['', '全部服务'], ...(ctx.data.services || []).map(row => [row.id, row.name])], ctx.params?.get('key_service') || '')}</select>` +
     `<select class="select filter-select" data-query-filter="key_status" aria-label="密钥状态">${options([['', '全部状态'], ['active', '启用'], ['expired', '已过期'], ['revoked', '已撤销']], ctx.params?.get('key_status') || '')}</select>`;
   const generated = ctx.generatedKey ? `<div class="notice"><label for="one-time-key">新密钥（仅显示本次）</label><div class="heading-actions"><input id="one-time-key" class="input" readonly value="${e(ctx.generatedKey)}"/>${btn('复制', 'workflow-copy-key')}${btn('关闭', 'workflow-hide-key')}</div></div>` : '';
-  const rows = (ctx.data.data || []).map(key => [key.name, key.masked_identifier || '••••' + key.id.slice(-8),
-    raw(link(ctx.data.services?.find(service => service.id === key.job_id)?.name || key.job_id, '/runs/' + key.job_id)),
-    raw(badge(key.revoked_at ? '停用' : new Date(key.expires_at) <= new Date() ? '已过期' : '启用')),
-    key.recorded_calls ?? '—', date(key.last_called_at), date(key.expires_at),
-    raw(`<div class="live-row-actions">${btn('接入示例', 'keys-example', key.id)}${write && !key.revoked_at ? btn('有效期', 'keys-expiry', key.id) +
-      btn('轮换', 'workflow-rotate-key', key.id, 'secondary', new Date(key.expires_at) <= new Date()) + btn('撤销', 'workflow-revoke-key', key.id) : ''}</div>`) ]);
+  const rows = keys.map(key => {
+    const identifier = key.masked_identifier || '••••' + key.id.slice(-8);
+    const service = ctx.data.services?.find(row => row.id === key.job_id);
+    return [key.name, raw(`<span class="live-source" title="${e(identifier)}">${e(identifier)}</span>`),
+      service ? raw(link(service.name, '/runs/' + key.job_id)) : raw(`<span class="live-source" title="${e(key.job_id)}">${e(key.job_id)}</span>`),
+      raw(badge(key.revoked_at ? '停用' : expired(key) ? '已过期' : '启用')),
+      key.recorded_calls ?? '—', date(key.last_called_at), date(key.expires_at),
+      raw(`<div class="live-row-actions">${btn('接入示例', 'keys-example', key.id)}${write && !key.revoked_at ? btn('有效期', 'keys-expiry', key.id) +
+        btn('轮换', 'workflow-rotate-key', key.id, 'secondary', expired(key)) + btn('撤销', 'workflow-revoke-key', key.id) : ''}</div>`) ];
+  });
   return pageHeader('API KEY管理', '', write ? btn('创建密钥', 'modal', 'key-new', 'primary') : '') + generated +
+    `<section class="live-stat-strip">${stats.map(([label, value]) => `<div><span>${label}</span><strong>${value}</strong></div>`).join('')}</section>` +
     `<div class="toolbar"><div class="heading-actions">${filters}</div>${btn('刷新', 'refresh')}</div>` +
-    table(['名称', '标识', '服务', '状态', '已记录调用', '最近调用', '到期时间', '操作'], rows);
+    table(['名称', '标识', '服务', '状态', '已记录调用', '最近调用', '到期时间', '操作'], rows, filtered ? '没有符合筛选条件的密钥' : '暂无 API 密钥');
 }
 
 export function keyDialog(modal) {

@@ -34,6 +34,15 @@ test("邀请注册需要邀请码，不接受从界面选择管理员", () => {
   assert.ok(!renderAuth({ initialized: true, registration: true, invitations_enabled: false }).includes('data-form="register"'));
 });
 
+test("统计面板资源汇总显示 GPU 预留时长（含运行中执行）", () => {
+  const ctx = context("/admin/stats");
+  ctx.data = { counts: { users: 1, datasets: 0, models: 0, jobs: 1, active: 1, failed: 0 }, trend: [], states: { running: 1 }, resources: { storage_bytes: 0, gpu_reserved_seconds: 3600, confirmed_assistant_requests: 0, reported_assistant_tokens: null }, failure_stages: {}, workspaces: [{ id: "w1", name: "空间甲", jobs: 1 }] };
+  const page = renderManagement(ctx);
+  assert.ok(page.includes("GPU 预留时长"));
+  assert.ok(page.includes("1.000 小时"));
+  assert.ok(!page.includes("已结束 GPU 预留"));
+});
+
 test("密码确认失败不发送请求，读取有效权限的弹窗没有保存操作", async () => {
   const form = new FormData(); form.set("password", "new-password-2026"); form.set("confirm", "mismatch");
   let sent = false; await assert.rejects(saveAdministration({ async request() { sent = true; } }, { kind: "password-own", item: {} }, form, context("/space")));

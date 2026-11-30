@@ -10,7 +10,8 @@ ACTIONS = {'create_dataset': 'datasets.create', 'upload_version': 'dataset_versi
     'new_job': 'jobs.create', 'submit': 'jobs.submit', 'edit_job': 'jobs.update',
     'update_policy': 'resources.device_policy.update', 'update_budget': 'groups.budget.update',
     'archive_dataset': 'datasets.archive', 'archive_model': 'models.archive',
-    'execution_reconcile': 'resources.execution.reconcile'}
+    'execution_reconcile': 'resources.execution.reconcile',
+    'sweep_invitations': 'invitations.sweep_failed'}
 
 
 def record_failure(request, code):

@@ -88,4 +88,4 @@ def statistics(db, actor, space=None, filters=None):
     spaces = [{"id": item.id, "name": item.name, "jobs": distribution[item.id]} for item in db.scalars(select(Workspace).where(Workspace.id == space) if space else select(Workspace))]
     failures = Counter(job.result.get('failure_stage') if isinstance(job.result.get('failure_stage'), str) else 'unreported' for job in jobs if job.status == 'failed')
     return {"counts": counts, "states": dict(states), "trend": list(trend.values()), "workspaces": spaces, "timezone": "Asia/Shanghai",
-        'resources': resource_totals(db, actions, space, kinds), 'failure_stages': dict(failures)}
+        'resources': resource_totals(db, actions, space, kinds, filters), 'failure_stages': dict(failures)}

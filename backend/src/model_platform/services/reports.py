@@ -10,7 +10,8 @@ from .administration_queries import global_catalog
 from .common import audit, commit
 from .jobs import get_job
 
-MAX_AUDIT_ROWS = 10000
+# 审计导出按页流式输出，每页只取固定行数，不再全量加载后截断，也不设条数上限。
+AUDIT_EXPORT_PAGE_SIZE = 1000
 METRICS = ('accuracy', 'macro_f1', 'loss', 'validation_loss', 'perplexity', 'samples', 'response_tokens')
 
 
@@ -22,22 +23,32 @@ def safe_cell(value):
     return value
 
 
-def csv_bytes(rows):
+def csv_bytes(rows, bom=True):
     output = io.StringIO(newline='')
     writer = csv.writer(output, quoting=csv.QUOTE_ALL)
     writer.writerows([[safe_cell(value) for value in row] for row in rows])
-    return output.getvalue().encode('utf-8-sig')
+    return output.getvalue().encode('utf-8-sig' if bom else 'utf-8')
 
 
-def audit_csv(db, actor, q, space, status, filters):
-    rows, pagination = global_catalog(db, 'audit', q, space, status, None, 1, MAX_AUDIT_ROWS + 1, [], filters)
-    if pagination['total'] > MAX_AUDIT_ROWS:
-        raise Problem(422, 'EXPORT_TOO_LARGE', '导出超过10000条，请缩小筛选范围')
+def audit_csv_stream(db, actor, q, space, status, filters):
+    """按页流式导出审计 CSV：先吐带 BOM 的表头，再逐页取数、逐页编码输出。
+
+    不再全量查询后截断，条数超过旧上限也不再 422；导出本身的 audit.export
+    在全部数据页输出完成后再记，避免把本次导出事件也导进文件里。
+    """
     header = ['时间', '操作', '操作者', '工作空间', '目标', '结果', '错误码', '请求编号']
     columns = ('created_at', 'action', 'actor_name', 'workspace_name', 'target_id', 'result', 'error_code', 'request_id')
-    content = csv_bytes([header, *[[row.get(key) for key in columns] for row in rows]])
+    yield csv_bytes([header])
+    page = 1
+    while True:
+        rows, pagination = global_catalog(db, 'audit', q, space, status, None, page, AUDIT_EXPORT_PAGE_SIZE, [], filters)
+        if not rows:
+            break
+        yield csv_bytes([[row.get(key) for key in columns] for row in rows], bom=False)
+        if page * AUDIT_EXPORT_PAGE_SIZE >= pagination['total']:
+            break
+        page += 1
     audit(db, actor, 'audit.export', 'audit', space or None); commit(db)
-    return content
 
 
 def classification_metrics(labels, matrix):

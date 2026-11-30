@@ -16,6 +16,19 @@ def test_overview_uses_whole_workspace_and_keeps_empty_counts(admin, workspace):
     assert admin.get(base + "/overview").json()["data"]["counts"]["projects"] == 1
 
 
+def test_overview_recent_jobs_include_execution_times(app, admin, workspace):
+    # 22-2：工作台最近训练表耗时列用，job_summary 须带出执行起止时间（无执行时为 None）。
+    base, payload = prepare(app, admin, workspace)
+    created = admin.post(base + "/jobs", json=payload)
+    assert created.status_code == 201, created.text
+    data = admin.get(base + "/overview").json()["data"]
+    assert len(data["recent_jobs"]) == 1
+    job = data["recent_jobs"][0]
+    assert job["id"] == created.json()["data"]["id"]
+    assert "started_at" in job and "finished_at" in job
+    assert job["started_at"] is None and job["finished_at"] is None
+
+
 def test_catalog_classification_pagination_and_unversioned_assets(admin, workspace):
     base = f"/api/v1/workspaces/{workspace}"
     for index, source in enumerate(["builtin://text-linear-v1", "team/pretrained", "artifact://sample-job"]):
@@ -79,6 +92,21 @@ def test_jobs_filters_and_project_summary_match_records(app, admin, workspace):
     summary = admin.get(base + "/project-catalog").json()["data"][0]
     assert summary["job_count"] == 2 and summary["active_count"] == 1 and summary["best_accuracy"] is None
     assert admin.get(base + "/jobs?status=unknown").status_code == 422
+
+
+def test_jobs_list_project_and_sort_filters(app, admin, workspace):
+    # 22-5：训练列表新增项目/排序筛选，后端 /jobs 已支持 project_id 与 sort 参数。
+    base, payload = prepare(app, admin, workspace)
+    project = admin.post(base + "/projects", json={"name": "真实实验"}).json()["data"]
+    payload["project_id"] = project["id"]
+    first = submit(admin, base, payload)
+    second = admin.post(base + "/jobs", json={**payload, "name": "尚未提交", "project_id": None}).json()["data"]
+    scoped = admin.get(base + f"/jobs?project_id={project['id']}").json()
+    assert scoped["pagination"]["total"] == 1 and scoped["data"][0]["id"] == first["id"]
+    assert admin.get(base + "/jobs?project_id=prj_missing").json()["pagination"]["total"] == 0
+    assert admin.get(base + "/jobs?sort=oldest").json()["pagination"]["total"] == 2
+    assert admin.get(base + "/jobs?sort=wrong").status_code == 422
+    assert second["project_id"] is None
 
 
 def test_log_download_preserves_sequence_and_requires_workspace_access(app, admin, workspace):

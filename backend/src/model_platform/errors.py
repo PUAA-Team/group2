@@ -10,10 +10,14 @@ class Problem(Exception):
         self.details = details or []
 
 
-def response(request: Request, data, *, pagination=None):
+def response(request: Request, data, *, pagination=None, extra=None):
     result = {"data": data, "request_id": request.state.request_id}
     if pagination is not None:
         result["pagination"] = pagination
+    if extra:
+        # 29-1：顶层附加字段（如邀请列表回显当前生效的 grace_days），
+        # data 形状不变，不破坏已有调用方。
+        result.update(extra)
     return result
 
 

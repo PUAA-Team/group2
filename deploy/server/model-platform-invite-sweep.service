@@ -1,0 +1,14 @@
+[Unit]
+Description=Sweep expired model platform invitations
+Requires=docker.service
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+User=root
+# 在运行中的 api 容器内执行清理（与备份脚本 compose exec -T 的做法一致）；
+# api 未运行时本次执行失败并由 systemd 记录，需先恢复 api 服务。
+# 26-3：清理默认保留 7 天宽限期（--grace-days 未传时生效），过期超过宽限期才删；
+# 清理失败时 CLI 记一条 invitations.sweep_failed 失败审计并以非零码退出。
+ExecStart=/usr/bin/docker compose --env-file /srv/model-platform/current/deploy/server/.env -f /srv/model-platform/current/deploy/server/compose.yaml exec -T api python -B -m model_platform.cli sweep-expired-invites
+TimeoutStartSec=600

@@ -46,6 +46,8 @@ def add_event(db, node, execution_id, payload):
     if payload.type == "started" and job.status == "preparing":
         job.status = "running"
         job.revision += 1
+        if execution.started_at is None:
+            execution.started_at = utcnow()
     elif payload.type == "ready" and job.status in {"preparing", "running"}:
         job.status = "ready"
         job.revision += 1

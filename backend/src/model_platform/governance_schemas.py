@@ -41,3 +41,13 @@ class ReconcileInput(Input):
     process_exit_confirmed: Literal[True]
     reason: str = Field(min_length=5, max_length=1000)
     outcome: Literal["failed", "stopped"]
+
+
+class StorageReconcileInput(Input):
+    # 默认干跑：只预览孤儿文件，不删文件、不记审计；显式 dry_run=false 才清理。
+    dry_run: bool = True
+    # 孤儿列表分页（stage 28-4）：预览按 limit/offset 取页，默认每页 100；
+    # 清理时只删排序后前 limit 个孤儿，offset 不参与清理，分批清理靠
+    # 重复调用推进（每次都从剩余孤儿的头部取下一批）。
+    limit: int = Field(default=100, ge=1, le=1000)
+    offset: int = Field(default=0, ge=0)

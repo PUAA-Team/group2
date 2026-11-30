@@ -52,6 +52,7 @@ class Execution(Timestamp, Base):
     status: Mapped[str] = mapped_column(String(24), default="assigned")
     event_seq: Mapped[int] = mapped_column(Integer, default=0)
     lease_until: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finish_digest: Mapped[str | None] = mapped_column(String(64))
     group_id: Mapped[str | None] = mapped_column(String(40), index=True)

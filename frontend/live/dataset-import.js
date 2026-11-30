@@ -1,4 +1,4 @@
-import { badge, btn, can, card, e, fieldsInfo, input, options, pageHeader, raw, select, STATUS, table, tag, TASKS, workspaceRequired } from "./components.js?v=stage20a-2";
+import { badge, btn, can, card, e, fieldsInfo, input, options, pageHeader, raw, select, STATUS, table, tag, TASKS, workspaceRequired } from "./components.js?v=stage29-1";
 
 const formats = { text_classification: ["CSV", ".csv", "text,label\n示例文本,类别A"], image_classification: ["ZIP", ".zip", "labels.csv\nfilename,label\nimages/sample.png,类别A"], llm_sft: ["JSONL", ".jsonl", '{"instruction":"任务指令","input":"输入内容","output":"预期输出"}'] };
 
@@ -19,10 +19,14 @@ export function renderDatasetImport(ctx) {
   const preview = draft.preview;
   const mapping = mappingFields(draft);
   const keys = Object.keys(preview?.samples[0] || {});
-  return `<div class="breadcrumb"><a href="#/datasets">数据集</a><span>/</span><span>导入数据集</span></div>` + pageHeader(draft.datasetId ? "导入数据版本" : "导入数据集") +
-    `<form data-form="dataset-import"><div class="notice notice-danger" data-import-error role="alert" ${draft.error ? "" : "hidden"}>${e(draft.error || "")}</div><div class="console-import-layout"><div class="stack">${card(`<div class="card-header"><h2>基本信息</h2></div><div class="stack">${input("数据集名称", "name", draft.name, `required maxlength="100" ${draft.datasetId ? "readonly" : ""}`)}${select("任务类型", "task_type", options(Object.entries(TASKS), draft.task_type), `data-import-task ${draft.datasetId ? "disabled" : ""}`)}</div>`)}${card(`<div class="card-header"><h2>上传文件</h2>${tag(format)}</div><label class="console-upload-zone"><strong>${draft.file ? e(draft.file.name) : "选择数据文件"}</strong><input class="input live-file" type="file" name="file" accept="${accept}" data-import-file aria-label="选择数据文件" /></label>${draft.file ? fieldsInfo([["文件大小", `${(draft.file.size / 1024).toFixed(1)} KiB`]]) : ""}<div class="heading-actions">${btn("校验并预览", "import-preview", "", "secondary", !draft.file)}</div>`)}</div><aside class="stack">${card(`<div class="card-header"><h2>格式模板</h2>${btn("下载模板", "template", draft.task_type)}</div><pre class="template-preview">${e(template)}</pre>`)}${preview ? card(`<div class="card-header"><h2>校验结果</h2>${badge(STATUS[preview.status] || preview.status)}</div>${fieldsInfo([["样本数", e(preview.sample_count)], ["格式", tag(preview.format.toUpperCase())], ["SHA256", `<span class="live-break">${e(preview.sha256)}</span>`]])}`) : ""}</aside></div>` +
+  // 导入步骤由草稿状态推导：选文件 → 识别字段 → 校验预览，名称与任务类型随基本信息一步完成。
+  const step = preview ? 3 : draft.inspection ? 2 : draft.file ? 1 : 0;
+  const steps = ["基本信息", "上传文件", "字段映射", "样本预览"];
+  const stepper = `<ol class="console-stepper">${steps.map((name, index) => `<li class="${index === step ? "active" : index < step ? "complete" : ""}" ${index === step ? 'aria-current="step"' : ""}><span>${index < step ? "✓" : index + 1}</span><strong>${name}</strong></li>`).join("")}</ol>`;
+  return `<div class="breadcrumb"><a href="#/datasets">数据集</a><span>/</span><span>导入数据集</span></div>` + pageHeader(draft.datasetId ? "导入数据版本" : "导入数据集") + stepper +
+    `<form data-form="dataset-import"><div class="notice notice-danger" data-import-error role="alert" ${draft.error ? "" : "hidden"}>${e(draft.error || "")}</div><div class="console-import-layout"><div class="stack">${card(`<div class="card-header"><h2>基本信息</h2></div><div class="stack">${input("数据集名称", "name", draft.name, `required maxlength="100" ${draft.datasetId ? "readonly" : ""}`)}${select("任务类型", "task_type", options(Object.entries(TASKS), draft.task_type), `data-import-task ${draft.datasetId ? "disabled" : ""}`)}</div>`)}${card(`<div class="card-header"><h2>上传文件</h2>${tag(format)}</div><label class="console-upload-zone"><strong title="${e(draft.file?.name || "")}">${draft.file ? e(draft.file.name) : "选择数据文件"}</strong><input class="input live-file" type="file" name="file" accept="${accept}" data-import-file aria-label="选择数据文件" /></label>${draft.file ? fieldsInfo([["文件大小", `${(draft.file.size / 1024).toFixed(1)} KiB`]]) : ""}<div class="heading-actions">${btn("校验并预览", "import-preview", "", "secondary", !draft.file)}</div>`)}</div><aside class="stack">${card(`<div class="card-header"><h2>格式模板</h2>${btn("下载模板", "template", draft.task_type)}</div><pre class="template-preview">${e(template)}</pre>`)}${preview ? card(`<div class="card-header"><h2>校验结果</h2>${badge(STATUS[preview.status] || preview.status)}</div><div class="live-stat-strip"><div><span>样本数</span><strong>${e(preview.sample_count)}</strong></div><div><span>格式</span><strong>${e(preview.format.toUpperCase())}</strong></div><div><span>预览条数</span><strong>${preview.samples.length}</strong></div></div>${fieldsInfo([["SHA256", `<span class="live-break">${e(preview.sha256)}</span>`]])}`) : ""}</aside></div>` +
     `<div class="heading-actions">${btn('字段映射', 'import-inspect', '', 'secondary', !draft.file)}</div>${mapping}` +
-    (preview ? `<div class="section-heading"><h2>样本预览</h2>${tag(`前 ${preview.samples.length} 条`)}</div>${table(keys, preview.samples.map(row => keys.map(key => raw(`<div class="live-sample">${e(row[key])}</div>`))))}` : "") +
+    (preview ? `<div class="section-heading"><h2>样本预览</h2>${tag(`前 ${preview.samples.length} 条`)}</div>${table(keys, preview.samples.map(row => keys.map(key => raw(`<div class="live-sample" title="${e(row[key] ?? "")}">${e(row[key])}</div>`))))}` : "") +
     `<div class="console-wizard-footer"><a class="btn btn-secondary" href="#/datasets">取消</a><button class="btn btn-primary" type="submit">导入并创建版本</button></div></form>`;
 }
 
@@ -30,7 +34,8 @@ function mappingFields(draft) {
   if (!draft.inspection) return '';
   const labels = { text: '文本', label: '标签', filename: '图片路径', instruction: '指令', input: '输入', output: '输出' };
   const ignored = draft.inspection.columns.filter(column => !Object.values(draft.columnMapping || {}).includes(column));
-  return `<div class="section-heading"><h2>字段映射</h2></div><div class="live-field-grid">${draft.inspection.targets.map(target =>
+  const mapped = draft.inspection.targets.filter(target => draft.columnMapping?.[target.name]).length;
+  return `<div class="section-heading"><h2>字段映射</h2><div class="heading-actions">${tag(`已映射 ${mapped}/${draft.inspection.targets.length}`)}</div></div><div class="live-field-grid">${draft.inspection.targets.map(target =>
     select(labels[target.name], 'column_' + target.name, options([['', target.required ? '请选择原字段' : '不提供'], ...draft.inspection.columns.map(name => [name, name])], draft.columnMapping?.[target.name] || ''), `data-import-column="${target.name}" ${target.required ? 'required' : ''}`)).join('')}</div>` +
     (ignored.length ? `<div class="heading-actions">${tag('未导入字段')}${ignored.map(tag).join('')}</div>` : '');
 }

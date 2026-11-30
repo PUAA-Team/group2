@@ -1,0 +1,52 @@
+# 后端全量测试跑在真实 PostgreSQL 17 上（dev-plan 20B-2）。
+#
+# SQLite 测不出 PostgreSQL 才有的问题：行锁竞争（test_concurrency.py 的
+# 并发停用管理员）、部分唯一索引（compute_models 的 postgresql_where）、
+# Alembic 迁移在 PostgreSQL 上的升降级。SQLite 仍是本地默认，两个后端
+# 都要在 CI 里跑通。
+name: Backend PostgreSQL Tests
+
+on:
+  push:
+    branches:
+      - "lx/*"
+      - main
+  workflow_dispatch:
+
+jobs:
+  pytest-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: model_platform
+          POSTGRES_PASSWORD: model_platform_test
+          POSTGRES_DB: model_platform_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      MT_DATABASE_URL: postgresql+psycopg://model_platform:model_platform_test@localhost:5432/model_platform_test
+      MT_RUNTIME_DIR: ${{ runner.temp }}/mt-backend-pg
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install backend dependencies
+        run: python -m pip install -r backend/requirements.txt
+
+      - name: Run backend tests on PostgreSQL 17
+        working-directory: backend
+        run: python -m pytest -q

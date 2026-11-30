@@ -1,4 +1,4 @@
-import { badge, btn, can, date, description, e, fieldsInfo, input, link, pageHeader, raw, table } from './components.js?v=stage20a-2';
+import { badge, btn, can, date, description, e, fieldsInfo, input, link, pageHeader, raw, table } from './components.js?v=stage29-1';
 
 export function renderProjectDetail(ctx) {
   const item = ctx.data.project, write = can(ctx, 'training.write');
@@ -9,7 +9,7 @@ export function renderProjectDetail(ctx) {
       ['活跃任务', e(item.active_count)], ['最高准确率', item.best_accuracy == null ? '—' : `${(item.best_accuracy * 100).toFixed(1)}%`], ['创建时间', date(item.created_at)]]) +
     `<div class="section-heading"><h2>最近实验</h2>${link('全部实验', '/runs?project=' + item.id)}</div>` +
     table(['训练任务', '模型', '状态', '创建时间'], (item.recent_jobs || []).map(job => [raw(link(job.name, '/runs/' + job.id)), job.model_name || '—',
-      raw(badge(({ draft: '草稿', queued: '排队中', preparing: '准备中', running: '运行中', succeeded: '已完成', stopped: '已停止', failed: '失败', cancelled: '已取消', stopping: '停止中' })[job.status] || job.status)), date(job.created_at)]));
+      raw(badge(({ draft: '草稿', queued: '排队中', preparing: '准备中', running: '运行中', succeeded: '已完成', stopped: '已停止', failed: '失败', cancelled: '已取消', stopping: '停止中' })[job.status] || job.status)), date(job.created_at)]), '暂无训练任务');
 }
 
 export function projectDialog(modal) {
@@ -17,7 +17,7 @@ export function projectDialog(modal) {
   if (['project-new', 'project-edit'].includes(modal.kind)) return { title: modal.kind === 'project-new' ? '新建项目' : '修改项目资料',
     fields: input('项目名称', 'name', item.name || '', 'required maxlength="100"') + description(item.description || '') };
   if (modal.kind === 'project-archive') return { title: item.archived ? '恢复项目' : '归档项目', submit: '确认', fields: `<div>${e(item.name)}</div>` };
-  if (modal.kind === 'project-delete') return { title: '彻底删除项目', submit: '确认删除', fields: `<div class="notice">将永久删除已归档项目「${e(item.name)}」，且不可恢复。</div>` };
+  if (modal.kind === 'project-delete') return { title: '彻底删除项目', submit: '确认删除', fields: `<div class="notice">将永久删除已归档项目「${e(item.name)}」，且不可恢复。${item.job_count ? `该项目仍有 ${item.job_count} 个任务记录，删除将被拒绝，请先清理任务。` : ''}</div><label class="check-item"><input type="checkbox" name="confirm_delete" required/>我已知晓：删除后项目不可恢复</label>` };
   return null;
 }
 
@@ -30,6 +30,7 @@ export async function saveProject(api, modal, form) {
   if (!['project-new', 'project-edit', 'project-archive', 'project-delete'].includes(modal.kind)) return null;
   const item = modal.item || {}, base = `/workspaces/${modal.workspaceId}/projects`;
   if (modal.kind === 'project-delete') {
+    if (!form.has('confirm_delete')) throw new Error('请先勾选确认删除不可恢复');
     await api.request(`${base}/${item.id}`, { method: 'DELETE' });
     return { destination: '/projects' };
   }
