@@ -1,6 +1,6 @@
-import { badge, btn, can, card, date, dsMetaGrid, dsNodeCard, dsPageHeader, e, input, link, options, pager, progressBar, raw, sectionCard, select, table, tableBare, tag, toolbar } from "./components.js?v=stage59-3";
-import { historyHtml } from './governance.js?v=stage59-3';
-import { devicePurposes } from './labels.js?v=stage59-3';
+import { badge, btn, can, card, date, dsMetaGrid, dsNodeCard, dsPageHeader, e, input, link, options, pager, progressBar, raw, sectionCard, select, table, tableBare, tag, toolbar } from "./components.js?v=stage60-2";
+import { historyHtml } from './governance.js?v=stage60-2';
+import { devicePurposes } from './labels.js?v=stage60-2';
 
 export const isComputePage = path => ["/monitor", "/admin/resources"].includes(path);
 
@@ -151,6 +151,10 @@ function deviceCards(devices, node, ctx, manage) {
   return `<div class="device-cards">${devices.map(device => {
     const util = device.metrics?.utilization;
     const used = device.metrics?.used_memory_mb;
+    // 60-2：当前温度取该设备最新采样点的 temperature_c，与 57-4 历史
+    // 时间线同一来源（inventory 随心跳上报）；缺失为 null，不编造。
+    const temp = device.metrics?.temperature_c;
+    const tempValue = Number.isFinite(temp) ? temp : null;
     const memLabel = device.kind === "cuda" ? "显存" : "内存";
     const memPct = used != null && device.memory_mb ? Math.round(used / device.memory_mb * 100) : null;
     const canManage = (ctx.session.user.is_admin && manage) || (can(ctx, "members.manage") && node.workspace_id === ctx.workspace?.id);
@@ -164,6 +168,14 @@ function deviceCards(devices, node, ctx, manage) {
       (util == null ? "" : progressBar(Math.max(0, Math.min(100, util)))) +
       `<div class="device-card-meter"><span>${memLabel}</span><strong>${used != null ? `${used} / ${device.memory_mb} MiB` : `${device.memory_mb} MiB`}</strong></div>` +
       (memPct == null ? "" : progressBar(memPct)) +
+      // 60-2：设备卡片在利用率/显存用量之外增加当前温度一行。GPU 设备
+      // 缺失温度时显示“—”不编造；CPU 设备不报温度时不渲染该行。条形走
+      // progressBar、超 100°C 夹到顶格，数值与悬停仍按实值显示（与
+      // 57-4 历史时间线口径一致：数值一位小数 + °C）。
+      (device.kind === "cuda" || tempValue != null
+        ? `<div class="device-card-meter"><span>当前温度</span><strong${tempValue == null ? "" : ` title="${tempValue.toFixed(1)}°C"`}>${tempValue == null ? "—" : `${tempValue.toFixed(1)}°C`}</strong></div>` +
+          (tempValue == null ? "" : progressBar(tempValue))
+        : "") +
       (actions ? `<div class="device-card-foot live-row-actions">${actions}</div>` : "") + `</article>`;
   }).join("")}</div>`;
 }

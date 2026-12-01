@@ -103,6 +103,6 @@ test("详情页指标 tab：mock 已完成无事件走确定性曲线；真实�
   assert.ok(realHtml.includes("暂无指标") && !realHtml.includes("演示曲线"));
 });
 
-test("缓存版本：ASSET_VERSION 已 bump 到 stage59-3", () => {
-  assert.equal(ASSET_VERSION, "stage59-3");
+test("缓存版本：ASSET_VERSION 已 bump 到 stage60-2", () => {
+  assert.equal(ASSET_VERSION, "stage60-2");
 });

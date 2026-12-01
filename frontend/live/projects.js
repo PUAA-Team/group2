@@ -1,4 +1,4 @@
-import { badge, btn, can, date, description, dsMetaGrid, dsPageHeader, e, input, link, raw, sectionCard, table, tableBare } from './components.js?v=stage59-3';
+import { badge, btn, can, date, description, dsMetaGrid, dsPageHeader, e, input, link, raw, sectionCard, table, tableBare } from './components.js?v=stage60-2';
 
 export function renderProjectDetail(ctx) {
   const item = ctx.data.project, write = can(ctx, 'training.write');

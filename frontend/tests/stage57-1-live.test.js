@@ -66,6 +66,6 @@ test("训练列表可勾选两条作业进对比视图", () => {
   assert.ok(!/name="job_ids"[^>]*disabled/.test(html));
 });
 
-test("缓存版本：ASSET_VERSION 已 bump 到 stage59-3", () => {
-  assert.equal(ASSET_VERSION, "stage59-3");
+test("缓存版本：ASSET_VERSION 已 bump 到 stage60-2", () => {
+  assert.equal(ASSET_VERSION, "stage60-2");
 });

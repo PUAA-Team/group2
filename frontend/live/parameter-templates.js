@@ -1,5 +1,5 @@
-import { badge, btn, e, input, raw, table, tag, TASKS } from './components.js?v=stage59-3';
-import { captureDraft, ensureDraft, parameterFields } from './training-wizard.js?v=stage59-3';
+import { badge, btn, e, input, raw, table, tag, TASKS } from './components.js?v=stage60-2';
+import { captureDraft, ensureDraft, parameterFields } from './training-wizard.js?v=stage60-2';
 
 const common = ['epochs', 'batch_size', 'learning_rate', 'validation_ratio', 'seed'];
 export function templateConfig(values, task) {
