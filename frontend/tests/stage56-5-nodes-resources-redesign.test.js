@@ -173,6 +173,6 @@ test("资产详情：汇总条保留三列结构并走新卡片样式，元数�
   assert.ok(!html.includes(XSS) && html.includes("&lt;script&gt;"), "注入内容应转义");
 });
 
-test("缓存版本：ASSET_VERSION 已 bump 到 stage60-4", () => {
-  assert.equal(ASSET_VERSION, "stage60-4");
+test("缓存版本：ASSET_VERSION 已 bump 到 stage61-1", () => {
+  assert.equal(ASSET_VERSION, "stage61-1");
 });

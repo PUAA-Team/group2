@@ -128,5 +128,5 @@ test("渲染与键盘口径：查看全部入口走同一 command-palette-run �
   assert.ok(html.includes(`data-action="command-palette-run" data-id="/services?q=${encoded}"`), "服务查看全部入口应走同一执行动作并跳转服务列表页");
   assert.ok(html.includes(`data-action="command-palette-run" data-id="/datasets?q=${encoded}"`), "数据集查看全部入口应走同一执行动作并跳转数据集列表页");
   assert.ok(html.includes("查看全部 9 个在线服务"), "列表渲染应含服务查看全部文案");
-  assert.equal(ASSET_VERSION, "stage60-4");
+  assert.equal(ASSET_VERSION, "stage61-1");
 });

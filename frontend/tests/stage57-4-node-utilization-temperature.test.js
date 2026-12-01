@@ -44,6 +44,6 @@ test('历史监控：温度超 100°C 夹到顶格，数值仍按实值显示', 
   assert.ok(html.includes('cy="28"'), '120°C 应夹到与 100 同一顶格高度');
 });
 
-test('缓存版本：ASSET_VERSION 已 bump 到 stage60-4', () => {
-  assert.equal(ASSET_VERSION, 'stage60-4');
+test('缓存版本：ASSET_VERSION 已 bump 到 stage61-1', () => {
+  assert.equal(ASSET_VERSION, 'stage61-1');
 });

@@ -112,8 +112,8 @@ test("弹窗：输入框占位与页脚文案说明可搜索作业 / 数据集 /
   assert.ok(dialog.fields.includes("输入名称可搜索作业 / 数据集 / 模型 / 训练项目"), "页脚应说明搜索直达");
 });
 
-test("缓存版本：ASSET_VERSION 已 bump 到 stage60-4", () => {
-  assert.equal(ASSET_VERSION, "stage60-4");
+test("缓存版本：ASSET_VERSION 已 bump 到 stage61-1", () => {
+  assert.equal(ASSET_VERSION, "stage61-1");
   assert.equal(SEARCH_MIN_LENGTH, 2, "搜索最短查询词为 2 字");
   assert.equal(SEARCH_PAGE_SIZE, 5, "每类搜索结果最多 5 条");
 });

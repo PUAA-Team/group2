@@ -1,7 +1,7 @@
-import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, jobDuration, progressBar, sectionCard, stallBanner, tableBare, tag, TASKS } from "./components.js?v=stage60-4";
+import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, jobDuration, progressBar, sectionCard, stallBanner, tableBare, tag, TASKS } from "./components.js?v=stage61-1";
 import { autoRefreshControl } from "./auto-refresh.js";
-import { reviewButton } from './governance.js?v=stage60-4';
-import { curveMetricLabel, curveMetricPairs, mockCurveEvents } from "./training-curves.js?v=stage60-4";
+import { reviewButton } from './governance.js?v=stage61-1';
+import { curveMetricLabel, curveMetricPairs, mockCurveEvents } from "./training-curves.js?v=stage61-1";
 
 const statusNames = { draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中", stopping: "停止中", stopped: "已停止", cancelled: "已取消", succeeded: "已完成", failed: "失败" };
 const parameterNames = { epochs: "Epochs", batch_size: "Batch size", learning_rate: "Learning rate", validation_ratio: "验证比例", seed: "Seed", max_length: "最大长度", lora_rank: "LoRA rank" };
@@ -58,8 +58,14 @@ export function renderTrainingDetail(ctx, metricChart) {
     ? `<section class="ds-job-section"><div class="ds-dash-section-head"><h2>训练曲线</h2></div><div class="execution-charts ${curvePairs.length <= 1 ? "execution-single-chart" : ""}">${curvePairs.map(pair => metricChart(chartEvents, [pair.key, pair.valKey].filter(Boolean), pair.key === "loss" ? "训练损失" : curveMetricLabel(pair.key), curveNote)).join("")}</div></section>`
     : "";
   let panel;
-  if (tab === "metrics") panel = `<div class="execution-charts ${llm ? "execution-single-chart" : ""}">${metricChart(chartEvents, ["loss", "val_loss"], "训练损失", curveNote)}${llm ? "" : metricChart(chartEvents, ["accuracy", "val_accuracy"], "准确率", curveNote)}</div>` +
-    (events.some(event => event.type === "metric") ? sectionCard("指标明细", tableBare(["Epoch", "Loss", "验证 Loss", ...(llm ? [] : ["准确率", "验证准确率"])], events.filter(event => event.type === "metric").map(({ payload: row }) => [row.epoch, ...["loss", "val_loss", ...(llm ? [] : ["accuracy", "val_accuracy"])].map(key => row[key] == null ? "—" : Number(row[key]).toFixed(4))])), "", false) : "");
+  // 61-1：指标 tab 与概况 tab 同口径——该作业指标事件里全部数值指标
+  // 各画一张图（复用 curvePairs；loss 沿用“训练损失”标题，其余走中文
+  // 标签），无指标时仍保留一张“训练损失”空图（“暂无指标”）；指标明细
+  // 表同样按配对展开全部指标列（mock 作业无真实事件时不配明细表）。
+  const metricKeys = curvePairs.flatMap(pair => [pair.key, ...(pair.valKey ? [pair.valKey] : [])]);
+  const metricTitles = curvePairs.flatMap(pair => [curveMetricLabel(pair.key), ...(pair.valKey ? [curveMetricLabel(pair.valKey)] : [])]);
+  if (tab === "metrics") panel = `<div class="execution-charts ${curvePairs.length <= 1 ? "execution-single-chart" : ""}">${curvePairs.length ? curvePairs.map(pair => metricChart(chartEvents, [pair.key, pair.valKey].filter(Boolean), pair.key === "loss" ? "训练损失" : curveMetricLabel(pair.key), curveNote)).join("") : metricChart(chartEvents, ["loss", "val_loss"], "训练损失", curveNote)}</div>` +
+    (events.some(event => event.type === "metric") ? sectionCard("指标明细", tableBare(["Epoch", ...metricTitles], events.filter(event => event.type === "metric").map(({ payload: row }) => [row.epoch, ...metricKeys.map(key => row[key] == null || !Number.isFinite(row[key]) ? "—" : Number(row[key]).toFixed(4))])), "", false) : "");
   else if (tab === "logs") {
     const search = ctx.params?.get("log_q") || "";
     const allLogs = events.filter(event => event.type === "log").map(event => event.payload.message || "");
