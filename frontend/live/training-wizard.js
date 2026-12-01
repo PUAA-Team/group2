@@ -1,5 +1,5 @@
-import { btn, can, dsMetaGrid, dsPageHeader, e, input, options, pageHeader, sectionCard, select, tag, TASKS, workspaceRequired } from "./components.js?v=stage57-8";
-import { mockNodeHintText, nodeOptions } from "./resource-options.js?v=stage57-8";
+import { btn, can, dsMetaGrid, dsPageHeader, e, input, options, pageHeader, sectionCard, select, tag, TASKS, workspaceRequired } from "./components.js?v=stage57-9";
+import { mockNodeHintText, nodeOptions } from "./resource-options.js?v=stage57-9";
 
 const steps = ["任务与模型", "数据集", "参数与资源", "核对提交"];
 // 核对页不直接显示 epochs/validation_ratio 这类配置键，统一用表单同款中文标签。

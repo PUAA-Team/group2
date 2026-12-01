@@ -89,9 +89,15 @@ def test_finished_and_non_train_jobs_have_no_stall(app, admin, workspace):
     finished = _seed_running_job(app, workspace, payload, "已完成的训练",
                                  status="succeeded", metric_minutes_ago=90)
     assert _stall(app, admin, workspace, finished) is None
+    # 57-9：评估作业已纳入停滞口径，运行中评估 90 分钟无进展同样给 stall；
+    # 服务作业仍不在口径内。
     evaluating = _seed_running_job(app, workspace, payload, "运行中的评估",
                                    kind="evaluate", metric_minutes_ago=90)
-    assert _stall(app, admin, workspace, evaluating) is None
+    stall = _stall(app, admin, workspace, evaluating)
+    assert stall["stalled"] is True
+    serving = _seed_running_job(app, workspace, payload, "运行中的服务",
+                                kind="service", metric_minutes_ago=90)
+    assert _stall(app, admin, workspace, serving) is None
 
 
 def test_job_list_returns_stall_for_each_row(app, admin, workspace):

@@ -1,13 +1,13 @@
-import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, icon, input, jobDuration, link, options, pageHeader, pager, raw, sectionCard, select, stallChip, tableBare, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage57-8";
-import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage57-8";
+import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, icon, input, jobDuration, link, options, pageHeader, pager, raw, sectionCard, select, stallBanner, stallChip, tableBare, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage57-9";
+import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage57-9";
 import { autoRefreshControl } from "./auto-refresh.js";
-import { renderTrainingDetail, failureSummaryCard } from "./job-detail.js?v=stage57-8";
-import { renderWizard } from "./training-wizard.js?v=stage57-8";
-import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage57-8";
-import { reviewButton } from './governance.js?v=stage57-8';
-import { renderProjectDetail } from './projects.js?v=stage57-8';
-import { renderKeys } from './key-management.js?v=stage57-8';
-import { mockNodeHintText, nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage57-8";
+import { renderTrainingDetail, failureSummaryCard } from "./job-detail.js?v=stage57-9";
+import { renderWizard } from "./training-wizard.js?v=stage57-9";
+import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage57-9";
+import { reviewButton } from './governance.js?v=stage57-9';
+import { renderProjectDetail } from './projects.js?v=stage57-9';
+import { renderKeys } from './key-management.js?v=stage57-9';
+import { mockNodeHintText, nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage57-9";
 
 const routes = { "/runs": "train", "/admin/jobs": "train", "/evaluation": "evaluate", "/services": "service" };
 const titles = { train: "训练任务", evaluate: "模型评估", service: "在线服务" };
@@ -132,7 +132,7 @@ function detail(ctx) {
   // 58-3：详情页头副标题并入 hero 事实行（见上），执行结果/调用测试/
   // 训练配置/运行日志/指标明细/模型产物仍各自进 sectionCard，版式不变。
   return `<div class="breadcrumb"><a href="#${job.kind === "train" ? "/runs" : job.kind === "service" ? "/services" : "/evaluation"}">${titles[job.kind]}</a><span>/</span>${e(job.name)}</div>` + dsPageHeader(job.name, "", actions) +
-    hero + (job.queue_reason ? `<div class="notice">${e(job.queue_reason)}</div>` : "") +
+    hero + (job.queue_reason ? `<div class="notice">${e(job.queue_reason)}</div>` : "") + stallBanner(job) +
     (job.status === "failed" && job.failure ? failureSummaryCard(job) : "") +
     (job.error ? `<div class="notice notice-danger" role="alert">${e(job.error)}</div>` : "") + outcome + invoke +
     (job.kind === "train" ? `<div class="execution-charts ${languageModel ? "execution-single-chart" : ""}">${metricChart(events, ["loss", "val_loss"], "Loss")}${languageModel ? "" : metricChart(events, ["accuracy", "val_accuracy"], "准确率")}</div>${configuration}` : "") +

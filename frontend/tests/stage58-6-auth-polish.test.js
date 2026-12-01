@@ -102,6 +102,6 @@ test("色值克制：58-6 一节不引入新色值，styles 层字号不小于 1
   assert.ok(sizes.every(size => size >= 14), "58-6 一节不应出现小于 14px 的字号");
 });
 
-test("缓存版本：ASSET_VERSION 已 bump 到 stage57-8", () => {
-  assert.equal(ASSET_VERSION, "stage57-8");
+test("缓存版本：ASSET_VERSION 已 bump 到 stage57-9", () => {
+  assert.equal(ASSET_VERSION, "stage57-9");
 });

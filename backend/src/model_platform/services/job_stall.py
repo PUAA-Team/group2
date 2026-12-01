@@ -1,8 +1,10 @@
-"""训练停滞判定（57-7）：运行中训练作业长时间无指标进展即视为停滞。
+"""训练/评估停滞判定（57-7 新立，57-9 扩展）：运行中/准备中作业长时间
+无指标进展即视为停滞。
 
 进展口径：执行记录里 type=metric 的事件（与 57-2 训练曲线同一口径）；
 无指标事件时回落到执行开始时间，再无执行记录时回落到作业创建时间——
-都不编造。阈值固定 30 分钟（STALL_AFTER_SECONDS），不在配置里放行：
+都不编造。准备中作业通常还没有指标事件，同样走该后备口径判定。
+阈值固定 30 分钟（STALL_AFTER_SECONDS），不在配置里放行：
 停滞是产品提示口径，不是部署参数。
 """
 from sqlalchemy import func, select
@@ -11,6 +13,11 @@ from ..database import aware, utcnow
 from ..job_models import Execution, ExecutionEvent
 
 STALL_AFTER_SECONDS = 1800
+
+# 57-9：停滞口径扩到训练 + 评估，状态扩到运行中 + 准备中；服务作业
+# （kind=service，状态 ready）与 stopping/queued 等状态不在口径内。
+STALLED_KINDS = {"train", "evaluate"}
+STALLED_STATUSES = {"running", "preparing"}
 
 _UNSET = object()
 
@@ -27,12 +34,12 @@ def last_progress_at(db, execution):
 
 
 def stall_info(db, job, execution=None, *, now=None, last_progress=_UNSET):
-    """运行中训练作业的停滞信息；不适用时返回 None（前端只认 stalled）。
+    """运行中/准备中训练与评估作业的停滞信息；不适用时返回 None（前端只认 stalled）。
 
     返回：{"stalled": 是否超过阈值, "last_progress_at": 最近进展 ISO 时间,
-    "idle_seconds": 无进展秒数}。非训练作业、非运行中作业一律返回 None。
+    "idle_seconds": 无进展秒数}。非训练/评估作业、非运行中/准备中作业一律返回 None。
     """
-    if job.kind != "train" or job.status != "running":
+    if job.kind not in STALLED_KINDS or job.status not in STALLED_STATUSES:
         return None
     if execution is None:
         execution = db.scalar(select(Execution).where(Execution.job_id == job.id))
@@ -55,10 +62,10 @@ def stall_info_map(db, jobs, executions, *, now=None):
     的作业返回 None，与 stall_info 单行口径一致。
     """
     moment = now or utcnow()
-    running = [job for job in jobs if job.kind == "train" and job.status == "running"]
-    if not running:
+    stalled = [job for job in jobs if job.kind in STALLED_KINDS and job.status in STALLED_STATUSES]
+    if not stalled:
         return {job.id: None for job in jobs}
-    execution_ids = [executions[job.id].id for job in running if executions.get(job.id)]
+    execution_ids = [executions[job.id].id for job in stalled if executions.get(job.id)]
     latest = {}
     if execution_ids:
         for execution_id, created in db.execute(select(
@@ -68,7 +75,7 @@ def stall_info_map(db, jobs, executions, *, now=None):
             latest[execution_id] = created
     result = {}
     for job in jobs:
-        if job.kind != "train" or job.status != "running":
+        if job.kind not in STALLED_KINDS or job.status not in STALLED_STATUSES:
             result[job.id] = None
             continue
         execution = executions.get(job.id)
