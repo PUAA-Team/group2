@@ -1,22 +1,22 @@
-import { errorMessage } from "./api.js?v=stage61-4";
-import { rememberFocus } from "./focus-restore.js?v=stage61-4";
-import { QUOTAS, options } from "./components.js?v=stage61-4";
-import { addExamples, CSV_TEMPLATE, JSONL_TEMPLATE } from "./examples.js?v=stage61-4";
-import { computeAction, saveCompute } from "./compute.js?v=stage61-4";
-import { workflowAction, saveWorkflow, workflowModelChanged, workflowOutputModeChanged } from "./workflows.js?v=stage61-4";
-import { pageAction, pageChanged, syncImport } from "./page-events.js?v=stage61-4";
-import { captureDraft, ensureDraft, persistTraining, validateParamValue } from "./training-wizard.js?v=stage61-4";
-import { persistImport } from "./dataset-import.js?v=stage61-4";
-import { administrationAction, saveAdministration } from "./administration.js?v=stage61-4";
-import { captureAnnotation, dataAction, saveAnnotation, saveDataWorkflow, syncProcessing } from "./data-actions.js?v=stage61-4";
-import { assistantAction, saveAssistant } from "./assistant.js?v=stage61-4";
-import { governanceAction, saveGovernance } from './governance.js?v=stage61-4';
-import { parameterTemplateAction, saveParameterTemplate } from './parameter-templates.js?v=stage61-4';
-import { projectAction, saveProject } from './projects.js?v=stage61-4';
-import { keyAction, saveKey } from './key-management.js?v=stage61-4';
-import { queryAction, saveQuery } from './query-controls.js?v=stage61-4';
-import { syncMockNodeHint, syncResourceNodes } from './resource-options.js?v=stage61-4';
-import { clampSelected, filterCommands, paletteCommands, paletteListHtml, searchPaletteItems, visiblePaletteItems } from "./command-palette.js?v=stage61-4";
+import { errorMessage } from "./api.js?v=stage61-5";
+import { rememberFocus } from "./focus-restore.js?v=stage61-5";
+import { QUOTAS, options } from "./components.js?v=stage61-5";
+import { addExamples, CSV_TEMPLATE, JSONL_TEMPLATE } from "./examples.js?v=stage61-5";
+import { computeAction, saveCompute } from "./compute.js?v=stage61-5";
+import { workflowAction, saveWorkflow, workflowModelChanged, workflowOutputModeChanged } from "./workflows.js?v=stage61-5";
+import { pageAction, pageChanged, syncImport } from "./page-events.js?v=stage61-5";
+import { captureDraft, ensureDraft, persistTraining, validateParamValue } from "./training-wizard.js?v=stage61-5";
+import { persistImport } from "./dataset-import.js?v=stage61-5";
+import { administrationAction, saveAdministration } from "./administration.js?v=stage61-5";
+import { captureAnnotation, dataAction, saveAnnotation, saveDataWorkflow, syncProcessing } from "./data-actions.js?v=stage61-5";
+import { assistantAction, saveAssistant } from "./assistant.js?v=stage61-5";
+import { governanceAction, saveGovernance } from './governance.js?v=stage61-5';
+import { parameterTemplateAction, saveParameterTemplate } from './parameter-templates.js?v=stage61-5';
+import { projectAction, saveProject } from './projects.js?v=stage61-5';
+import { keyAction, saveKey } from './key-management.js?v=stage61-5';
+import { queryAction, saveQuery } from './query-controls.js?v=stage61-5';
+import { syncMockNodeHint, syncResourceNodes } from './resource-options.js?v=stage61-5';
+import { clampSelected, filterCommands, paletteCommands, paletteListHtml, searchPaletteItems, visiblePaletteItems } from "./command-palette.js?v=stage61-5";
 
 function showError(selector, error) {
   const target = document.querySelector(selector);
@@ -293,7 +293,7 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
       // 命令面板输入即筛（stage 57-5）：只改列表 DOM，不导航、不重渲染；
       // 查询词与选中序号记在 modal 上，供 ↑↓/回车复用。
       // stage 57-6 搜索直达：先立即按命令筛选给即时反馈，再 300ms 防抖查
-      // 作业/数据集/模型（查询词 ≥2 字且有工作空间时才发请求），结果回来后
+      // 作业/数据集/模型/训练项目/计算节点/数据处理任务/标注批次（查询词 ≥2 字且有工作空间时才发请求），结果回来后
       // 只在面板仍开着且查询词未变时合并进列表；请求失败静默保留命令列表。
       const modal = ctx.ui.modal;
       if (!modal || modal.kind !== "command-palette") return;

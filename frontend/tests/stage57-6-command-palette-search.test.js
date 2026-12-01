@@ -38,6 +38,9 @@ test("搜索直达：三类作业 + 数据集 + 模型 + 训练项目各取 5 �
     ["/workspaces/ws1/dataset-catalog", [{ id: "d1", name: "猫图数据集" }]],
     ["/workspaces/ws1/model-catalog", [{ id: "m1", name: "猫图模型" }, { id: "m2", name: "犬类模型" }]],
     ["/workspaces/ws1/project-catalog", [{ id: "p1", name: "猫图项目" }]],
+    ["/workspaces/ws1/resources", []],
+    ["/workspaces/ws1/data-operations", []],
+    ["/workspaces/ws1/annotation-batches", []],
   ]);
   const items = await searchPaletteItems(api, "ws1", "猫图");
   assert.deepEqual(items.map(item => [item.group, item.label, item.href]), [
@@ -48,12 +51,12 @@ test("搜索直达：三类作业 + 数据集 + 模型 + 训练项目各取 5 �
     ["模型", "猫图模型", "/models/m1"],
     ["模型", "犬类模型", "/models/m2"],
     ["训练项目", "猫图项目", "/projects/p1"],
-  ], "三类作业在前、数据集次之、模型其后、训练项目最后");
+  ], "三类作业在前、数据集次之、模型其后、训练项目在后（61-5 起其后还有计算节点/数据处理/标注批次三组，本桩三路均为空）");
   assert.deepEqual(items.filter(item => item.group === "作业").map(item => item.hint),
     ["作业 · 训练", "作业 · 训练", "作业 · 评估"], "作业右侧提示应带任务类型");
   assert.ok(api.calls.every(path => path.includes("q=%E7%8C%AB%E5%9B%BE") && path.includes(`page_size=${SEARCH_PAGE_SIZE}`)),
     "每路请求都应带编码后的查询词与每页 5 条");
-  assert.equal(api.calls.length, 6, "应恰好发 6 路请求");
+  assert.equal(api.calls.length, 9, "应恰好发 9 路请求");
 });
 
 test("搜索直达：查询词少于 2 字或无工作空间时不发请求", async () => {
@@ -73,6 +76,9 @@ test("搜索直达：单路失败静默跳过，其他路结果照常返回", as
     ["/workspaces/ws1/dataset-catalog", [{ id: "d1", name: "猫图数据集" }]],
     ["/workspaces/ws1/model-catalog", new Error("500")],
     ["/workspaces/ws1/project-catalog", []],
+    ["/workspaces/ws1/resources", []],
+    ["/workspaces/ws1/data-operations", []],
+    ["/workspaces/ws1/annotation-batches", []],
   ]);
   const items = await searchPaletteItems(api, "ws1", "猫图");
   assert.deepEqual(items.map(item => [item.group, item.label]), [["数据集", "猫图数据集"]], "失败的两路应被跳过");
@@ -108,12 +114,12 @@ test("列表渲染：搜索项右侧提示用 hint 而非组名，作业按任�
 
 test("弹窗：输入框占位与页脚文案说明可搜索作业 / 数据集 / 模型 / 训练项目", () => {
   const dialog = commandPaletteDialog({}, memberCtx);
-  assert.ok(dialog.fields.includes("输入命令，或作业 / 数据集 / 模型 / 训练项目名称…"), "占位文案应说明可搜四类内容");
-  assert.ok(dialog.fields.includes("输入名称可搜索作业 / 数据集 / 模型 / 训练项目"), "页脚应说明搜索直达");
+  assert.ok(dialog.fields.includes("输入命令，或作业 / 数据集 / 模型 / 训练项目 / 计算节点 / 数据处理任务 / 标注批次名称…"), "占位文案应说明可搜七类内容");
+  assert.ok(dialog.fields.includes("输入名称可搜索作业 / 数据集 / 模型 / 训练项目 / 计算节点 / 数据处理任务 / 标注批次"), "页脚应说明搜索直达");
 });
 
-test("缓存版本：ASSET_VERSION 已 bump 到 stage61-4", () => {
-  assert.equal(ASSET_VERSION, "stage61-4");
+test("缓存版本：ASSET_VERSION 已 bump 到 stage61-5", () => {
+  assert.equal(ASSET_VERSION, "stage61-5");
   assert.equal(SEARCH_MIN_LENGTH, 2, "搜索最短查询词为 2 字");
   assert.equal(SEARCH_PAGE_SIZE, 5, "每类搜索结果最多 5 条");
 });

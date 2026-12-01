@@ -42,6 +42,9 @@ test("搜索直达：命中总数超过 5 条时每类组尾追加查看全部�
     ["/workspaces/ws1/dataset-catalog", { rows: rows("d", 5), total: 12 }],
     ["/workspaces/ws1/model-catalog", { rows: rows("m", 5), total: 7 }],
     ["/workspaces/ws1/project-catalog", { rows: rows("p", 5), total: 6 }],
+    ["/workspaces/ws1/resources", { rows: [], total: 0 }],
+    ["/workspaces/ws1/data-operations", { rows: [], total: 0 }],
+    ["/workspaces/ws1/annotation-batches", { rows: [], total: 0 }],
   ]);
   const items = await searchPaletteItems(api, "ws1", "猫图");
   const encoded = encodeURIComponent("猫图");
@@ -73,7 +76,7 @@ test("搜索直达：命中总数超过 5 条时每类组尾追加查看全部�
     ["训练项目", "猫图p5", "/projects/p5"],
     ["训练项目", "查看全部 6 个训练项目", `/projects?q=${encoded}`],
   ], "查看全部入口应在各自组尾、总数与列表页 href 应与 kind/类别对应；评估与服务总数不超 5 条时不追加");
-  assert.equal(api.calls.length, 6, "应恰好发 6 路请求");
+  assert.equal(api.calls.length, 9, "应恰好发 9 路请求");
 });
 
 test("搜索直达：命中总数不超过 5 条时不出现查看全部入口", async () => {
@@ -84,6 +87,9 @@ test("搜索直达：命中总数不超过 5 条时不出现查看全部入口",
     ["/workspaces/ws1/dataset-catalog", { rows: rows("d", 5), total: 5 }],
     ["/workspaces/ws1/model-catalog", { rows: [], total: 0 }],
     ["/workspaces/ws1/project-catalog", { rows: rows("p", 1), total: 1 }],
+    ["/workspaces/ws1/resources", { rows: [], total: 0 }],
+    ["/workspaces/ws1/data-operations", { rows: [], total: 0 }],
+    ["/workspaces/ws1/annotation-batches", { rows: [], total: 0 }],
   ]);
   const items = await searchPaletteItems(api, "ws1", "猫图");
   assert.ok(items.every(item => !item.label.startsWith("查看全部")), "全部结果已展示时不应追加查看全部入口");
@@ -98,6 +104,9 @@ test("搜索直达：接口未返回 pagination.total 时不追加入口、不�
     ["/workspaces/ws1/dataset-catalog", { rows: rows("d", 5) }],
     ["/workspaces/ws1/model-catalog", { rows: [] }],
     ["/workspaces/ws1/project-catalog", { rows: [] }],
+    ["/workspaces/ws1/resources", { rows: [] }],
+    ["/workspaces/ws1/data-operations", { rows: [] }],
+    ["/workspaces/ws1/annotation-batches", { rows: [] }],
   ]);
   const items = await searchPaletteItems(api, "ws1", "猫图");
   assert.ok(items.every(item => !item.label.startsWith("查看全部")), "无总数时不应追加查看全部入口");
@@ -116,6 +125,9 @@ test("渲染与键盘口径：查看全部入口走同一 command-palette-run �
     ["/workspaces/ws1/dataset-catalog", { rows: rows("d", 5), total: 12 }],
     ["/workspaces/ws1/model-catalog", { rows: [], total: 0 }],
     ["/workspaces/ws1/project-catalog", { rows: [], total: 0 }],
+    ["/workspaces/ws1/resources", { rows: [], total: 0 }],
+    ["/workspaces/ws1/data-operations", { rows: [], total: 0 }],
+    ["/workspaces/ws1/annotation-batches", { rows: [], total: 0 }],
   ]);
   const items = await searchPaletteItems(api, "ws1", "猫图");
   const encoded = encodeURIComponent("猫图");
@@ -128,5 +140,5 @@ test("渲染与键盘口径：查看全部入口走同一 command-palette-run �
   assert.ok(html.includes(`data-action="command-palette-run" data-id="/services?q=${encoded}"`), "服务查看全部入口应走同一执行动作并跳转服务列表页");
   assert.ok(html.includes(`data-action="command-palette-run" data-id="/datasets?q=${encoded}"`), "数据集查看全部入口应走同一执行动作并跳转数据集列表页");
   assert.ok(html.includes("查看全部 9 个在线服务"), "列表渲染应含服务查看全部文案");
-  assert.equal(ASSET_VERSION, "stage61-4");
+  assert.equal(ASSET_VERSION, "stage61-5");
 });

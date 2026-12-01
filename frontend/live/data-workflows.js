@@ -1,5 +1,5 @@
-import { badge, btn, can, date, e, fieldsInfo, input, link, options, pageHeader, pager, progressBar, raw, select, table, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage61-4";
-import { renderAnnotation } from "./annotation-view.js?v=stage61-4";
+import { badge, btn, can, date, e, fieldsInfo, input, link, options, pageHeader, pager, progressBar, raw, select, table, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage61-5";
+import { renderAnnotation } from "./annotation-view.js?v=stage61-5";
 import { autoRefreshControl } from "./auto-refresh.js";
 
 export const DATA_STATES = { open: "进行中", draft: "草稿", submitted: "待审核", approved: "已通过", rejected: "已退回", queued: "排队中", running: "运行中", review: "待发布", published: "已发布", failed: "失败", cancelled: "已取消" };

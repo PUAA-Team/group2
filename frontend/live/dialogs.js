@@ -1,15 +1,15 @@
-import { ACTIONS, badge, btn, description, e, fieldsInfo, input, options, QUOTAS, select, table, taskOptions } from "./components.js?v=stage61-4";
-import { computeDialog } from "./compute.js?v=stage61-4";
-import { workflowDialog } from "./workflows.js?v=stage61-4";
-import { administrationDialog } from "./administration.js?v=stage61-4";
-import { dataDialog } from "./data-workflows.js?v=stage61-4";
-import { assistantDialog } from "./assistant.js?v=stage61-4";
-import { governanceDialog } from './governance.js?v=stage61-4';
-import { parameterTemplateDialog } from './parameter-templates.js?v=stage61-4';
-import { projectDialog } from './projects.js?v=stage61-4';
-import { keyDialog } from './key-management.js?v=stage61-4';
-import { queryDialog } from './query-controls.js?v=stage61-4';
-import { commandPaletteDialog } from "./command-palette.js?v=stage61-4";
+import { ACTIONS, badge, btn, description, e, fieldsInfo, input, options, QUOTAS, select, table, taskOptions } from "./components.js?v=stage61-5";
+import { computeDialog } from "./compute.js?v=stage61-5";
+import { workflowDialog } from "./workflows.js?v=stage61-5";
+import { administrationDialog } from "./administration.js?v=stage61-5";
+import { dataDialog } from "./data-workflows.js?v=stage61-5";
+import { assistantDialog } from "./assistant.js?v=stage61-5";
+import { governanceDialog } from './governance.js?v=stage61-5';
+import { parameterTemplateDialog } from './parameter-templates.js?v=stage61-5';
+import { projectDialog } from './projects.js?v=stage61-5';
+import { keyDialog } from './key-management.js?v=stage61-5';
+import { queryDialog } from './query-controls.js?v=stage61-5';
+import { commandPaletteDialog } from "./command-palette.js?v=stage61-5";
 
 function policyFields(item = {}, personal = false) {
   const checks = (name, label) => `<fieldset class="live-check-field"><legend>${label}</legend><div class="live-checks">${ACTIONS.map(([key, text]) => `<label><input type="checkbox" name="${name}" value="${key}" ${(item[name] || []).includes(key) ? "checked" : ""}/>${e(text)}</label>`).join("")}</div></fieldset>`;

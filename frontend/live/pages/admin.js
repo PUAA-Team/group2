@@ -1,5 +1,5 @@
-import { badge, btn, clientAgent, date, dsPageHeader, e, graceDaysFilter, icon, options, pageHeader, pager, sectionCard, tag, toolbar } from "../components.js?v=stage61-4";
-import { formatSize } from "./assets.js?v=stage61-4";
+import { badge, btn, clientAgent, date, dsPageHeader, e, graceDaysFilter, icon, options, pageHeader, pager, sectionCard, tag, toolbar } from "../components.js?v=stage61-5";
+import { formatSize } from "./assets.js?v=stage61-5";
 
 // 58-4 管理端页大改：用户/用户组列表由五列/五列表格改为行列表（与 58-3
 // 作业行列表同款：状态点 + 名称行 + 元数据行 + 右侧操作区），密集表格

@@ -3,7 +3,7 @@
 # 即为起步时刻的一致快照；不再是“快照 + 其后按序出现的新行”语义。
 import csv
 import io
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
@@ -13,7 +13,13 @@ from model_platform.services import reports
 from test_stage29_5_audit_export_cursor import parse_export, seed
 
 FILTERS = {'creator': '', 'action': '', 'object_type': '', 'created_from': None, 'created_to': None}
-SAME_TIME = datetime(2026, 12, 1, 16, tzinfo=timezone.utc)
+# 种子时间戳必须晚于夹具事件：workspace 夹具创建时按当前时间写一条
+# workspaces.create 审计事件。原先写死 2026-12-01 16:00，一旦实际跑测时间
+# 超过该时刻，快照上界就变成夹具事件（比种子新），同时间戳中途写入的事件
+# 不再被上界排除，test_audit_export_snapshot_same_timestamp_insert_excluded
+# 变红（2026-12-02 00:xx CST 实测失败，61-5 改动无关、干净基线同样失败）。
+# 改为相对当前时间 +1 天，种子恒为流开始时最新的事件组，断言口径不变。
+SAME_TIME = (datetime.now(timezone.utc) + timedelta(days=1)).replace(microsecond=0)
 
 
 def seed_fixed_ids(app, workspace, count=5):

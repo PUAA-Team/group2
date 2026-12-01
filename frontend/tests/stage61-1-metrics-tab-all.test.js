@@ -59,6 +59,6 @@ test("详情页指标 tab：mock 作业只显示已有四键，不编造新指�
   assert.ok(realHtml.includes("暂无指标") && realHtml.includes("训练损失") && !realHtml.includes("演示曲线"));
 });
 
-test("缓存版本：ASSET_VERSION 已 bump 到 stage61-4", () => {
-  assert.equal(ASSET_VERSION, "stage61-4");
+test("缓存版本：ASSET_VERSION 已 bump 到 stage61-5", () => {
+  assert.equal(ASSET_VERSION, "stage61-5");
 });

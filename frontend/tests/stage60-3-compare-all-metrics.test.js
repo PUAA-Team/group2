@@ -104,6 +104,6 @@ test("详情页概况 tab：新指标同样成图，标题走中文标签；单�
   assert.ok(!llmHtml.includes("<h2>准确率</h2>"));
 });
 
-test("缓存版本：ASSET_VERSION 已 bump 到 stage61-4", () => {
-  assert.equal(ASSET_VERSION, "stage61-4");
+test("缓存版本：ASSET_VERSION 已 bump 到 stage61-5", () => {
+  assert.equal(ASSET_VERSION, "stage61-5");
 });

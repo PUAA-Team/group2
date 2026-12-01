@@ -37,6 +37,9 @@ test("搜索直达：训练项目一路排在模型之后，跳转 /projects/{id
     ["/workspaces/ws1/dataset-catalog", []],
     ["/workspaces/ws1/model-catalog", [{ id: "m1", name: "猫图模型" }]],
     ["/workspaces/ws1/project-catalog", [{ id: "p1", name: "猫图项目" }, { id: "p2", name: "猫图二期" }]],
+    ["/workspaces/ws1/resources", []],
+    ["/workspaces/ws1/data-operations", []],
+    ["/workspaces/ws1/annotation-batches", []],
   ]);
   const items = await searchPaletteItems(api, "ws1", "猫图");
   assert.deepEqual(items.map(item => [item.group, item.label, item.href]), [
@@ -44,12 +47,12 @@ test("搜索直达：训练项目一路排在模型之后，跳转 /projects/{id
     ["模型", "猫图模型", "/models/m1"],
     ["训练项目", "猫图项目", "/projects/p1"],
     ["训练项目", "猫图二期", "/projects/p2"],
-  ], "训练项目应排在模型之后、为最后一组");
+  ], "训练项目应排在模型之后（61-5 起其后还有计算节点/数据处理/标注批次三组，本桩三路均为空）");
   assert.ok(api.calls.find(path => path.startsWith("/workspaces/ws1/project-catalog")),
     "应调 project-catalog 接口");
   assert.ok(api.calls.every(path => path.includes("q=%E7%8C%AB%E5%9B%BE") && path.includes(`page_size=${SEARCH_PAGE_SIZE}`)),
     "训练项目一路同样带编码后的查询词与每页 5 条");
-  assert.equal(api.calls.length, 6, "应恰好发 6 路请求");
+  assert.equal(api.calls.length, 9, "应恰好发 9 路请求");
   const html = paletteListHtml(items, 3);
   assert.ok(html.includes('<div class="command-palette-group">训练项目</div>'), "应有训练项目分组标题");
   assert.ok(html.includes('data-action="command-palette-run" data-id="/projects/p2"'), "训练项目项应直达项目详情页");
@@ -64,6 +67,9 @@ test("搜索直达：训练项目一路失败静默跳过，其他路结果照�
     ["/workspaces/ws1/dataset-catalog", [{ id: "d1", name: "猫图数据集" }]],
     ["/workspaces/ws1/model-catalog", []],
     ["/workspaces/ws1/project-catalog", new Error("403")],
+    ["/workspaces/ws1/resources", []],
+    ["/workspaces/ws1/data-operations", []],
+    ["/workspaces/ws1/annotation-batches", []],
   ]);
   const items = await searchPaletteItems(api, "ws1", "猫图");
   assert.deepEqual(items.map(item => [item.group, item.label]), [
@@ -74,11 +80,11 @@ test("搜索直达：训练项目一路失败静默跳过，其他路结果照�
 
 test("弹窗：输入框占位与页脚文案说明可搜四类内容，空态文案不变", () => {
   const dialog = commandPaletteDialog({}, memberCtx);
-  assert.ok(dialog.fields.includes("输入命令，或作业 / 数据集 / 模型 / 训练项目名称…"), "占位文案应说明可搜四类内容");
-  assert.ok(dialog.fields.includes("输入名称可搜索作业 / 数据集 / 模型 / 训练项目"), "页脚应说明搜索直达");
+  assert.ok(dialog.fields.includes("输入命令，或作业 / 数据集 / 模型 / 训练项目 / 计算节点 / 数据处理任务 / 标注批次名称…"), "占位文案应说明可搜七类内容");
+  assert.ok(dialog.fields.includes("输入名称可搜索作业 / 数据集 / 模型 / 训练项目 / 计算节点 / 数据处理任务 / 标注批次"), "页脚应说明搜索直达");
   assert.equal(paletteListHtml([]), '<div class="command-palette-empty">没有匹配的命令或内容</div>', "空态文案应保持不变");
 });
 
-test("缓存版本：ASSET_VERSION 已 bump 到 stage61-4", () => {
-  assert.equal(ASSET_VERSION, "stage61-4");
+test("缓存版本：ASSET_VERSION 已 bump 到 stage61-5", () => {
+  assert.equal(ASSET_VERSION, "stage61-5");
 });
