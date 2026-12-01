@@ -16,7 +16,7 @@ from ..services.common import audit, commit, find_asset, page_data, revision_upd
 from ..services.dataset_files import controlled_path
 from ..services.jobs import TERMINAL, action_for, clone_job, compare_jobs, create_job, get_job, inputs, job_view, stop_job, submit_job, update_job_priority
 from ..services.job_failures import classify_failure_sql, failure_summary, is_known_error_type, mock_condition
-from ..services.job_stall import STALLED_KINDS, STALLED_STATUSES, stall_info_map
+from ..services.job_stall import STALLED_KINDS, STALLED_STATUSES, stalled_sql
 from ..services.presets import seed_presets
 from ..services.inference_contracts import inference_suggestion
 from ..services.console import job_summaries
@@ -99,10 +99,13 @@ def jobs(workspace_id: str, request: Request, actor: Actor, db: Db, kind: Litera
         return response(request, job_summaries(db, jobs_page),
                         pagination={"page": page, "page_size": page_size, "total": total})
     if stalled is not None:
-        # 59-3：按停滞筛选——Python 侧按 stall_info 口径过滤（与 25-1
-        # failure_type 最初的“先取候选再过滤”同一模式；停滞判定需最新
-        # metric 事件时间与可配置阈值（59-4：MT_STALL_AFTER_SECONDS，
-        # 默认 1800 秒）比较，无法直接下推为固定 SQL 条件）。
+        # 59-5：停滞判定已下推 SQL（类比 29-3 failure_type）：进展时刻取最新
+        # metric 事件 / 执行开始时间 / 作业创建时间三者之首个非空值
+        # （last_progress_sql，与 stall_info 同口径），阈值走 59-4 的配置值
+        # （stall_after_seconds，MT_STALL_AFTER_SECONDS，默认 1800 秒），
+        # 计数与分页都在数据库里完成，不再把全部候选作业加载到 Python 侧
+        # 逐条分类后手动切片。stall_info_map 的列表批量口径不变（仍用于
+        # chip/横幅展示，见 job_summaries）。
         # 候选只取停滞口径内的作业（训练/评估 + 运行中/准备中/正在停止，59-3 口径）：
         # 口径外的作业（草稿/已结束/服务等）stall 为 None，既不在
         # stalled=true 也不在 stalled=false 的结果里。status 与口径状态
@@ -111,7 +114,8 @@ def jobs(workspace_id: str, request: Request, actor: Actor, db: Db, kind: Litera
         if status is not None and status not in STALLED_STATUSES:
             return response(request, [], pagination={"page": page, "page_size": page_size, "total": 0})
         query = select(Job).where(Job.workspace_id == workspace_id, Job.kind == kind,
-                                  Job.kind.in_(STALLED_KINDS), Job.status.in_(STALLED_STATUSES))
+                                  Job.kind.in_(STALLED_KINDS), Job.status.in_(STALLED_STATUSES),
+                                  stalled_sql() if stalled else ~stalled_sql())
         if mock is not None:
             query = query.where(mock_condition(mock))
         if project_id:
@@ -123,19 +127,9 @@ def jobs(workspace_id: str, request: Request, actor: Actor, db: Db, kind: Litera
         if task_type:
             query = query.join(ModelVersion, ModelVersion.id == Job.model_version_id).join(ModelAsset, ModelAsset.id == ModelVersion.model_id).where(ModelAsset.task_type == task_type)
         query = search_query(query, q, Job.name)
+        total = db.scalar(select(func.count()).select_from(query.subquery()))
         order = [Job.created_at.desc(), Job.id.desc()] if sort == "newest" else [Job.created_at.asc(), Job.id.asc()]
-        candidates = db.scalars(query.order_by(*order)).all()
-        executions = {}
-        for execution in db.scalars(select(Execution).where(Execution.job_id.in_([job.id for job in candidates]))):
-            executions.setdefault(execution.job_id, execution)
-        stalls = stall_info_map(db, candidates, executions)
-        filtered = []
-        for job in candidates:
-            info = stalls.get(job.id)
-            if info is not None and info["stalled"] == stalled:
-                filtered.append(job)
-        total = len(filtered)
-        jobs_page = filtered[(page - 1) * page_size:page * page_size]
+        jobs_page = db.scalars(query.order_by(*order).offset((page - 1) * page_size).limit(page_size)).all()
         return response(request, job_summaries(db, jobs_page),
                         pagination={"page": page, "page_size": page_size, "total": total})
     query = select(Job).where(Job.workspace_id == workspace_id, Job.kind == kind)

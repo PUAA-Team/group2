@@ -12,11 +12,12 @@
 """
 import logging
 import os
+from datetime import timedelta
 
 from sqlalchemy import func, select
 
 from ..database import aware, utcnow
-from ..job_models import Execution, ExecutionEvent
+from ..job_models import Execution, ExecutionEvent, Job
 
 logger = logging.getLogger("model_platform")
 
@@ -52,6 +53,44 @@ STALLED_KINDS = {"train", "evaluate"}
 STALLED_STATUSES = {"running", "preparing", "stopping"}
 
 _UNSET = object()
+
+
+def last_progress_sql():
+    """SQL 表达式：一条作业的最近进展时刻，与 stall_info 的 Python 口径一致：
+    最新 metric 事件时间（执行记录里 type=metric 的事件，取最大 created_at），
+    无指标事件时回落执行开始时间，再无执行记录时回落作业创建时间——三者之
+    首个非空值。Execution.job_id 唯一，一作业恰一条执行，子查询不产生多行；
+    三列均为 DateTime(timezone=True)，coalesce 类型一致。"""
+    latest_metric = (
+        select(func.max(ExecutionEvent.created_at))
+        .select_from(ExecutionEvent)
+        .join(Execution, Execution.id == ExecutionEvent.execution_id)
+        .where(Execution.job_id == Job.id, ExecutionEvent.type == "metric")
+        .scalar_subquery()
+    )
+    execution_started = (
+        select(Execution.started_at)
+        .where(Execution.job_id == Job.id)
+        .scalar_subquery()
+    )
+    return func.coalesce(latest_metric, execution_started, Job.created_at)
+
+
+def stalled_sql(*, now=None, threshold=None):
+    """停滞判定的 SQL 等价表达式：进展时刻早于 now - threshold 即停滞，
+    与 stall_info 的 Python 口径一致（kind/status 口径由调用方在 WHERE 里
+    另行限定，供 GET /jobs 的 stalled 分支直接在 WHERE 里过滤，计数与分页
+    都在数据库里完成）。now 未传时取 utcnow()；threshold 未传时走
+    stall_after_seconds()（MT_STALL_AFTER_SECONDS，默认 1800 秒，59-4）。
+
+    边界说明：Python 侧 idle 秒数经 int() 截断，SQL 侧直接比较时刻，两者
+    在阈值边界 1 秒内可能有差异，判定测试避开边界（与 29-3 分类下推同一取舍）。
+    """
+    if threshold is None:
+        threshold = stall_after_seconds()
+    moment = now or utcnow()
+    cutoff = moment - timedelta(seconds=threshold)
+    return last_progress_sql() < cutoff
 
 
 def last_progress_at(db, execution):
