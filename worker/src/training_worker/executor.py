@@ -154,10 +154,29 @@ class Executor:
                         'failure_code': error.code if isinstance(error, WorkerError) else 'INPUT_ERROR'}, "error": str(error)[:1000]})
                     journal["phase"] = "completed"; write_json(path / "journal.json", journal)
         if journal["phase"] in {"launching", "uncertain"} and not read_json(path / "result.json", {}):
-            # 此状态表示启动回执未落盘；需人工核查，保持租约和设备占用。
-            # 但孤儿训练子进程仍可能自己看到 cancel.json 并写出 result.json，
-            # 已有结果时不再提前返回，走下面的事件回传与结案流程（60-5）。
-            return
+            if journal["phase"] == "uncertain" and not (path / "spec.json").exists():
+                # 61-2：重投递且本地无启动记录——prepare() 从未运行。
+                # spec.json 只在 prepare() 里、Popen 之前写出，且
+                # write_json 是临时文件 + fsync + 原子替换，因此无
+                # spec.json 即无训练子进程，没有任何一方会再写出
+                # result.json；继续隔离只会让活着的 Agent 每轮调
+                # /control 续租、作业与设备永远卡住（租约回收只在
+                # claim() 时跑，满槽节点根本不再调 claim；另见
+                # docs/stage61-2）。按已有结果口径自己写出结案结果，
+                # 走下面的正常 /finish 流程：已要求停止时落为已停止，
+                # 否则落为启动失败（后端 finish 同样会把 stopping
+                # 作业映射为 stopped，双重保障）。
+                result = {"status": "stopped", "result": {}} if command["stop"] else {
+                    "status": "failed",
+                    "result": {"failure_stage": "launching", "failure_code": "LAUNCH_UNCONFIRMED"},
+                    "error": "Worker 未能确认启动状态：执行被重新下发，但本地没有启动记录（无 spec.json、无训练子进程），无法继续等待孤儿结果。",
+                }
+                write_json(path / "result.json", result)
+                journal["phase"] = "completed"; write_json(path / "journal.json", journal)
+            else:
+                # launching（或 uncertain 但已有 spec.json）：仍可能有孤儿
+                # 训练子进程在跑，保持隔离、人工核查（60-5）。
+                return
         for call in command["calls"]:
             call_dir = path / "calls"; call_dir.mkdir(exist_ok=True)
             result = read_json(call_dir / (call["id"] + ".result.json"), {})

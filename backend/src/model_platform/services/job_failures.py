@@ -26,6 +26,7 @@ CODE_TYPES = {
     "INVALID_ARTIFACT": ("invalid_artifact", "产物无效"),
     "FILE_NOT_READY": ("input_missing", "输入缺失"),
     "MODEL_NOT_READY": ("input_missing", "输入缺失"),
+    "LAUNCH_UNCONFIRMED": ("worker_error", "节点异常"),
 }
 
 # Worker 结案时上报的 failure_stage -> 错误类型。

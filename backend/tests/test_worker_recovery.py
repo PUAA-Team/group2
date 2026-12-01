@@ -149,17 +149,19 @@ def test_uncertain_execution_with_orphan_result_finishes_on_stop(tmp_path):
     assert any(call.endswith("/finish") for call in client.calls)
 
 
-def test_uncertain_execution_without_result_stays_quarantined_on_stop(tmp_path):
-    # 60-5：同一缺口的另一半——没有孤儿结果时仍保持隔离（不伪造结案）；
-    # 但停止信号本身已送达（cancel.json 已写），卡住的原因只是没有
-    # 训练子进程能写出结果，见 docs/stage60-5 残留。
+def test_uncertain_execution_without_result_finishes_as_stopped_on_stop(tmp_path):
+    # 61-2：60-5 的隔离口径只保留到 launching / uncertain 已有 spec 的情形；
+    # uncertain + 无 spec.json 时不可能再有训练子进程写出结果（spec.json
+    # 只在 prepare() 里、Popen 之前写出），本轮改为自己写出 stopped 结果、
+    # 走正常 /finish 结案，不再永远隔离。
     client = StopClient()
     executor = Executor(SimpleNamespace(root=tmp_path, client=client, args=SimpleNamespace()))
     executor.launch({"execution_id": "exe_test", "redelivered": True})
     executor.tick()
-    assert executor.active["exe_test"]["phase"] == "uncertain"
+    assert not executor.active
     assert (tmp_path / "executions/exe_test/cancel.json").exists()
-    assert not any(call.endswith("/finish") for call in client.calls)
+    assert read_json(tmp_path / "executions/exe_test/result.json") == {"status": "stopped", "result": {}}
+    assert any(call.endswith("/finish") for call in client.calls)
 
 
 class StopClient(Client):
@@ -170,11 +172,16 @@ class StopClient(Client):
         return {"finished": False, "stop": True, "calls": []}
 
 
-def test_redelivered_without_journal_is_quarantined(tmp_path):
+def test_redelivered_without_journal_finishes_as_failed(tmp_path):
+    # 61-2：重投递且本地无日志时 60-5 的口径是保持隔离；但无 spec.json
+    # 即无训练子进程，本轮改为自己写出启动失败结果、走正常 /finish 结案。
     executor = Executor(agent(tmp_path))
     executor.launch({"execution_id": "exe_test", "redelivered": True})
     executor.tick()
-    assert executor.active["exe_test"]["phase"] == "uncertain"
+    assert not executor.active
+    result = read_json(tmp_path / "executions/exe_test/result.json")
+    assert result["status"] == "failed"
+    assert result["result"]["failure_code"] == "LAUNCH_UNCONFIRMED"
     assert not (tmp_path / "executions/exe_test/spec.json").exists()
 
 
