@@ -28,3 +28,5 @@ starlette==1.10.0
 typing-inspection==0.4.5
 typing_extensions==4.16.0
 uvicorn==0.54.0
+# pip 自身（环境工具，非 freeze 输出；来源：.venv/bin/pip --version，见 docs/stage59-1/实施与验收.md）
+pip==26.3
