@@ -6,15 +6,44 @@
 都不编造。准备中作业通常还没有指标事件，同样走该后备口径判定。
 正在停止的作业同样可能卡住：停止指令未送达 Worker 时，执行仍在
 原地无进展，超过阈值同样视为停滞，提示文案与处置建议与运行中不同。
-阈值固定 30 分钟（STALL_AFTER_SECONDS），不在配置里放行：
-停滞是产品提示口径，不是部署参数。
+阈值默认 30 分钟，可通过环境变量 MT_STALL_AFTER_SECONDS 覆盖（秒）：
+非法或非正值时回落默认 1800 秒并记日志；阈值只影响判定，不进前端
+展示（详情页横幅仍按分钟数文案）。
 """
+import logging
+import os
+
 from sqlalchemy import func, select
 
 from ..database import aware, utcnow
 from ..job_models import Execution, ExecutionEvent
 
+logger = logging.getLogger("model_platform")
+
 STALL_AFTER_SECONDS = 1800
+
+
+def stall_after_seconds():
+    """停滞阈值（秒）：环境变量 MT_STALL_AFTER_SECONDS，默认 1800。
+
+    stall_info 与 stall_info_map 共用该来源；每次判定都重新读环境
+    变量，部署方改值后无需重启进程之外的其他操作。空值视同未配；
+    非法或非正值时回落默认并记一条警告日志。
+    """
+    raw = os.environ.get("MT_STALL_AFTER_SECONDS")
+    if raw is None or raw.strip() == "":
+        return STALL_AFTER_SECONDS
+    try:
+        value = int(raw)
+    except ValueError:
+        logger.warning("MT_STALL_AFTER_SECONDS 非法（%r），回落默认 %d 秒",
+                       raw, STALL_AFTER_SECONDS)
+        return STALL_AFTER_SECONDS
+    if value <= 0:
+        logger.warning("MT_STALL_AFTER_SECONDS 非正值（%d），回落默认 %d 秒",
+                       value, STALL_AFTER_SECONDS)
+        return STALL_AFTER_SECONDS
+    return value
 
 # 57-9：停滞口径扩到训练 + 评估，状态扩到运行中 + 准备中；服务作业
 # （kind=service，状态 ready）与 queued 等状态不在口径内。
@@ -36,11 +65,12 @@ def last_progress_at(db, execution):
     return execution.started_at
 
 
-def stall_info(db, job, execution=None, *, now=None, last_progress=_UNSET):
+def stall_info(db, job, execution=None, *, now=None, last_progress=_UNSET, threshold=None):
     """运行中/准备中/正在停止的训练与评估作业的停滞信息；不适用时返回 None（前端只认 stalled）。
 
     返回：{"stalled": 是否超过阈值, "last_progress_at": 最近进展 ISO 时间,
     "idle_seconds": 无进展秒数}。非训练/评估作业、非运行中/准备中/正在停止作业一律返回 None。
+    threshold 未传时走 stall_after_seconds()（MT_STALL_AFTER_SECONDS，默认 1800 秒）。
     """
     if job.kind not in STALLED_KINDS or job.status not in STALLED_STATUSES:
         return None
@@ -53,7 +83,9 @@ def stall_info(db, job, execution=None, *, now=None, last_progress=_UNSET):
     moment = now or utcnow()
     idle = int((aware(moment) - aware(last_progress)).total_seconds())
     idle = max(idle, 0)
-    return {"stalled": idle > STALL_AFTER_SECONDS,
+    if threshold is None:
+        threshold = stall_after_seconds()
+    return {"stalled": idle > threshold,
             "last_progress_at": aware(last_progress).isoformat(),
             "idle_seconds": idle}
 
@@ -65,6 +97,9 @@ def stall_info_map(db, jobs, executions, *, now=None):
     的作业返回 None，与 stall_info 单行口径一致。
     """
     moment = now or utcnow()
+    # 59-4：阈值只解析一次，批量内各行共用同一来源（stall_after_seconds），
+    # 避免同一批作业里环境变量中途变化造成口径不一致。
+    threshold = stall_after_seconds()
     stalled = [job for job in jobs if job.kind in STALLED_KINDS and job.status in STALLED_STATUSES]
     if not stalled:
         return {job.id: None for job in jobs}
@@ -85,5 +120,6 @@ def stall_info_map(db, jobs, executions, *, now=None):
         progress = latest.get(execution.id) if execution else None
         if progress is None and execution is not None:
             progress = execution.started_at
-        result[job.id] = stall_info(db, job, execution, now=moment, last_progress=progress)
+        result[job.id] = stall_info(db, job, execution, now=moment, last_progress=progress,
+                                    threshold=threshold)
     return result
