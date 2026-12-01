@@ -28,7 +28,7 @@ const paths = {
 export const icon = (name, size = 18) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.chevron}</svg>`;
 
 export function badge(label) {
-  const tones = { "连接成功": "success", "连接失败": "danger", "未测试": "muted", "准备中": "info", "停止中": "warning", "正常": "success", "已完成": "success", "已保存": "success", "已登记": "success", "可训练": "success", "待标注": "warning", "运行中": "info", "排队中": "warning", "待处理": "warning", "待探测": "warning", "已接入": "success", "失败": "danger", "维护中": "warning", "空闲": "success", "使用中": "info", "启用": "success", "停用": "muted" };
+  const tones = { "连接成功": "success", "连接失败": "danger", "未测试": "muted", "准备中": "info", "停止中": "warning", "正常": "success", "已完成": "success", "已保存": "success", "已登记": "success", "可训练": "success", "待标注": "warning", "运行中": "info", "排队中": "warning", "待处理": "warning", "待探测": "warning", "已接入": "success", "失败": "danger", "维护中": "warning", "空闲": "success", "使用中": "info", "启用": "success", "停用": "muted", "部分完成": "warning" };
   const tone = tones[label] || ({ "在线": "success", "等待连接": "warning", "待审核": "warning", "失联占用": "warning", "正在启动": "info", "已通过": "success", "已发布": "success", "进行中": "info", "待发布": "warning", "已退回": "danger" })[label] || "muted";
   const marks = { success: '<path d="m7.5 12 3 3 6-6"/>', info: '<path d="m10 8 6 4-6 4z" fill="currentColor" stroke="none"/>', warning: '<path d="M12 7v5l3 2"/>', danger: '<path d="m9 9 6 6m0-6-6 6"/>', muted: '<path d="M8 12h8"/>' };
   const mark = label === "已停止" ? '<rect x="9" y="9" width="6" height="6" fill="currentColor" stroke="none"/>' : label === "已取消" ? '<path d="m8.5 8.5 7 7"/>' : marks[tone];

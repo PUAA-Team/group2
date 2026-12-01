@@ -71,6 +71,6 @@ test("停止中训练详情页与评估列表行：给 stopping 专属横幅与 
   assert.ok(listHtml.includes("停止中已停滞约 40分钟"), "停滞的停止中行应显示 stopping chip");
 });
 
-test("缓存版本：ASSET_VERSION 已 bump 到 stage61-1", () => {
-  assert.equal(ASSET_VERSION, "stage61-1");
+test("缓存版本：ASSET_VERSION 已 bump 到 stage61-4", () => {
+  assert.equal(ASSET_VERSION, "stage61-4");
 });
