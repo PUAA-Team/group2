@@ -6,9 +6,11 @@
 `AUDIT_OBJECT_TYPES` 逐字对照（顺序、中文名），漂移即失败；36-1 前端
 测试保留（回落清单本身的渲染与回显仍由它覆盖）。
 
-解析口径：只认 `export const OBJECT_TYPES = [...]` 字面量里的
-`['code', 'label']` 单引号对；找不到赋值或解析不到任何一对时直接失败，
-不静默通过——清单写法变了就该先修本测试的解析口径，再谈一致性。
+解析口径：认 `export const OBJECT_TYPES = [...]` 字面量里的
+`['code', 'label']` 单引号对与 `["code", "label"]` 双引号对，同一清单里
+单/双引号混用亦可（每对的开闭引号必须一致）；找不到赋值或解析不到任何
+一对时直接失败，不静默通过——清单写法变了就该先修本测试的解析口径，
+再谈一致性。
 """
 import re
 from pathlib import Path
@@ -18,7 +20,7 @@ from model_platform.services.audit_object_types import AUDIT_OBJECT_TYPES
 ROOT = Path(__file__).resolve().parents[2]
 QUERY_CONTROLS = ROOT / "frontend" / "live" / "query-controls.js"
 
-_PAIR_RE = re.compile(r"\[\s*'([^']+)'\s*,\s*'([^']+)'\s*\]")
+_PAIR_RE = re.compile(r"""\[\s*(['"])([^'"]+)\1\s*,\s*(['"])([^'"]+)\3\s*\]""")
 
 
 def _read_frontend_object_types(text):
@@ -26,7 +28,7 @@ def _read_frontend_object_types(text):
     match = re.search(r"export const OBJECT_TYPES\s*=\s*\[(.*?)\];", text, re.DOTALL)
     if not match:
         raise ValueError("query-controls.js 里找不到 export const OBJECT_TYPES 字面量")
-    pairs = [(code, label) for code, label in _PAIR_RE.findall(match.group(1))]
+    pairs = [(code, label) for _q1, code, _q2, label in _PAIR_RE.findall(match.group(1))]
     if not pairs:
         raise ValueError("OBJECT_TYPES 字面量里解析不到任何 ['code', 'label'] 对")
     return pairs
@@ -66,3 +68,19 @@ def test_drifted_list_fails_the_comparison():
         assert "requests" in str(exc)
     else:
         raise AssertionError("缺一项后对照应失败，但通过了")
+
+
+def test_double_quoted_list_parses_the_same():
+    """双引号清单片段解析出同一清单，混用亦可，漂移仍失败（55-3）。"""
+    expected = [("audit", "审计"), ("users", "用户")]
+    double_quoted = 'export const OBJECT_TYPES = [["audit", "审计"], ["users", "用户"]];'
+    assert _read_frontend_object_types(double_quoted) == expected
+    mixed = """export const OBJECT_TYPES = [['audit', "审计"], ["users", '用户']];"""
+    assert _read_frontend_object_types(mixed) == expected
+    drifted = 'export const OBJECT_TYPES = [["audit", "错标"], ["users", "用户"]];'
+    try:
+        _assert_object_types_equal(_read_frontend_object_types(drifted), expected)
+    except AssertionError as exc:
+        assert "audit" in str(exc) and "错标" in str(exc)
+    else:
+        raise AssertionError("双引号清单中文名漂移后对照应失败，但通过了")
