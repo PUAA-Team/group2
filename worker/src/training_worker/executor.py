@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import threading
 import time
 
 from .journal import read_json, write_json
@@ -11,6 +12,10 @@ from .probe import mock_gpu_enabled
 from .transfers import download, upload
 
 EXECUTION_CONTRACT_VERSION = 1
+# 61-3：执行租约 30 秒（后端 claim 建执行与每次 /control 都续到 now + 30 秒）。
+# prepare() 下载期间主循环被堵住、/control 停摆，10 秒续一次留足余量
+# （一次续租失败，下次 10 秒后重试仍在 30 秒窗口内）。
+LEASE_RENEW_INTERVAL_SECONDS = 10
 
 
 def alive(pid, proc=None):
@@ -92,6 +97,19 @@ class Executor:
         journal = {"assignment": assignment, "cursor": 0, "pid": None, "phase": "uncertain" if assignment.get("redelivered") else "preparing"}
         write_json(path / "journal.json", journal); self.active[eid] = journal
 
+    def _renew_leases(self, stop_event):
+        # 61-3：prepare() 下载期间主循环被堵住，/control 停摆，30 秒租约会
+        # 过期；下载走后台线程续租——每 10 秒给全部在队执行调一次 /control。
+        # 只续租，不处理返回的 stop/finished：停止信号仍由下轮 tick 的
+        # /control 正常接；单次续租失败只打印、不中断下载（下轮 tick 或
+        # 下次续租会再试，失败本身不比现状更差）。
+        while not stop_event.wait(LEASE_RENEW_INTERVAL_SECONDS):
+            for eid in list(self.active):
+                try:
+                    self.client.request(f"/executions/{eid}/control")
+                except WorkerError as error:
+                    print(f"Worker 续租失败：{error.code}", flush=True)
+
     def prepare(self, path, journal):
         task = journal["assignment"]; snapshot = task["snapshot"]
         spec = {**task, "run_dir": str(path), "dataset_path": None, "model_path": None}
@@ -99,10 +117,20 @@ class Executor:
         # mock 模式：训练/评估/在线服务都不读真实数据与模型，不下载、不因输入
         # 未就绪而失败；mock 推理不加载权重，模型产物同样不用下载。
         if not (mock_gpu_enabled() and task.get("kind") in {"train", "evaluation", "service"}):
-            if snapshot.get("dataset_sha256"):
-                spec["dataset_path"] = str(download(self.client, prefix + "/input", snapshot["dataset_sha256"], self.agent.root / "cache/objects"))
-            if snapshot.get("model_sha256"):
-                spec["model_path"] = str(download(self.client, prefix + "/model", snapshot["model_sha256"], self.agent.root / "cache/objects"))
+            # 61-3：下载是同步阻塞调用，一次下满两个文件（数据集 + 模型，
+            # 各 ≤64 MiB）可能超过 30 秒租约；下载期间另起守护线程按时间
+            # 续租，下载结束即停。状态机不变：journal 仍是 preparing，
+            # 崩溃后下轮重进 prepare 重新下载，缓存命中文件直接复用。
+            stop_renewal = threading.Event()
+            renewer = threading.Thread(target=self._renew_leases, args=(stop_renewal,), daemon=True)
+            renewer.start()
+            try:
+                if snapshot.get("dataset_sha256"):
+                    spec["dataset_path"] = str(download(self.client, prefix + "/input", snapshot["dataset_sha256"], self.agent.root / "cache/objects"))
+                if snapshot.get("model_sha256"):
+                    spec["model_path"] = str(download(self.client, prefix + "/model", snapshot["model_sha256"], self.agent.root / "cache/objects"))
+            finally:
+                stop_renewal.set()
         write_json(path / "spec.json", spec)
         journal["phase"] = "launching"; write_json(path / "journal.json", journal)
         environment = os.environ.copy()
