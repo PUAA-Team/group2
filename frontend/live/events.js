@@ -1,22 +1,22 @@
-import { errorMessage } from "./api.js?v=stage57-9";
-import { rememberFocus } from "./focus-restore.js?v=stage57-9";
-import { QUOTAS, options } from "./components.js?v=stage57-9";
-import { addExamples, CSV_TEMPLATE, JSONL_TEMPLATE } from "./examples.js?v=stage57-9";
-import { computeAction, saveCompute } from "./compute.js?v=stage57-9";
-import { workflowAction, saveWorkflow, workflowModelChanged, workflowOutputModeChanged } from "./workflows.js?v=stage57-9";
-import { pageAction, pageChanged, syncImport } from "./page-events.js?v=stage57-9";
-import { captureDraft, ensureDraft, persistTraining, validateParamValue } from "./training-wizard.js?v=stage57-9";
-import { persistImport } from "./dataset-import.js?v=stage57-9";
-import { administrationAction, saveAdministration } from "./administration.js?v=stage57-9";
-import { captureAnnotation, dataAction, saveAnnotation, saveDataWorkflow, syncProcessing } from "./data-actions.js?v=stage57-9";
-import { assistantAction, saveAssistant } from "./assistant.js?v=stage57-9";
-import { governanceAction, saveGovernance } from './governance.js?v=stage57-9';
-import { parameterTemplateAction, saveParameterTemplate } from './parameter-templates.js?v=stage57-9';
-import { projectAction, saveProject } from './projects.js?v=stage57-9';
-import { keyAction, saveKey } from './key-management.js?v=stage57-9';
-import { queryAction, saveQuery } from './query-controls.js?v=stage57-9';
-import { syncMockNodeHint, syncResourceNodes } from './resource-options.js?v=stage57-9';
-import { clampSelected, filterCommands, paletteCommands, paletteListHtml, searchPaletteItems, visiblePaletteItems } from "./command-palette.js?v=stage57-9";
+import { errorMessage } from "./api.js?v=stage57-10";
+import { rememberFocus } from "./focus-restore.js?v=stage57-10";
+import { QUOTAS, options } from "./components.js?v=stage57-10";
+import { addExamples, CSV_TEMPLATE, JSONL_TEMPLATE } from "./examples.js?v=stage57-10";
+import { computeAction, saveCompute } from "./compute.js?v=stage57-10";
+import { workflowAction, saveWorkflow, workflowModelChanged, workflowOutputModeChanged } from "./workflows.js?v=stage57-10";
+import { pageAction, pageChanged, syncImport } from "./page-events.js?v=stage57-10";
+import { captureDraft, ensureDraft, persistTraining, validateParamValue } from "./training-wizard.js?v=stage57-10";
+import { persistImport } from "./dataset-import.js?v=stage57-10";
+import { administrationAction, saveAdministration } from "./administration.js?v=stage57-10";
+import { captureAnnotation, dataAction, saveAnnotation, saveDataWorkflow, syncProcessing } from "./data-actions.js?v=stage57-10";
+import { assistantAction, saveAssistant } from "./assistant.js?v=stage57-10";
+import { governanceAction, saveGovernance } from './governance.js?v=stage57-10';
+import { parameterTemplateAction, saveParameterTemplate } from './parameter-templates.js?v=stage57-10';
+import { projectAction, saveProject } from './projects.js?v=stage57-10';
+import { keyAction, saveKey } from './key-management.js?v=stage57-10';
+import { queryAction, saveQuery } from './query-controls.js?v=stage57-10';
+import { syncMockNodeHint, syncResourceNodes } from './resource-options.js?v=stage57-10';
+import { clampSelected, filterCommands, paletteCommands, paletteListHtml, searchPaletteItems, visiblePaletteItems } from "./command-palette.js?v=stage57-10";
 
 function showError(selector, error) {
   const target = document.querySelector(selector);
@@ -140,6 +140,9 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
     if (event.target.matches("[data-processing-kind],[data-processing-version]")) syncProcessing(event.target.form, ctx);
     pageChanged(event.target, ctx, render);
     if (event.target.matches("[data-query-filter]")) changedQuery({ [event.target.dataset.queryFilter]: event.target.value, page: 1 });
+    // 57-10：仅看停滞开关——checkbox 的 value 是固定值，不能走上面的
+    // data-query-filter 分支，改按勾选状态写 stalled=true / 去掉该参数。
+    if (event.target.matches("[data-stalled-filter]")) changedQuery({ stalled: event.target.checked ? "true" : "", page: 1 });
     if (event.target.matches("[data-grace-days-select]")) {
       // 宽限期选择器（stage 30-2，28-2 残留）：选“自定义天数”时只展开
       // 输入框，不改 URL；选预设时隐藏输入框并按旧口径写 URL 刷新列表。

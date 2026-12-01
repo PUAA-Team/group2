@@ -1,6 +1,6 @@
-import { errorMessage } from "./api.js?v=stage57-9";
-import { captureDraft, ensureDraft, updateTask } from "./training-wizard.js?v=stage57-9";
-import { ensureImport, inspectImport, previewImport } from "./dataset-import.js?v=stage57-9";
+import { errorMessage } from "./api.js?v=stage57-10";
+import { captureDraft, ensureDraft, updateTask } from "./training-wizard.js?v=stage57-10";
+import { ensureImport, inspectImport, previewImport } from "./dataset-import.js?v=stage57-10";
 
 export function syncImport(ctx, form) {
   const draft = ensureImport(ctx);

@@ -1,4 +1,4 @@
-import { badge, btn, can, card, e, fieldsInfo, input, options, pageHeader, raw, select, STATUS, table, tag, TASKS, workspaceRequired } from "./components.js?v=stage57-9";
+import { badge, btn, can, card, e, fieldsInfo, input, options, pageHeader, raw, select, STATUS, table, tag, TASKS, workspaceRequired } from "./components.js?v=stage57-10";
 
 const formats = { text_classification: ["CSV", ".csv", "text,label\n示例文本,类别A"], image_classification: ["ZIP", ".zip", "labels.csv\nfilename,label\nimages/sample.png,类别A"], llm_sft: ["JSONL", ".jsonl", '{"instruction":"任务指令","input":"输入内容","output":"预期输出"}'] };
 

@@ -252,6 +252,10 @@
    间距；只作用于包了 .ds-filter-bar 的工具栏，不动全站 .toolbar。 */
 .ds-filter-bar{margin-bottom:var(--space-5);padding:var(--space-3) var(--space-4);background:#fff;border:1px solid var(--line);border-radius:var(--radius-panel)}
 .ds-filter-bar .toolbar{margin-bottom:0}
+/* 57-10：仅看停滞开关——筛选栏内的行内复选框，与下拉框同高对齐。
+   类名刻意不用 ds-stall* 前缀，57-7/57-9 旧测试以 ds-stall 子串统计停滞 chip。 */
+.filter-stalled-only{display:inline-flex;align-items:center;gap:6px;font-size:14px;white-space:nowrap;cursor:pointer}
+.filter-stalled-only input{width:16px;height:16px;accent-color:var(--blue);margin:0;flex:none}
 /* 资产与项目目录卡片：信息密度收紧（内边距 20px → 16px，标题 17px →
    16px、字段行距 12px → 8px），底部操作条随内边距同步收口；卡片
    顶部标签行改为横向排布可换行。 */

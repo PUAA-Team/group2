@@ -16,6 +16,7 @@ from ..services.common import audit, commit, find_asset, page_data, revision_upd
 from ..services.dataset_files import controlled_path
 from ..services.jobs import TERMINAL, action_for, clone_job, compare_jobs, create_job, get_job, inputs, job_view, stop_job, submit_job, update_job_priority
 from ..services.job_failures import classify_failure_sql, failure_summary, is_known_error_type, mock_condition
+from ..services.job_stall import STALLED_KINDS, STALLED_STATUSES, stall_info_map
 from ..services.presets import seed_presets
 from ..services.inference_contracts import inference_suggestion
 from ..services.console import job_summaries
@@ -69,7 +70,7 @@ def new_project(workspace_id: str, payload: ProjectInput, request: Request, acto
 def jobs(workspace_id: str, request: Request, actor: Actor, db: Db, kind: Literal["train", "evaluate", "service"] = "train", page: Page = 1, page_size: PageSize = 20, q: Search = "", project_id: str | None = None,
          status: Literal["draft", "queued", "preparing", "running", "ready", "stopping", "stopped", "cancelled", "succeeded", "failed"] | None = None,
          device_kind: Literal["cpu", "cuda"] | None = None, task_type: TaskType | None = None, sort: Literal["newest", "oldest"] = "newest",
-         failure_type: str | None = None, mock: bool | None = None):
+         failure_type: str | None = None, mock: bool | None = None, stalled: bool | None = None):
     workspace_access(db, actor, workspace_id, action_for(kind))
     if failure_type is not None and not is_known_error_type(failure_type):
         raise Problem(422, "VALIDATION_ERROR", "未知的失败原因类型")
@@ -95,6 +96,45 @@ def jobs(workspace_id: str, request: Request, actor: Actor, db: Db, kind: Litera
         total = db.scalar(select(func.count()).select_from(query.subquery()))
         order = [Job.created_at.desc(), Job.id.desc()] if sort == "newest" else [Job.created_at.asc(), Job.id.asc()]
         jobs_page = db.scalars(query.order_by(*order).offset((page - 1) * page_size).limit(page_size)).all()
+        return response(request, job_summaries(db, jobs_page),
+                        pagination={"page": page, "page_size": page_size, "total": total})
+    if stalled is not None:
+        # 57-10：按停滞筛选——Python 侧按 stall_info 口径过滤（与 25-1
+        # failure_type 最初的“先取候选再过滤”同一模式；停滞判定需最新
+        # metric 事件时间与 30 分钟阈值比较，无法直接下推为固定 SQL 条件）。
+        # 候选只取停滞口径内的作业（训练/评估 + 运行中/准备中，57-9 口径）：
+        # 口径外的作业（草稿/已结束/服务等）stall 为 None，既不在
+        # stalled=true 也不在 stalled=false 的结果里。status 与口径状态
+        # 无交集时直接返回空页（与 failure_type 分支同一做法）。
+        # 与 failure_type 同时传时 failure_type 分支先行，本分支不生效。
+        if status is not None and status not in STALLED_STATUSES:
+            return response(request, [], pagination={"page": page, "page_size": page_size, "total": 0})
+        query = select(Job).where(Job.workspace_id == workspace_id, Job.kind == kind,
+                                  Job.kind.in_(STALLED_KINDS), Job.status.in_(STALLED_STATUSES))
+        if mock is not None:
+            query = query.where(mock_condition(mock))
+        if project_id:
+            query = query.where(Job.project_id == project_id)
+        if status:
+            query = query.where(Job.status == status)
+        if device_kind:
+            query = query.where(Job.device_kind == device_kind)
+        if task_type:
+            query = query.join(ModelVersion, ModelVersion.id == Job.model_version_id).join(ModelAsset, ModelAsset.id == ModelVersion.model_id).where(ModelAsset.task_type == task_type)
+        query = search_query(query, q, Job.name)
+        order = [Job.created_at.desc(), Job.id.desc()] if sort == "newest" else [Job.created_at.asc(), Job.id.asc()]
+        candidates = db.scalars(query.order_by(*order)).all()
+        executions = {}
+        for execution in db.scalars(select(Execution).where(Execution.job_id.in_([job.id for job in candidates]))):
+            executions.setdefault(execution.job_id, execution)
+        stalls = stall_info_map(db, candidates, executions)
+        filtered = []
+        for job in candidates:
+            info = stalls.get(job.id)
+            if info is not None and info["stalled"] == stalled:
+                filtered.append(job)
+        total = len(filtered)
+        jobs_page = filtered[(page - 1) * page_size:page * page_size]
         return response(request, job_summaries(db, jobs_page),
                         pagination={"page": page, "page_size": page_size, "total": total})
     query = select(Job).where(Job.workspace_id == workspace_id, Job.kind == kind)

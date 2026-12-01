@@ -1,13 +1,13 @@
-import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, icon, input, jobDuration, link, options, pageHeader, pager, raw, sectionCard, select, stallBanner, stallChip, tableBare, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage57-9";
-import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage57-9";
+import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, icon, input, jobDuration, link, options, pageHeader, pager, raw, sectionCard, select, stallBanner, stallChip, tableBare, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage57-10";
+import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage57-10";
 import { autoRefreshControl } from "./auto-refresh.js";
-import { renderTrainingDetail, failureSummaryCard } from "./job-detail.js?v=stage57-9";
-import { renderWizard } from "./training-wizard.js?v=stage57-9";
-import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage57-9";
-import { reviewButton } from './governance.js?v=stage57-9';
-import { renderProjectDetail } from './projects.js?v=stage57-9';
-import { renderKeys } from './key-management.js?v=stage57-9';
-import { mockNodeHintText, nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage57-9";
+import { renderTrainingDetail, failureSummaryCard } from "./job-detail.js?v=stage57-10";
+import { renderWizard } from "./training-wizard.js?v=stage57-10";
+import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage57-10";
+import { reviewButton } from './governance.js?v=stage57-10';
+import { renderProjectDetail } from './projects.js?v=stage57-10';
+import { renderKeys } from './key-management.js?v=stage57-10';
+import { mockNodeHintText, nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage57-10";
 
 const routes = { "/runs": "train", "/admin/jobs": "train", "/evaluation": "evaluate", "/services": "service" };
 const titles = { train: "训练任务", evaluate: "模型评估", service: "在线服务" };
@@ -60,7 +60,7 @@ export async function loadWorkflow(api, ctx, signal) {
   }
   else {
     const filters = new URLSearchParams();
-    for (const key of ["status", "device_kind", "task_type", "sort", "failure_type", "mock"]) if (ctx.params?.get(key)) filters.set(key, ctx.params.get(key));
+    for (const key of ["status", "device_kind", "task_type", "sort", "failure_type", "mock", "stalled"]) if (ctx.params?.get(key)) filters.set(key, ctx.params.get(key));
     data = await api.request(`${base}/jobs?kind=${routes[ctx.path] || "train"}&${query}&${filters}${ctx.params?.get("project") ? `&project_id=${encodeURIComponent(ctx.params.get("project"))}` : ""}`, { signal });
     // 失败原因聚合与列表同页加载：接口失败不阻塞列表（后端与前端同版发布时恒有该接口）。
     try { data.failureSummary = (await api.request(`${base}/jobs/failure-summary?kind=${routes[ctx.path] || "train"}`, { signal })).data; } catch { data.failureSummary = null; }
@@ -219,8 +219,9 @@ export function renderWorkflow(ctx) {
       `<div class="ds-job-row-status"><span class="job-duration">${jobDuration(item)}</span>${badge(JOB_STATUS[item.status])}${stallChip(item)}${write ? btn("克隆", "workflow-clone", item.id) : ""}</div></div></li>`;
   };
   const emptyByKind = { train: "暂无训练任务", evaluate: "暂无评估任务", service: "暂无在线服务" };
-  const hasFilter = ctx.q || ["status", "device_kind", "task_type", "project", "failure_type", "mock"].some(key => ctx.params?.get(key));
-  const emptyText = hasFilter ? "没有符合筛选条件的任务" : emptyByKind[kind];
+  const stalledOnly = ctx.params?.get("stalled") === "true";
+  const hasFilter = ctx.q || ["status", "device_kind", "task_type", "project", "failure_type", "mock", "stalled"].some(key => ctx.params?.get(key));
+  const emptyText = stalledOnly ? "没有停滞的作业" : hasFilter ? "没有符合筛选条件的任务" : emptyByKind[kind];
   const rowsHtml = (ctx.data.data || []).length
     ? `<ul class="ds-job-rows">${(ctx.data.data || []).map(jobRow).join("")}</ul>`
     : `<div class="empty-state"><div class="empty-icon">${icon("data", 24)}</div><h3>${e(emptyText)}</h3></div>`;
@@ -229,7 +230,10 @@ export function renderWorkflow(ctx) {
     `<select class="select filter-select" data-query-filter="device_kind" aria-label="设备">${options([["", "全部设备"], ["cpu", "CPU"], ["cuda", "GPU"]], ctx.params?.get("device_kind") || "")}</select>` +
     `<select class="select filter-select" data-query-filter="mock" aria-label="来源">${options([["", "全部来源"], ["false", "真实"], ["true", "演示"]], ctx.params?.get("mock") || "")}</select>` +
     ((ctx.data.projects || []).length ? `<select class="select filter-select" data-query-filter="project" aria-label="训练项目">${options([["", "全部项目"], ...(ctx.data.projects || []).map(project => [project.id, project.name])], ctx.params?.get("project") || "")}</select>` : "") +
-    `<select class="select filter-select" data-query-filter="sort" aria-label="排序">${options([["newest", "最新在前"], ["oldest", "最早在前"]], ctx.params?.get("sort") || "newest")}</select>`;
+    `<select class="select filter-select" data-query-filter="sort" aria-label="排序">${options([["newest", "最新在前"], ["oldest", "最早在前"]], ctx.params?.get("sort") || "newest")}</select>` +
+    // 57-10：仅看停滞开关——停滞口径只覆盖训练/评估（57-9），服务页不展示；
+    // 勾选写 stalled=true，取消则去掉该参数（events.js 的 data-stalled-filter 分支）。
+    (kind === "service" ? "" : `<label class="filter-stalled-only"><input type="checkbox" data-stalled-filter ${stalledOnly ? "checked" : ""} />仅看停滞</label>`);
   // 56-3：列表页头改走 dsPageHeader，副标题给出任务总数；58-3：筛选行
   // 收进 .ds-filter-bar 白底横条（56-5 同款），表格改为行列表。
   const total = ctx.data.pagination?.total;
