@@ -71,10 +71,15 @@ def reclaim_expired_leases(db, node_id=None):
         return 0
     reclaimed = 0
     for execution in expired:
+        job = db.get(Job, execution.job_id)
+        # 用户已要求停止的作业：Worker 失联意味着停止已无从继续执行，
+        # 按用户意图以“已停止”结案，不记为失败（60-5）；其余状态仍按
+        # 租约超时失败处理，避免把一次主动停止计入失败聚合。
+        stopping = job is not None and job.status == "stopping"
         res = db.execute(
             update(Execution)
             .where(Execution.id == execution.id, Execution.finished_at.is_(None))
-            .values(status="failed", finished_at=now)
+            .values(status="stopped" if stopping else "failed", finished_at=now)
             .execution_options(synchronize_session=False)
         )
         if not res.rowcount:
@@ -84,8 +89,8 @@ def reclaim_expired_leases(db, node_id=None):
             update(Job)
             .where(Job.id == execution.job_id, Job.status.in_(ACTIVE))
             .values(
-                status="failed",
-                error="执行租约超时，Worker 已失联",
+                status="stopped" if stopping else "failed",
+                error=None if stopping else "执行租约超时，Worker 已失联",
                 revision=Job.revision + 1,
             )
             .execution_options(synchronize_session=False)
@@ -96,7 +101,6 @@ def reclaim_expired_leases(db, node_id=None):
             .values(reserved_execution_id=None)
             .execution_options(synchronize_session=False)
         )
-        job = db.get(Job, execution.job_id)
         if job and job.kind == "service":
             for call in db.scalars(select(ServiceCall).where(ServiceCall.job_id == job.id, ServiceCall.status == "pending")):
                 finish_call(call, "failed", {"error": "执行租约超时"})

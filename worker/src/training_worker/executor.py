@@ -153,8 +153,10 @@ class Executor:
                     write_json(path / "result.json", {"status": "failed", "result": {'failure_stage': 'input_transfer',
                         'failure_code': error.code if isinstance(error, WorkerError) else 'INPUT_ERROR'}, "error": str(error)[:1000]})
                     journal["phase"] = "completed"; write_json(path / "journal.json", journal)
-        if journal["phase"] in {"launching", "uncertain"}:
+        if journal["phase"] in {"launching", "uncertain"} and not read_json(path / "result.json", {}):
             # 此状态表示启动回执未落盘；需人工核查，保持租约和设备占用。
+            # 但孤儿训练子进程仍可能自己看到 cancel.json 并写出 result.json，
+            # 已有结果时不再提前返回，走下面的事件回传与结案流程（60-5）。
             return
         for call in command["calls"]:
             call_dir = path / "calls"; call_dir.mkdir(exist_ok=True)
@@ -182,7 +184,7 @@ class Executor:
             # 结果文件写成后仍等进程退出，避免提前释放设备。
             if alive(journal.get("pid"), proc):
                 return
-            if result["status"] == "succeeded" and journal["assignment"]["kind"] == "train":
+            if result["status"] == "succeeded" and journal["assignment"].get("kind") == "train":
                 try:
                     upload(self.client, eid, path / "artifact.zip")
                 except WorkerError as error:

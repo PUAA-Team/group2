@@ -132,6 +132,44 @@ def agent(tmp_path):
     return SimpleNamespace(root=tmp_path, client=Client(), args=SimpleNamespace())
 
 
+def test_uncertain_execution_with_orphan_result_finishes_on_stop(tmp_path):
+    # 60-5：重投递且日志丢失的执行卡在 uncertain 阶段时，孤儿训练子进程
+    # 仍可能自己看到 cancel.json 并写出 result.json；已有结果时 tick
+    # 不再提前返回，走事件回传与结案流程，作业得以落为已停止。
+    directory = tmp_path / "executions/exe_test"
+    write_json(directory / "journal.json", {"phase": "uncertain", "pid": None, "cursor": 0,
+        "assignment": {"execution_id": "exe_test", "kind": "train"}})
+    write_json(directory / "result.json", {"status": "stopped", "result": {}})
+    client = StopClient()
+    executor = Executor(SimpleNamespace(root=tmp_path, client=client, args=SimpleNamespace()))
+    executor.tick()
+    assert not executor.active
+    assert (directory / "cancel.json").exists()
+    assert read_json(directory / "journal.json")["acknowledged"] is True
+    assert any(call.endswith("/finish") for call in client.calls)
+
+
+def test_uncertain_execution_without_result_stays_quarantined_on_stop(tmp_path):
+    # 60-5：同一缺口的另一半——没有孤儿结果时仍保持隔离（不伪造结案）；
+    # 但停止信号本身已送达（cancel.json 已写），卡住的原因只是没有
+    # 训练子进程能写出结果，见 docs/stage60-5 残留。
+    client = StopClient()
+    executor = Executor(SimpleNamespace(root=tmp_path, client=client, args=SimpleNamespace()))
+    executor.launch({"execution_id": "exe_test", "redelivered": True})
+    executor.tick()
+    assert executor.active["exe_test"]["phase"] == "uncertain"
+    assert (tmp_path / "executions/exe_test/cancel.json").exists()
+    assert not any(call.endswith("/finish") for call in client.calls)
+
+
+class StopClient(Client):
+    def __init__(self):
+        self.calls = []
+    def request(self, *args):
+        self.calls.append(args[0])
+        return {"finished": False, "stop": True, "calls": []}
+
+
 def test_redelivered_without_journal_is_quarantined(tmp_path):
     executor = Executor(agent(tmp_path))
     executor.launch({"execution_id": "exe_test", "redelivered": True})
