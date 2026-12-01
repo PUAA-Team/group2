@@ -93,6 +93,6 @@ test("工作台最近训练行：停滞作业同样给 chip", () => {
   assert.ok(html.includes("已停滞约 40分钟"), "工作台停滞行应显示时长");
 });
 
-test("缓存版本：ASSET_VERSION 已 bump 到 stage60-3", () => {
-  assert.equal(ASSET_VERSION, "stage60-3");
+test("缓存版本：ASSET_VERSION 已 bump 到 stage60-4", () => {
+  assert.equal(ASSET_VERSION, "stage60-4");
 });

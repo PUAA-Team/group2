@@ -4,8 +4,8 @@
 // stage 57-6 扩展：输入作业/数据集/模型名称可搜索直达，复用已有列表接口
 // （GET /jobs、/dataset-catalog、/model-catalog 的 q 搜索），仍不新增接口。
 // stage 57-8 扩展：训练项目一路，复用已有 project-catalog 接口的 q 搜索。
-import { ADMIN_NAV, NAV_GROUPS } from "./ui/ui.js?v=stage60-3";
-import { can, e } from "./components.js?v=stage60-3";
+import { ADMIN_NAV, NAV_GROUPS } from "./ui/ui.js?v=stage60-4";
+import { can, e } from "./components.js?v=stage60-4";
 
 // 搜索直达：查询词少于 2 字不发请求（单字命中太多、无意义）；每类最多 5 条。
 export const SEARCH_MIN_LENGTH = 2;
@@ -59,7 +59,19 @@ export function paletteListHtml(commands, selected = 0) {
 
 // 搜索直达（stage 57-6、57-8）：按名称查作业/数据集/模型/训练项目，各取前 5 条，
 // 失败的一路静默跳过、不影响其他路；无工作空间或查询词过短时不发请求、返回空数组。
+// stage 60-4：每路命中总数超过已取条数时，组尾追加一条“查看全部 N 个…”入口，
+// 回车/点击跳转到对应列表页并带上 q 搜索词；总数取列表接口返回的 pagination.total，
+// 接口未返回总数时不追加（不编造）。作业三路分属三个列表页（/runs、/evaluation、
+// /services），总数与入口按 kind 各自计，不合并为一条。
 // api 为 ApiClient（request(path, { signal })），行只取 id/name（作业另取 kind）。
+export function viewAllEntry(total, shown, noun, group, hint, href) {
+  if (!Number.isFinite(total) || total <= shown) return [];
+  return [{ label: `查看全部 ${total} 个${noun}`, group, hint, href, keywords: noun }];
+}
+
+const JOB_LIST_PATHS = { train: "/runs", evaluate: "/evaluation", service: "/services" };
+const JOB_NOUNS = { train: "训练作业", evaluate: "评估作业", service: "在线服务" };
+
 export async function searchPaletteItems(api, workspaceId, query, signal) {
   const q = String(query ?? "").trim();
   if (!workspaceId || q.length < SEARCH_MIN_LENGTH) return [];
@@ -67,21 +79,37 @@ export async function searchPaletteItems(api, workspaceId, query, signal) {
   const encoded = encodeURIComponent(q);
   const jobs = JOB_KINDS.map(([kind, kindLabel]) => api.request(
     `${base}/jobs?kind=${kind}&q=${encoded}&page_size=${SEARCH_PAGE_SIZE}`, { signal })
-    .then(result => (result.data || []).map(row => ({
-      label: row.name, group: "作业", hint: `作业 · ${kindLabel}`, href: `/runs/${row.id}`, keywords: row.name,
-    }))));
+    .then(result => {
+      const rows = (result.data || []).map(row => ({
+        label: row.name, group: "作业", hint: `作业 · ${kindLabel}`, href: `/runs/${row.id}`, keywords: row.name,
+      }));
+      return [...rows, ...viewAllEntry(result.pagination?.total, rows.length, JOB_NOUNS[kind],
+        "作业", `作业 · ${kindLabel}`, `${JOB_LIST_PATHS[kind]}?q=${encoded}`)];
+    }));
   const datasets = api.request(`${base}/dataset-catalog?q=${encoded}&page_size=${SEARCH_PAGE_SIZE}`, { signal })
-    .then(result => (result.data || []).map(row => ({
-      label: row.name, group: "数据集", href: `/datasets/${row.id}`, keywords: row.name,
-    })));
+    .then(result => {
+      const rows = (result.data || []).map(row => ({
+        label: row.name, group: "数据集", href: `/datasets/${row.id}`, keywords: row.name,
+      }));
+      return [...rows, ...viewAllEntry(result.pagination?.total, rows.length, "数据集",
+        "数据集", undefined, `/datasets?q=${encoded}`)];
+    });
   const models = api.request(`${base}/model-catalog?q=${encoded}&page_size=${SEARCH_PAGE_SIZE}`, { signal })
-    .then(result => (result.data || []).map(row => ({
-      label: row.name, group: "模型", href: `/models/${row.id}`, keywords: row.name,
-    })));
+    .then(result => {
+      const rows = (result.data || []).map(row => ({
+        label: row.name, group: "模型", href: `/models/${row.id}`, keywords: row.name,
+      }));
+      return [...rows, ...viewAllEntry(result.pagination?.total, rows.length, "模型",
+        "模型", undefined, `/models?q=${encoded}`)];
+    });
   const projects = api.request(`${base}/project-catalog?q=${encoded}&page_size=${SEARCH_PAGE_SIZE}`, { signal })
-    .then(result => (result.data || []).map(row => ({
-      label: row.name, group: "训练项目", href: `/projects/${row.id}`, keywords: row.name,
-    })));
+    .then(result => {
+      const rows = (result.data || []).map(row => ({
+        label: row.name, group: "训练项目", href: `/projects/${row.id}`, keywords: row.name,
+      }));
+      return [...rows, ...viewAllEntry(result.pagination?.total, rows.length, "训练项目",
+        "训练项目", undefined, `/projects?q=${encoded}`)];
+    });
   const settled = await Promise.allSettled([...jobs, datasets, models, projects]);
   return settled.filter(entry => entry.status === "fulfilled").flatMap(entry => entry.value);
 }
