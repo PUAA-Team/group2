@@ -1,13 +1,13 @@
-import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, icon, input, jobDuration, link, options, pageHeader, pager, raw, sectionCard, select, stallBanner, stallChip, tableBare, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage60-2";
-import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage60-2";
+import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, icon, input, jobDuration, link, options, pageHeader, pager, raw, sectionCard, select, stallBanner, stallChip, tableBare, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage60-3";
+import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage60-3";
 import { autoRefreshControl } from "./auto-refresh.js";
-import { renderTrainingDetail, failureSummaryCard } from "./job-detail.js?v=stage60-2";
-import { renderWizard } from "./training-wizard.js?v=stage60-2";
-import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage60-2";
-import { reviewButton } from './governance.js?v=stage60-2';
-import { renderProjectDetail } from './projects.js?v=stage60-2';
-import { renderKeys } from './key-management.js?v=stage60-2';
-import { mockNodeHintText, nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage60-2";
+import { renderTrainingDetail, failureSummaryCard } from "./job-detail.js?v=stage60-3";
+import { renderWizard } from "./training-wizard.js?v=stage60-3";
+import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage60-3";
+import { reviewButton } from './governance.js?v=stage60-3';
+import { renderProjectDetail } from './projects.js?v=stage60-3';
+import { renderKeys } from './key-management.js?v=stage60-3';
+import { mockNodeHintText, nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage60-3";
 
 const routes = { "/runs": "train", "/admin/jobs": "train", "/evaluation": "evaluate", "/services": "service" };
 const titles = { train: "训练任务", evaluate: "模型评估", service: "在线服务" };

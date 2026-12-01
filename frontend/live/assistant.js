@@ -1,5 +1,5 @@
-import { badge, btn, can, date, e, fieldsInfo, input, link, options, pageHeader, pager, raw, select, table, tag, TASKS, workspaceRequired } from "./components.js?v=stage60-2";
-import { captureDraft, jobPayload } from "./training-wizard.js?v=stage60-2";
+import { badge, btn, can, date, e, fieldsInfo, input, link, options, pageHeader, pager, raw, select, table, tag, TASKS, workspaceRequired } from "./components.js?v=stage60-3";
+import { captureDraft, jobPayload } from "./training-wizard.js?v=stage60-3";
 
 const STATES = { preview: "预览待确认", queued: "排队中", running: "进行中", succeeded: "已完成", applied: "已采纳", failed: "失败", cancelled: "已取消" };
 const PURPOSES = { annotation: "智能标注", parameters: "智能参数", logs: "智能解释" };

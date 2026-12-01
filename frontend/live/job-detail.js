@@ -1,7 +1,7 @@
-import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, jobDuration, progressBar, sectionCard, stallBanner, tableBare, tag, TASKS } from "./components.js?v=stage60-2";
+import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, jobDuration, progressBar, sectionCard, stallBanner, tableBare, tag, TASKS } from "./components.js?v=stage60-3";
 import { autoRefreshControl } from "./auto-refresh.js";
-import { reviewButton } from './governance.js?v=stage60-2';
-import { mockCurveEvents } from "./training-curves.js?v=stage60-2";
+import { reviewButton } from './governance.js?v=stage60-3';
+import { curveMetricLabel, curveMetricPairs, mockCurveEvents } from "./training-curves.js?v=stage60-3";
 
 const statusNames = { draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中", stopping: "停止中", stopped: "已停止", cancelled: "已取消", succeeded: "已完成", failed: "失败" };
 const parameterNames = { epochs: "Epochs", batch_size: "Batch size", learning_rate: "Learning rate", validation_ratio: "验证比例", seed: "Seed", max_length: "最大长度", lora_rank: "LoRA rank" };
@@ -49,9 +49,13 @@ export function renderTrainingDetail(ctx, metricChart) {
   const chartEvents = demoCurve ? mockCurveEvents(job) : events;
   const curveNote = demoCurve ? "演示曲线" : "";
   // 57-2：概况 tab 也给训练曲线（不用切到指标页就能看到走势）；
-  // 有指标事件（含 mock 确定性曲线）时才渲染，无数据时不占位。
-  const curveSection = chartEvents.some(event => event.type === "metric")
-    ? `<section class="ds-job-section"><div class="ds-dash-section-head"><h2>训练曲线</h2></div><div class="execution-charts ${llm ? "execution-single-chart" : ""}">${metricChart(chartEvents, ["loss", "val_loss"], "训练损失", curveNote)}${llm ? "" : metricChart(chartEvents, ["accuracy", "val_accuracy"], "准确率", curveNote)}</div></section>`
+  // 60-3：不再只画 loss/accuracy 两类，改为该作业指标事件里全部数值
+  // 指标各画一张图（与对比页同一配对口径；loss 沿用“训练损失”标题，
+  // 其余指标名走中文标签）；有指标时才渲染，无数据时不占位。
+  const chartMetricRows = chartEvents.filter(event => event.type === "metric").map(event => event.payload);
+  const curvePairs = curveMetricPairs(chartMetricRows);
+  const curveSection = curvePairs.length
+    ? `<section class="ds-job-section"><div class="ds-dash-section-head"><h2>训练曲线</h2></div><div class="execution-charts ${curvePairs.length <= 1 ? "execution-single-chart" : ""}">${curvePairs.map(pair => metricChart(chartEvents, [pair.key, pair.valKey].filter(Boolean), pair.key === "loss" ? "训练损失" : curveMetricLabel(pair.key), curveNote)).join("")}</div></section>`
     : "";
   let panel;
   if (tab === "metrics") panel = `<div class="execution-charts ${llm ? "execution-single-chart" : ""}">${metricChart(chartEvents, ["loss", "val_loss"], "训练损失", curveNote)}${llm ? "" : metricChart(chartEvents, ["accuracy", "val_accuracy"], "准确率", curveNote)}</div>` +

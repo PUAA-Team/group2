@@ -1,9 +1,86 @@
 // 训练曲线（stage57-3）：对比页双作业叠加图 + mock 作业确定性曲线。
 // 轻量 SVG，不引重型图表库；几何口径与 workflows.js 的 metricChart 一致
 //（600×210、左右边距 52/26、上下边距 29/33），两图并排时视觉统一。
-import { e, tag } from "./components.js?v=stage60-2";
+import { e, tag } from "./components.js?v=stage60-3";
 
 const CHART_COLORS = ["#176bc1", "#198a71"];
+
+// 60-3：曲线指标中文标签（已知指标沿用 22-6 口径——与 results.js 的 METRICS
+// 同值，另补 val_loss/val_accuracy；未知指标显示原键名）。
+const CURVE_METRIC_LABELS = { loss: "Loss", val_loss: "验证 Loss", accuracy: "准确率",
+  val_accuracy: "验证准确率", macro_f1: "Macro F1", validation_loss: "验证 Loss",
+  perplexity: "困惑度", samples: "样本数", training_samples: "训练样本",
+  validation_samples: "验证样本", response_tokens: "响应 Token" };
+
+export function curveMetricLabel(key) {
+  if (CURVE_METRIC_LABELS[key]) return CURVE_METRIC_LABELS[key];
+  if (key.startsWith("val_")) {
+    const label = CURVE_METRIC_LABELS[key.slice(4)];
+    if (label) return /[一-鿿]/.test(label[0]) ? `验证${label}` : `验证 ${label}`;
+  }
+  return key;
+}
+
+export function curveCompareTitle(key) {
+  // 对比页图标题：中文标签后直接接“对比”（准确率对比），英文/数字标签后
+  // 空一格再接“对比”（Loss 对比、f1 对比），与 57-2 两图标题口径一致。
+  const label = curveMetricLabel(key);
+  return /[一-鿿]$/.test(label) ? `${label}对比` : `${label} 对比`;
+}
+
+// 60-3：曲线指标配对——训练键与其 val_ 对照键成一对画在一张图上（实线
+// 训练值、虚线验证值，57-2 口径）；只有 val_ 一侧时该键自成一对、只画虚线。
+// 排序：loss、accuracy 在前（与 57-2 两图顺序一致），其余键按字母序。
+const CURVE_KEY_ORDER = ["loss", "accuracy"];
+
+function numericKeys(series) {
+  const keys = new Set();
+  for (const point of series || []) {
+    for (const [key, value] of Object.entries(point || {})) {
+      if (key !== "epoch" && key !== "step" && Number.isFinite(value)) keys.add(key);
+    }
+  }
+  return keys;
+}
+
+function orderKeys(keys) {
+  const rank = key => { const index = CURVE_KEY_ORDER.indexOf(key); return index === -1 ? CURVE_KEY_ORDER.length : index; };
+  return [...keys].sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0));
+}
+
+function pairsFromKeys(keys) {
+  const pairs = [];
+  for (const key of orderKeys(keys)) {
+    if (key.startsWith("val_")) continue; // val_ 键随其训练键成对，不单独成图
+    pairs.push({ key, valKey: keys.has(`val_${key}`) ? `val_${key}` : null });
+  }
+  for (const key of orderKeys(keys)) {
+    // 训练键不存在、只有 val_ 一侧的指标：自成一对，只画虚线。
+    if (key.startsWith("val_") && !keys.has(key.slice(4))) pairs.push({ key, valKey: null, valOnly: true });
+  }
+  return pairs;
+}
+
+export function curveMetricPairs(series) {
+  // 单条作业的指标配对：该作业指标事件里出现过的全部数值指标。
+  return pairsFromKeys(numericKeys(series));
+}
+
+export function sharedCurveMetrics(seriesA, seriesB) {
+  // 两条作业共有的指标配对：训练键须在两条作业里都有有限值；只有 val_
+  // 一侧的指标须在两条作业里都有才自成一对；val_ 对照键有一方有值即画虚线。
+  const keysA = numericKeys(seriesA), keysB = numericKeys(seriesB);
+  const shared = new Set([...keysA].filter(key => keysB.has(key)));
+  const pairs = [];
+  for (const key of orderKeys(shared)) {
+    if (key.startsWith("val_")) continue;
+    pairs.push({ key, valKey: (keysA.has(`val_${key}`) || keysB.has(`val_${key}`)) ? `val_${key}` : null });
+  }
+  for (const key of orderKeys(shared)) {
+    if (key.startsWith("val_") && !shared.has(key.slice(4))) pairs.push({ key, valKey: null, valOnly: true });
+  }
+  return pairs;
+}
 
 function hash01(text) {
   // FNV-1a 32 位哈希 → mulberry32：同一字符串每次得到同一伪随机数，
@@ -48,8 +125,12 @@ export function mockCurveEvents(job) {
 export function compareChart(seriesA, seriesB, key, title, nameA, nameB, demoA = false, demoB = false) {
   // 两条作业同一指标画在同一张 SVG 上：实线为训练值、虚线为验证值，
   // A 蓝 B 绿（与 metricChart 同口径）；任一作业走确定性曲线时图例旁打“演示曲线”。
-  const valKey = key === "loss" ? "val_loss" : "val_accuracy";
-  const collect = series => series.flatMap(point => [point[key], point[valKey]].filter(Number.isFinite));
+  // 60-3：key 也可为只有 val_ 一侧的指标（此时只画虚线）；对照键一方缺失时只画实线。
+  const valOnly = key.startsWith("val_");
+  const trainKey = valOnly ? null : key;
+  const valKey = valOnly ? key : `val_${key}`;
+  const fields = [trainKey, valKey].filter(Boolean);
+  const collect = series => series.flatMap(point => fields.map(field => point[field]).filter(Number.isFinite));
   const values = [...collect(seriesA), ...collect(seriesB)];
   if (!values.length) return `<section class="execution-chart"><h2>${e(title)}</h2><div class="empty-state">暂无指标</div></section>`;
   const max = Math.max(...values, 0.01) * 1.12, min = Math.min(0, ...values), width = 600, height = 210;
@@ -64,13 +145,13 @@ export function compareChart(seriesA, seriesB, key, title, nameA, nameB, demoA =
   const dots = (series, field, color) => series.filter(point => Number.isFinite(point[field]))
     .map(point => `<circle cx="${x(point.epoch)}" cy="${y(point[field])}" r="3.2" fill="${color}"><title>Epoch ${e(point.epoch)} · ${e(field)} ${e(point[field])}</title></circle>`).join("");
   const lines = [seriesA, seriesB].map((series, index) =>
-    line(series, key, CHART_COLORS[index], false) + line(series, valKey, CHART_COLORS[index], true) +
-    dots(series, key, CHART_COLORS[index]) + dots(series, valKey, CHART_COLORS[index])).join("");
+    (trainKey ? line(series, trainKey, CHART_COLORS[index], false) : "") + line(series, valKey, CHART_COLORS[index], true) +
+    (trainKey ? dots(series, trainKey, CHART_COLORS[index]) : "") + dots(series, valKey, CHART_COLORS[index])).join("");
   // 图表头下方给出两条作业最新一轮的数值，读图不用再逐点悬停估算。
   const summary = [[seriesA, nameA], [seriesB, nameB]].map(([series, name]) => {
     const row = series.at(-1);
     if (!row) return null;
-    const text = [key, valKey].map(field => Number.isFinite(row[field]) ? `${field} ${row[field].toFixed(4)}` : null).filter(Boolean).join(" · ");
+    const text = fields.map(field => Number.isFinite(row[field]) ? `${field} ${row[field].toFixed(4)}` : null).filter(Boolean).join(" · ");
     return text ? `${name}（Epoch ${row.epoch}）：${text}` : null;
   }).filter(Boolean).join("；");
   const summaryHtml = summary ? `<div class="chart-summary">最新：${e(summary)}</div>` : "";

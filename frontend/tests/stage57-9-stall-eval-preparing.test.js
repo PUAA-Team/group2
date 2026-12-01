@@ -84,6 +84,6 @@ test("评估列表行：停滞的运行中评估给 chip，未停滞不给", () 
   assert.ok(html.includes("已停滞约 40分钟"), "停滞行应显示时长");
 });
 
-test("缓存版本：ASSET_VERSION 已 bump 到 stage60-2", () => {
-  assert.equal(ASSET_VERSION, "stage60-2");
+test("缓存版本：ASSET_VERSION 已 bump 到 stage60-3", () => {
+  assert.equal(ASSET_VERSION, "stage60-3");
 });

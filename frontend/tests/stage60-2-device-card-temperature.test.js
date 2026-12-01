@@ -50,6 +50,6 @@ test('设备卡片：温度超 100°C 时条形夹到顶格、数值与悬停仍
   assert.ok(html.includes('data-progress="100"'), '温度条应夹到 100 顶格');
 });
 
-test('缓存版本：ASSET_VERSION 已 bump 到 stage60-2', () => {
-  assert.equal(ASSET_VERSION, 'stage60-2');
+test('缓存版本：ASSET_VERSION 已 bump 到 stage60-3', () => {
+  assert.equal(ASSET_VERSION, 'stage60-3');
 });

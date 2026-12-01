@@ -1,4 +1,4 @@
-import { ACTIONS, badge, btn, can, date, dsPageHeader, e, fieldsInfo, graceDaysFilter, jobDuration, link, options, pageHeader, pager, progressBar, QUOTAS, raw, stallChip, table, tag, TASKS, workspaceRequired } from "../components.js?v=stage60-2";
+import { ACTIONS, badge, btn, can, date, dsPageHeader, e, fieldsInfo, graceDaysFilter, jobDuration, link, options, pageHeader, pager, progressBar, QUOTAS, raw, stallChip, table, tag, TASKS, workspaceRequired } from "../components.js?v=stage60-3";
 
 const JOB_STATUS_LABELS = { draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中", stopping: "停止中", succeeded: "已完成", failed: "失败", stopped: "已停止", cancelled: "已取消" };
 

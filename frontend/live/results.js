@@ -1,5 +1,5 @@
-import { badge, date, dsMetaGrid, dsPageHeader, e, fieldsInfo, jobDuration, link, options, pager, raw, sectionCard, table, tableBare, tag, TASKS } from "./components.js?v=stage60-2";
-import { compareChart, mockCurvePoints } from "./training-curves.js?v=stage60-2";
+import { badge, date, dsMetaGrid, dsPageHeader, e, fieldsInfo, jobDuration, link, options, pager, raw, sectionCard, table, tableBare, tag, TASKS } from "./components.js?v=stage60-3";
+import { compareChart, curveCompareTitle, mockCurvePoints, sharedCurveMetrics } from "./training-curves.js?v=stage60-3";
 
 const METRICS = { accuracy: "准确率", macro_f1: "Macro F1", loss: "Loss", validation_loss: "验证 Loss", perplexity: "困惑度", samples: "样本数", training_samples: "训练样本", validation_samples: "验证样本", response_tokens: "响应 Token" };
 const PARAMETERS = { epochs: '训练轮次', batch_size: '批量大小', learning_rate: '学习率', validation_ratio: '验证比例', seed: '随机种子', max_length: '最大序列长度', lora_rank: 'LoRA 秩' };
@@ -97,21 +97,31 @@ export function renderJobCompare(ctx) {
   // 指标最佳值高亮复用评估对比的 bestValues/metricCell 口径（准确率与
   // Macro F1 越高越好、Loss 类越低越好，单值或两值相同时不标注）；
   // 配置差异行：不同的值加粗并在标题行注明，相同行不加粗。
-  // 57-2：新增“训练曲线”卡片（57-1 残留）：两条作业的 loss/准确率曲线画在
+  // 57-2：新增“训练曲线”卡片（57-1 残留）：两条作业的曲线画在
   // 同一张图上叠加对比；后端 curves 取自真实指标事件，mock 作业无事件时
   // 走确定性曲线并标注“演示曲线”，两条都没有曲线时只给空态。
+  // 60-3：不再只画 loss/accuracy 两类，改为两条作业共有的全部数值指标
+  // 各画一张叠加图（sharedCurveMetrics 口径，指标名走中文标签）。
   const curves = ctx.data.curves || [];
-  const llmCompare = jobs[0].snapshot?.task_type === "llm_sft" || jobs[0].task_type === "llm_sft";
   const jobSeries = jobs.map((job, index) => {
     const real = curves[index] || [];
     if (real.length) return { points: real, demo: false };
     const mock = mockCurvePoints(job);
     return { points: mock, demo: mock.length > 0 };
   });
+  // 60-3：训练曲线不再只画 loss/accuracy 两类，改为两条作业指标事件里
+  // 共有的全部数值指标各画一张叠加图（同一 compareChart 口径）；只有一
+  // 张图时单列展示；两条都没有曲线时只给空态，没有共有指标时另给空态。
+  const curvePairs = sharedCurveMetrics(jobSeries[0].points, jobSeries[1].points);
+  const curveCharts = curvePairs.map(pair => compareChart(jobSeries[0].points, jobSeries[1].points,
+    pair.key, curveCompareTitle(pair.key), a.name, b.name, jobSeries[0].demo, jobSeries[1].demo)).join("");
+  const curveEmpty = jobSeries.every(item => !item.points.length)
+    ? '<div class="empty-state"><h3>暂无指标曲线</h3></div>'
+    : '<div class="empty-state"><h3>暂无共有指标曲线</h3></div>';
   const curveCard = sectionCard("训练曲线",
-    jobSeries.every(item => !item.points.length)
-      ? '<div class="empty-state"><h3>暂无指标曲线</h3></div>'
-      : `<div class="execution-charts ${llmCompare ? "execution-single-chart" : ""}">${compareChart(jobSeries[0].points, jobSeries[1].points, "loss", "Loss 对比", a.name, b.name, jobSeries[0].demo, jobSeries[1].demo)}${llmCompare ? "" : compareChart(jobSeries[0].points, jobSeries[1].points, "accuracy", "准确率对比", a.name, b.name, jobSeries[0].demo, jobSeries[1].demo)}</div>`, "", false);
+    curvePairs.length
+      ? `<div class="execution-charts ${curvePairs.length <= 1 ? "execution-single-chart" : ""}">${curveCharts}</div>`
+      : curveEmpty, "", false);
   return `<div class="breadcrumb">${link("训练任务", "/runs")} / 作业对比</div>` + dsPageHeader("作业对比", `${a.name} 对比 ${b.name}`) +
     sectionCard("作业信息", table(["", a.name, b.name], [
       identity("作业", jobCell(a), jobCell(b)),

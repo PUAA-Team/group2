@@ -301,31 +301,42 @@ def job_view(db, job, settings=None):
 COMPARE_METRICS = ("accuracy", "macro_f1", "loss", "validation_loss", "perplexity",
                    "samples", "training_samples", "validation_samples", "response_tokens")
 CONFIG_ORDER = ("epochs", "batch_size", "learning_rate", "validation_ratio", "seed", "max_length", "lora_rank")
+# 训练曲线已知指标键（60-3 前只返回这四键；现为排序锚点：已知键排前，
+# 其余数值键按字母序排后）。epoch/step 不是指标，不进曲线。
 CURVE_KEYS = ("loss", "val_loss", "accuracy", "val_accuracy")
+CURVE_NON_METRIC_KEYS = ("epoch", "step")
 
 
 def _job_curve(db, job):
-    """一条作业的训练曲线（57-2）：取执行记录里 type=metric 的事件 payload，
-    只留 epoch 与已知数值指标（非有限值记 null、不补零），按 epoch 升序；
-    无执行记录或无指标事件时返回空数组——后端不编造曲线，mock 作业的
-    确定性曲线由前端按 worker mock_curve 同形状合成（见 training-curves.js）。"""
+    """一条作业的训练曲线（57-2，60-3 扩展）：取执行记录里 type=metric 的
+    事件 payload，epoch 作横轴，其余全部有限数值键作指标（已知四键 + 训练
+    器未来上报的新指标；epoch/step 不是指标，不进曲线；非数值/非有限值
+    记 null、不补零），按 epoch 升序；各点键集合取全作业并集（缺失记 null），
+    形状统一；无执行记录或无指标事件时返回空数组——后端不编造曲线，mock
+    作业的确定性曲线由前端按 worker mock_curve 同形状合成（见 training-curves.js）。"""
     execution = db.scalar(select(Execution).where(Execution.job_id == job.id))
     if not execution:
         return []
     rows = db.scalars(select(ExecutionEvent).where(
         ExecutionEvent.execution_id == execution.id,
         ExecutionEvent.type == "metric").order_by(ExecutionEvent.seq)).all()
-    points = []
+    raw = []
+    keys = set()
     for row in rows:
         payload = row.payload or {}
         epoch = payload.get("epoch")
         if type(epoch) not in (int, float) or not math.isfinite(epoch):
             continue
-        point = {"epoch": epoch}
-        for key in CURVE_KEYS:
-            value = payload.get(key)
-            point[key] = value if type(value) in (int, float) and math.isfinite(value) else None
-        points.append(point)
+        point = {}
+        for key, value in payload.items():
+            if key in CURVE_NON_METRIC_KEYS:
+                continue
+            if type(value) in (int, float) and math.isfinite(value):
+                point[key] = value
+                keys.add(key)
+        raw.append((epoch, point))
+    ordered = [key for key in CURVE_KEYS if key in keys] + sorted(keys - set(CURVE_KEYS))
+    points = [{"epoch": epoch, **{key: point.get(key) for key in ordered}} for epoch, point in raw]
     points.sort(key=lambda point: point["epoch"])
     return points
 
