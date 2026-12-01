@@ -86,8 +86,10 @@ def job_summary(db, job, execution=None, is_mock=None, stall=None):
         is_mock = job_is_mock(db, job, execution)
     # 57-7：停滞信息只对运行中训练作业有值，其余为 None；调用方传了批量
     # 预取结果时直接用，不再逐行查事件（列表批量汇总见 job_summaries）。
+    # 60-1：单行 stall_info 同样走 SQL（last_progress_sql/stalled_sql），
+    # 与列表批量及 stalled 筛选三路口径统一。
     if stall is None:
-        stall = stall_info(db, job, execution=execution)
+        stall = stall_info(db, job)
     return {**serialize(job, exclude={"artifact_key"}), "model_name": model.name if model else None,
             "model_version": version.version if version else None, "task_type": model.task_type if model else None,
             "dataset_name": dataset.name if dataset else None, "dataset_number": dataset_version.number if dataset_version else None,
@@ -107,7 +109,7 @@ def job_summaries(db, jobs):
     for execution in db.scalars(select(Execution).where(Execution.job_id.in_([job.id for job in jobs]))):
         executions.setdefault(execution.job_id, execution)
     flags = job_mock_flags(db, jobs, executions)
-    stalls = stall_info_map(db, jobs, executions)
+    stalls = stall_info_map(db, jobs)
     return [job_summary(db, job, execution=executions.get(job.id), is_mock=flags[job.id], stall=stalls.get(job.id)) for job in jobs]
 
 

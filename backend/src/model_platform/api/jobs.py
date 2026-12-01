@@ -101,11 +101,12 @@ def jobs(workspace_id: str, request: Request, actor: Actor, db: Db, kind: Litera
     if stalled is not None:
         # 59-5：停滞判定已下推 SQL（类比 29-3 failure_type）：进展时刻取最新
         # metric 事件 / 执行开始时间 / 作业创建时间三者之首个非空值
-        # （last_progress_sql，与 stall_info 同口径），阈值走 59-4 的配置值
+        # （last_progress_sql），阈值走 59-4 的配置值
         # （stall_after_seconds，MT_STALL_AFTER_SECONDS，默认 1800 秒），
         # 计数与分页都在数据库里完成，不再把全部候选作业加载到 Python 侧
-        # 逐条分类后手动切片。stall_info_map 的列表批量口径不变（仍用于
-        # chip/横幅展示，见 job_summaries）。
+        # 逐条分类后手动切片。60-1：stall_info_map 的列表批量与 stall_info
+        # 单行同样走 SQL（last_progress_sql/stalled_sql），三路口径统一，
+        # 见 job_summaries / job_summary。
         # 候选只取停滞口径内的作业（训练/评估 + 运行中/准备中/正在停止，59-3 口径）：
         # 口径外的作业（草稿/已结束/服务等）stall 为 None，既不在
         # stalled=true 也不在 stalled=false 的结果里。status 与口径状态

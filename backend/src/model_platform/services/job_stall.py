@@ -9,6 +9,11 @@
 阈值默认 30 分钟，可通过环境变量 MT_STALL_AFTER_SECONDS 覆盖（秒）：
 非法或非正值时回落默认 1800 秒并记日志；阈值只影响判定，不进前端
 展示（详情页横幅仍按分钟数文案）。
+60-1：停滞判定三路口径统一走 SQL——GET /jobs 的 stalled 筛选（59-5）、
+列表批量 stall_info_map 与单行 stall_info 共用 last_progress_sql() /
+stalled_sql()，stalled 标志以 SQL 为准，收口旧 Python 口径在阈值边界
+1 秒内的 int() 截断差异；idle 秒数仍在 Python 侧由同一进展时刻算，
+只影响“约 X 分钟”文案。
 """
 import logging
 import os
@@ -52,15 +57,86 @@ def stall_after_seconds():
 STALLED_KINDS = {"train", "evaluate"}
 STALLED_STATUSES = {"running", "preparing", "stopping"}
 
-_UNSET = object()
+
+def _stall_rows(db, jobs, *, now, threshold):
+    """一次 SQL 查询取齐口径内作业的进展时刻与停滞标志。
+
+    返回 {job_id: (last_progress, stalled)}，只含 kind/status 口径内的作业；
+    stalled 以 stalled_sql() 为准，与 GET /jobs 的 stalled 筛选同一表达式，
+    阈值边界上不再与 Python 的 int() 截断口径打架（60-1）。"""
+    in_scope = [job for job in jobs
+                if job.kind in STALLED_KINDS and job.status in STALLED_STATUSES]
+    if not in_scope:
+        return {}
+    rows = db.execute(select(
+        Job.id, last_progress_sql(), stalled_sql(now=now, threshold=threshold)).where(
+        Job.id.in_([job.id for job in in_scope]))).all()
+    return {job_id: (progress, stalled) for job_id, progress, stalled in rows}
+
+
+def _assemble_stall(job, progress, stalled, *, moment):
+    """由 SQL 取回的进展时刻组装 stall_info 返回体。
+
+    idle 秒数仍在 Python 侧由同一进展时刻算（int() 截断口径不变，只影响
+    “约 X 分钟”文案）；stalled 标志以 SQL 为准，不再由 idle 二次判定。
+    last_progress_sql() 已把无指标/无执行回落到作业创建时间，progress
+    正常不为空，空值仍按创建时间兜底。"""
+    if progress is None:
+        progress = job.created_at
+    idle = int((aware(moment) - aware(progress)).total_seconds())
+    idle = max(idle, 0)
+    return {"stalled": bool(stalled),
+            "last_progress_at": aware(progress).isoformat(),
+            "idle_seconds": idle}
+
+
+def stall_info(db, job, *, now=None, threshold=None):
+    """运行中/准备中/正在停止的训练与评估作业的停滞信息；不适用时返回 None（前端只认 stalled）。
+
+    返回：{"stalled": 是否超过阈值, "last_progress_at": 最近进展 ISO 时间,
+    "idle_seconds": 无进展秒数}。非训练/评估作业、非运行中/准备中/正在停止作业一律返回 None。
+    60-1：stalled 标志改走 stalled_sql()（与 GET /jobs 的 stalled 筛选同一表达式），
+    进展时刻取 last_progress_sql()；threshold 未传时走 stall_after_seconds()
+    （MT_STALL_AFTER_SECONDS，默认 1800 秒）。
+    """
+    if job.kind not in STALLED_KINDS or job.status not in STALLED_STATUSES:
+        return None
+    moment = now or utcnow()
+    if threshold is None:
+        threshold = stall_after_seconds()
+    rows = _stall_rows(db, [job], now=moment, threshold=threshold)
+    progress, stalled = rows[job.id]
+    return _assemble_stall(job, progress, stalled, moment=moment)
+
+
+def stall_info_map(db, jobs, *, now=None):
+    """列表批量判定：一次 SQL 查询取齐各作业的进展时刻与停滞标志。
+
+    60-1：不再按执行分组查最新 metric 事件再逐行 Python 判定；stalled 标志
+    以 stalled_sql() 为准，与 GET /jobs 的 stalled 筛选同一表达式；批量内
+    阈值只解析一次，各行共用同一来源。
+    """
+    jobs = list(jobs)
+    moment = now or utcnow()
+    threshold = stall_after_seconds()
+    rows = _stall_rows(db, jobs, now=moment, threshold=threshold)
+    result = {}
+    for job in jobs:
+        if job.id not in rows:
+            result[job.id] = None
+            continue
+        progress, stalled = rows[job.id]
+        result[job.id] = _assemble_stall(job, progress, stalled, moment=moment)
+    return result
 
 
 def last_progress_sql():
-    """SQL 表达式：一条作业的最近进展时刻，与 stall_info 的 Python 口径一致：
-    最新 metric 事件时间（执行记录里 type=metric 的事件，取最大 created_at），
-    无指标事件时回落执行开始时间，再无执行记录时回落作业创建时间——三者之
-    首个非空值。Execution.job_id 唯一，一作业恰一条执行，子查询不产生多行；
-    三列均为 DateTime(timezone=True)，coalesce 类型一致。"""
+    """SQL 表达式：一条作业的最近进展时刻，stall_info / stall_info_map /
+    stalled 筛选三路共用（60-1）：最新 metric 事件时间（执行记录里 type=metric
+    的事件，取最大 created_at），无指标事件时回落执行开始时间，再无执行记录
+    时回落作业创建时间——三者之首个非空值。Execution.job_id 唯一，一作业恰一
+    条执行，子查询不产生多行；三列均为 DateTime(timezone=True)，coalesce
+    类型一致。"""
     latest_metric = (
         select(func.max(ExecutionEvent.created_at))
         .select_from(ExecutionEvent)
@@ -77,88 +153,19 @@ def last_progress_sql():
 
 
 def stalled_sql(*, now=None, threshold=None):
-    """停滞判定的 SQL 等价表达式：进展时刻早于 now - threshold 即停滞，
-    与 stall_info 的 Python 口径一致（kind/status 口径由调用方在 WHERE 里
-    另行限定，供 GET /jobs 的 stalled 分支直接在 WHERE 里过滤，计数与分页
-    都在数据库里完成）。now 未传时取 utcnow()；threshold 未传时走
+    """停滞判定的 SQL 表达式：进展时刻早于 now - threshold 即停滞，
+    kind/status 口径由调用方在 WHERE 里另行限定，供 GET /jobs 的 stalled
+    分支直接在 WHERE 里过滤，计数与分页都在数据库里完成；60-1 起，
+    列表批量 stall_info_map 与单行 stall_info 的 stalled 标志同样取该
+    表达式，三路口径统一。now 未传时取 utcnow()；threshold 未传时走
     stall_after_seconds()（MT_STALL_AFTER_SECONDS，默认 1800 秒，59-4）。
 
-    边界说明：Python 侧 idle 秒数经 int() 截断，SQL 侧直接比较时刻，两者
-    在阈值边界 1 秒内可能有差异，判定测试避开边界（与 29-3 分类下推同一取舍）。
+    边界说明：60-1 之前 Python 侧 idle 秒数经 int() 截断，SQL 侧直接比较
+    时刻，两者在阈值边界 1 秒内可能有差异；现 stalled 标志一律以 SQL 为准，
+    Python 侧的 int() 截断只影响 idle_seconds 的展示值，不再参与判定。
     """
     if threshold is None:
         threshold = stall_after_seconds()
     moment = now or utcnow()
     cutoff = moment - timedelta(seconds=threshold)
     return last_progress_sql() < cutoff
-
-
-def last_progress_at(db, execution):
-    """一条执行的最近进展时间：最新 metric 事件，否则开始时间，否则 None。"""
-    if execution is None:
-        return None
-    latest = db.scalar(select(func.max(ExecutionEvent.created_at)).where(
-        ExecutionEvent.execution_id == execution.id, ExecutionEvent.type == "metric"))
-    if latest is not None:
-        return latest
-    return execution.started_at
-
-
-def stall_info(db, job, execution=None, *, now=None, last_progress=_UNSET, threshold=None):
-    """运行中/准备中/正在停止的训练与评估作业的停滞信息；不适用时返回 None（前端只认 stalled）。
-
-    返回：{"stalled": 是否超过阈值, "last_progress_at": 最近进展 ISO 时间,
-    "idle_seconds": 无进展秒数}。非训练/评估作业、非运行中/准备中/正在停止作业一律返回 None。
-    threshold 未传时走 stall_after_seconds()（MT_STALL_AFTER_SECONDS，默认 1800 秒）。
-    """
-    if job.kind not in STALLED_KINDS or job.status not in STALLED_STATUSES:
-        return None
-    if execution is None:
-        execution = db.scalar(select(Execution).where(Execution.job_id == job.id))
-    if last_progress is _UNSET:
-        last_progress = last_progress_at(db, execution)
-    if last_progress is None:
-        last_progress = job.created_at
-    moment = now or utcnow()
-    idle = int((aware(moment) - aware(last_progress)).total_seconds())
-    idle = max(idle, 0)
-    if threshold is None:
-        threshold = stall_after_seconds()
-    return {"stalled": idle > threshold,
-            "last_progress_at": aware(last_progress).isoformat(),
-            "idle_seconds": idle}
-
-
-def stall_info_map(db, jobs, executions, *, now=None):
-    """列表批量判定：一次查询取齐各执行最新 metric 事件时间。
-
-    executions 为 job_summaries 已取好的 {job_id: Execution}；不适用
-    的作业返回 None，与 stall_info 单行口径一致。
-    """
-    moment = now or utcnow()
-    # 59-4：阈值只解析一次，批量内各行共用同一来源（stall_after_seconds），
-    # 避免同一批作业里环境变量中途变化造成口径不一致。
-    threshold = stall_after_seconds()
-    stalled = [job for job in jobs if job.kind in STALLED_KINDS and job.status in STALLED_STATUSES]
-    if not stalled:
-        return {job.id: None for job in jobs}
-    execution_ids = [executions[job.id].id for job in stalled if executions.get(job.id)]
-    latest = {}
-    if execution_ids:
-        for execution_id, created in db.execute(select(
-                ExecutionEvent.execution_id, func.max(ExecutionEvent.created_at)).where(
-                ExecutionEvent.execution_id.in_(execution_ids),
-                ExecutionEvent.type == "metric").group_by(ExecutionEvent.execution_id)):
-            latest[execution_id] = created
-    result = {}
-    for job in jobs:
-        if job.kind not in STALLED_KINDS or job.status not in STALLED_STATUSES:
-            result[job.id] = None
-            continue
-        execution = executions.get(job.id)
-        progress = latest.get(execution.id) if execution else None
-        if progress is None and execution is not None:
-            progress = execution.started_at
-        result[job.id] = stall_info(db, job, execution, now=moment, last_progress=progress,
-                                    threshold=threshold)
-    return result
