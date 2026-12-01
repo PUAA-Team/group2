@@ -1,13 +1,13 @@
-import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, icon, input, jobDuration, link, options, pageHeader, pager, raw, sectionCard, select, stallChip, tableBare, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage57-7";
-import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage57-7";
+import { badge, btn, can, date, dsJobHero, dsPageHeader, e, fieldsInfo, icon, input, jobDuration, link, options, pageHeader, pager, raw, sectionCard, select, stallChip, tableBare, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage57-8";
+import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage57-8";
 import { autoRefreshControl } from "./auto-refresh.js";
-import { renderTrainingDetail, failureSummaryCard } from "./job-detail.js?v=stage57-7";
-import { renderWizard } from "./training-wizard.js?v=stage57-7";
-import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage57-7";
-import { reviewButton } from './governance.js?v=stage57-7';
-import { renderProjectDetail } from './projects.js?v=stage57-7';
-import { renderKeys } from './key-management.js?v=stage57-7';
-import { mockNodeHintText, nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage57-7";
+import { renderTrainingDetail, failureSummaryCard } from "./job-detail.js?v=stage57-8";
+import { renderWizard } from "./training-wizard.js?v=stage57-8";
+import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage57-8";
+import { reviewButton } from './governance.js?v=stage57-8';
+import { renderProjectDetail } from './projects.js?v=stage57-8';
+import { renderKeys } from './key-management.js?v=stage57-8';
+import { mockNodeHintText, nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage57-8";
 
 const routes = { "/runs": "train", "/admin/jobs": "train", "/evaluation": "evaluate", "/services": "service" };
 const titles = { train: "训练任务", evaluate: "模型评估", service: "在线服务" };

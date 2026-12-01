@@ -1,4 +1,4 @@
-import { btn, can, e, link, options, pageHeader, pager, progressBar, tag } from "./components.js?v=stage57-7";
+import { btn, can, e, link, options, pageHeader, pager, progressBar, tag } from "./components.js?v=stage57-8";
 import { autoRefreshControl } from "./auto-refresh.js";
 
 const states = { draft: "草稿", submitted: "待审核", approved: "已通过", rejected: "已退回" };

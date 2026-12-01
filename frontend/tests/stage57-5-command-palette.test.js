@@ -67,7 +67,7 @@ test("弹窗渲染：含搜索框与列表容器、页脚快捷键提示，且�
   const dialog = commandPaletteDialog({}, memberCtx);
   assert.equal(dialog.readOnly, true, "命令面板无提交按钮，应为只读弹窗");
   assert.ok(dialog.fields.includes('data-command-palette-input'), "应有搜索输入框");
-  assert.ok(dialog.fields.includes('placeholder="输入命令，或作业 / 数据集 / 模型名称…"'), "输入框应有中文提示（57-6 起说明可搜三类内容）");
+  assert.ok(dialog.fields.includes('placeholder="输入命令，或作业 / 数据集 / 模型 / 训练项目名称…"'), "输入框应有中文提示（57-6 起说明可搜三类内容，57-8 起四类）");
   assert.ok(dialog.fields.includes('data-command-palette-list'), "应有列表容器");
   assert.ok(dialog.fields.includes("Ctrl/⌘ K 打开"), "页脚应写快捷键提示");
   assert.ok(dialog.fields.includes("工作台"), "空查询时列表应含全部命令");
@@ -161,6 +161,6 @@ test("点击命令项应关闭面板并导航", async () => {
   assert.deepEqual(navigations, ["/datasets"], "点击应导航到该命令页面");
 });
 
-test("缓存版本：ASSET_VERSION 已 bump 到 stage57-7", () => {
-  assert.equal(ASSET_VERSION, "stage57-7");
+test("缓存版本：ASSET_VERSION 已 bump 到 stage57-8", () => {
+  assert.equal(ASSET_VERSION, "stage57-8");
 });
