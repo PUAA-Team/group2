@@ -59,7 +59,7 @@ def test_preparing_job_not_stalled_when_recently_created(app, admin, workspace):
     assert 240 <= stall["idle_seconds"] <= 360
 
 
-def test_service_queued_and_stopping_jobs_have_no_stall(app, admin, workspace):
+def test_service_and_queued_jobs_have_no_stall(app, admin, workspace):
     _, payload = prepare(app, admin, workspace)
     serving = _seed_running_job(app, workspace, payload, "运行中的服务",
                                 kind="service", metric_minutes_ago=90)
@@ -67,9 +67,12 @@ def test_service_queued_and_stopping_jobs_have_no_stall(app, admin, workspace):
     queued = _seed_running_job(app, workspace, payload, "排队中的训练",
                                status="queued", metric_minutes_ago=90)
     assert _stall(app, admin, workspace, queued) is None
+    # 59-3：stopping 作业已纳入停滞口径，90 分钟无进展同样给 stall。
     stopping = _seed_running_job(app, workspace, payload, "停止中的训练",
                                  status="stopping", metric_minutes_ago=90)
-    assert _stall(app, admin, workspace, stopping) is None
+    stall = _stall(app, admin, workspace, stopping)
+    assert stall["stalled"] is True
+    assert 5340 <= stall["idle_seconds"] <= 5460
 
 
 def test_job_list_returns_stall_for_eval_and_preparing_rows(app, admin, workspace):

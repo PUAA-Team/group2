@@ -99,10 +99,10 @@ def jobs(workspace_id: str, request: Request, actor: Actor, db: Db, kind: Litera
         return response(request, job_summaries(db, jobs_page),
                         pagination={"page": page, "page_size": page_size, "total": total})
     if stalled is not None:
-        # 57-10：按停滞筛选——Python 侧按 stall_info 口径过滤（与 25-1
+        # 59-3：按停滞筛选——Python 侧按 stall_info 口径过滤（与 25-1
         # failure_type 最初的“先取候选再过滤”同一模式；停滞判定需最新
         # metric 事件时间与 30 分钟阈值比较，无法直接下推为固定 SQL 条件）。
-        # 候选只取停滞口径内的作业（训练/评估 + 运行中/准备中，57-9 口径）：
+        # 候选只取停滞口径内的作业（训练/评估 + 运行中/准备中/正在停止，59-3 口径）：
         # 口径外的作业（草稿/已结束/服务等）stall 为 None，既不在
         # stalled=true 也不在 stalled=false 的结果里。status 与口径状态
         # 无交集时直接返回空页（与 failure_type 分支同一做法）。

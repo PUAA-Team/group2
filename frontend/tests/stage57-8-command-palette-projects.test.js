@@ -79,6 +79,6 @@ test("弹窗：输入框占位与页脚文案说明可搜四类内容，空态�
   assert.equal(paletteListHtml([]), '<div class="command-palette-empty">没有匹配的命令或内容</div>', "空态文案应保持不变");
 });
 
-test("缓存版本：ASSET_VERSION 已 bump 到 stage57-10", () => {
-  assert.equal(ASSET_VERSION, "stage57-10");
+test("缓存版本：ASSET_VERSION 已 bump 到 stage59-3", () => {
+  assert.equal(ASSET_VERSION, "stage59-3");
 });

@@ -161,6 +161,6 @@ test("点击命令项应关闭面板并导航", async () => {
   assert.deepEqual(navigations, ["/datasets"], "点击应导航到该命令页面");
 });
 
-test("缓存版本：ASSET_VERSION 已 bump 到 stage57-10", () => {
-  assert.equal(ASSET_VERSION, "stage57-10");
+test("缓存版本：ASSET_VERSION 已 bump 到 stage59-3", () => {
+  assert.equal(ASSET_VERSION, "stage59-3");
 });

@@ -95,6 +95,6 @@ test("开关 change 分发：勾选写 stalled=true，取消去掉该参数", as
   assert.equal(navigated.at(-1), "/runs?page=1", "取消勾选应去掉 stalled 参数并回到第 1 页");
 });
 
-test("缓存版本：ASSET_VERSION 已 bump 到 stage57-10", () => {
-  assert.equal(ASSET_VERSION, "stage57-10");
+test("缓存版本：ASSET_VERSION 已 bump 到 stage59-3", () => {
+  assert.equal(ASSET_VERSION, "stage59-3");
 });
