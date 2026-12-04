@@ -9,6 +9,7 @@ import { isManagementPage, loadManagement } from "@live/administration.js";
 import { isDataPage, loadDataWorkflow } from "@live/data-workflows.js";
 import { isAssistantPage, loadAssistant } from "@live/assistant.js";
 import { installEvents } from "@live/events.js";
+import { cloneModalItem } from "@live/modal-clone.js";
 
 export const api = new ApiClient();
 
@@ -119,7 +120,7 @@ export function openModal(kind: string, item?: Record<string, any>) {
   ctx.returnFocus = { action: active?.dataset?.action, id: active?.dataset?.id };
   ctx.ui.modal = {
     kind,
-    item: item ? structuredClone(item) : {},
+    item: item ? cloneModalItem(item) : {},
     workspaceId: ctx.workspace?.id,
   } as ModalState;
   triggerRender();

@@ -9,6 +9,7 @@ import { renderAssets, renderAssetDetail } from "./pages/assets.js?v=stage20a-2"
 import { renderAudit, renderUsers } from "./pages/admin.js?v=stage20a-2";
 import { renderHome, renderPending, renderSpace } from "./pages/overview.js?v=stage20a-2";
 import { installEvents } from "./events.js?v=stage20a-2";
+import { cloneModalItem } from "./modal-clone.js?v=stage20a-2";
 import { isComputePage, loadCompute, renderCompute } from "./compute.js?v=stage20a-2";
 import { isWorkflowPage, loadWorkflow, renderWorkflow } from "./workflows.js?v=stage20a-2";
 import { renderDatasetImport } from "./dataset-import.js?v=stage20a-2";
@@ -181,7 +182,7 @@ function toast(message) {
 function openModal(kind, item) {
   clearTimeout(toastTimer); document.getElementById("live-toast")?.remove();
   ctx.returnFocus = { action: document.activeElement?.dataset.action, id: document.activeElement?.dataset.id };
-  ctx.ui.modal = { kind, item: item ? structuredClone(item) : {}, workspaceId: ctx.workspace?.id };
+  ctx.ui.modal = { kind, item: item ? cloneModalItem(item) : {}, workspaceId: ctx.workspace?.id };
   render();
 }
 function closeModal() {

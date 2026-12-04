@@ -10,6 +10,8 @@
 
 ## 当前进度
 
+2026-12-04：在 `lx/hotfix-structured-clone-modal` 分支完成 **Hotfix（弹窗 structuredClone 无法克隆 Vue reactive Proxy）**：生产 `/` 跑的是 Vue 前端（`frontend/web/dist`），store 的 ctx 是 `reactive()`，所有经 openModal 打开的弹窗拿到的 item 都是 reactive Proxy（或内含嵌套 Proxy），直接 `structuredClone(item)` 抛 `DataCloneError: #<Object> could not be cloned`，所有走 openModal 的功能都中招。新增 `frontend/live/modal-clone.js` 的 `cloneModalItem()`（先把值递归拍平为普通对象/数组再 structuredClone，仍有不可克隆值时回落 JSON 往返），`frontend/live/app.js` 与 `frontend/web/src/stores/app.ts` 的 openModal 共用；另加 `frontend/tests/hotfix-structured-clone-modal.test.js`（7 项，含用仓库自带 Vue 复现生产报错的断言）。本地验证通过：后端 `235 passed`（1 条既有 Starlette 弃用警告），前端 `156 pass, 0 fail`，`frontend/web` 的 `vue-tsc --noEmit && vite build` 通过（JS 262.02 kB）。无表结构变更，无新增接口。未合并 main，未部署，未推送。重新部署见本 hotfix 的汇报步骤（推分支触发 GitHub Actions 构建 GHCR 镜像，VPS 上改 RELEASE_ID 后拉起）。
+
 2026-11-26：在 `lx/stage22a-vue3-vite-migration` 分支完成 **Stage 22A（前端 Vue 3 + TypeScript + Vite 工程化迁移）**：新建 `frontend/web/`（Vue 3.5 + TypeScript 5.7 + Vite 6），完整复用既有 `frontend/styles/*` 与 `frontend/live/*.css` 保持界面视觉与交互零改动，接入强类型 `ApiClient`、Vue 3 `reactive` 状态管理与 `AppShell`/`AuthView`/`ModalHost`/`ToastHost`/`WorkspaceContent` SFC 外壳，同时保留 `frontend/live/` 支持 5 人团队按页面渐进替换为纯 Vue SFC；后端 `web.py` 优先提供 `frontend/web/dist/` 并自动回退 `frontend/live/`，Docker 升级为 `node:22-alpine` + Python 多阶段构建。详见 [frontend/web/README.md](../frontend/web/README.md)。
 
 2026-11-26：在 `lx/stage21a-workspace-governance` 分支完成 **Stage 21A（空间自治与团队治理）**：落地 4 级空间角色（`admin`/`editor`/`annotator`/`viewer`）、空间所有权转让、本空间已归属设备策略自治、空间总预算与成员子配额三层收敛及空间成员用量账单（schema `0017_workspace_governance`）。本地验证通过：后端 `234 passed, 1 skipped`，前端 `149 pass, 0 fail`。详见[Stage 21A 实施与验收](./stage21/实施与验收.md) 与 [OpenAPI](./stage21/openapi.json)。
