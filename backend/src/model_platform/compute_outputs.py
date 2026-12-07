@@ -1,7 +1,8 @@
 from datetime import datetime
 
 from .compute_schemas import InventoryInput
-from .outputs import Entity, Output
+from .governance_schemas import DevicePurpose
+from .outputs import Entity, Output, PageEnvelope
 
 
 class DeviceOut(Entity):
@@ -14,6 +15,8 @@ class DeviceOut(Entity):
     metrics: dict
     reserved_execution_id: str | None
     status: str
+    purpose: DevicePurpose = "shared"
+    selectable: bool | None = None
 
 
 class NodeOut(Entity):
@@ -34,6 +37,27 @@ class NodeOut(Entity):
     status: str
     online: bool
     devices: list[DeviceOut]
+
+
+class NodeCounts(Output):
+    total: int
+    online: int
+
+
+class DeviceCounts(Output):
+    total: int
+    occupied: int
+    disconnected_occupied: int
+
+
+class ResourceSummary(Output):
+    nodes: NodeCounts
+    cpu: DeviceCounts
+    cuda: DeviceCounts
+
+
+class NodePage(PageEnvelope[NodeOut]):
+    summary: ResourceSummary | None = None
 
 
 class EnrollmentOut(Output):
@@ -59,6 +83,12 @@ class WorkerReceipt(Output):
     enabled: bool
     heartbeat_seconds: int
     next_seq: int
+    credential_expires_at: datetime | None = None
+
+
+class CredentialReceipt(WorkerReceipt):
+    # 轮换出的新凭据只在本次响应里返回一次，服务端只存摘要。
+    credential: str
 
 
 class HeartbeatReceipt(WorkerReceipt):

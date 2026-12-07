@@ -1,20 +1,20 @@
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Header, Query, Request
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 
 from ..database import new_id
 from ..errors import Problem, response
 from ..job_models import Execution, ExecutionEvent, Job, Project
-from ..job_schemas import JobInput, ProjectInput
+from ..job_schemas import JobInput, JobPriorityInput, ProjectInput
 from ..models import Dataset, DatasetVersion, ModelAsset, ModelVersion
 from ..permissions import workspace_access
 from ..schemas import Input, TaskType
 from pydantic import Field
 from ..services.common import audit, commit, find_asset, page_data, revision_update, search_query, serialize
 from ..services.dataset_files import controlled_path
-from ..services.jobs import TERMINAL, action_for, create_job, get_job, inputs, job_view, stop_job, submit_job
+from ..services.jobs import TERMINAL, action_for, create_job, get_job, inputs, job_view, stop_job, submit_job, update_job_priority
 from ..services.presets import seed_presets
 from ..services.inference_contracts import inference_suggestion
 from ..services.console import job_summary
@@ -37,26 +37,29 @@ def job_options(workspace_id: str, request: Request, actor: Actor, db: Db):
     workspace_access(db, actor, workspace_id, "models.read")
     workspace_access(db, actor, workspace_id, "datasets.read")
     models = []
-    for version, model in db.execute(select(ModelVersion, ModelAsset).join(ModelAsset).where(ModelAsset.workspace_id == workspace_id).order_by(ModelVersion.created_at.desc()).limit(500)):
+    for version, model in db.execute(select(ModelVersion, ModelAsset).join(ModelAsset).where(ModelAsset.workspace_id == workspace_id, ModelAsset.archived.is_(False)).order_by(ModelVersion.created_at.desc()).limit(500)):
         item = {**serialize(version), "name": model.name, "task_type": model.task_type, "trainer_id": model.trainer_id}
         if model.trainer_id == "qwen-lora-v1" and version.status == "available":
             item["inference_suggestion"] = inference_suggestion(db, request.app.state.settings, workspace_id, version)
         models.append(item)
-    datasets = [{**serialize(version), "name": dataset.name, "task_type": dataset.task_type} for version, dataset in db.execute(select(DatasetVersion, Dataset).join(Dataset).where(Dataset.workspace_id == workspace_id, DatasetVersion.status == "available").order_by(DatasetVersion.created_at.desc()).limit(500))]
+    datasets = [{**serialize(version), "name": dataset.name, "task_type": dataset.task_type} for version, dataset in db.execute(select(DatasetVersion, Dataset).join(Dataset).where(Dataset.workspace_id == workspace_id, Dataset.archived.is_(False), DatasetVersion.status == "available").order_by(DatasetVersion.created_at.desc()).limit(500))]
     return response(request, {"models": models, "datasets": datasets})
 
 
 @router.get("/projects")
-def projects(workspace_id: str, request: Request, actor: Actor, db: Db, page: Page = 1, page_size: PageSize = 20, q: Search = ""):
+def projects(workspace_id: str, request: Request, actor: Actor, db: Db, page: Page = 1, page_size: PageSize = 20, q: Search = "", status: Literal['all', 'active', 'archived'] = 'all'):
     workspace_access(db, actor, workspace_id, "training.read")
-    data, pagination = page_data(db, search_query(select(Project).where(Project.workspace_id == workspace_id), q, Project.name), page, page_size)
+    query = select(Project).where(Project.workspace_id == workspace_id)
+    if status != 'all':
+        query = query.where(Project.archived.is_(status == 'archived'))
+    data, pagination = page_data(db, search_query(query, q, Project.name), page, page_size)
     return response(request, data, pagination=pagination)
 
 
 @router.post("/projects", status_code=201)
 def new_project(workspace_id: str, payload: ProjectInput, request: Request, actor: Actor, db: Db):
     workspace_access(db, actor, workspace_id, "training.write")
-    item = Project(id=new_id("prj"), workspace_id=workspace_id, name=payload.name, created_by=actor.id)
+    item = Project(id=new_id("prj"), workspace_id=workspace_id, **payload.model_dump(), created_by=actor.id)
     db.add(item); audit(db, actor, "projects.create", item.id, workspace_id); commit(db)
     return response(request, serialize(item))
 
@@ -87,7 +90,7 @@ def new_job(workspace_id: str, payload: JobInput, request: Request, actor: Actor
 
 @router.get("/jobs/{job_id}")
 def detail(workspace_id: str, job_id: str, request: Request, actor: Actor, db: Db):
-    return response(request, job_view(db, get_job(db, actor, workspace_id, job_id)))
+    return response(request, job_view(db, get_job(db, actor, workspace_id, job_id), request.app.state.settings))
 
 
 @router.patch("/jobs/{job_id}")
@@ -105,7 +108,8 @@ def edit_job(workspace_id: str, job_id: str, payload: JobInput, request: Request
 @router.post("/jobs/{job_id}/submit")
 def submit(workspace_id: str, job_id: str, request: Request, actor: Actor, db: Db, expected: Expected):
     job = get_job(db, actor, workspace_id, job_id, True)
-    return response(request, job_view(db, submit_job(db, request.app.state.settings, actor, job, expected)))
+    settings = request.app.state.settings
+    return response(request, job_view(db, submit_job(db, settings, actor, job, expected), settings))
 
 
 @router.post("/jobs/{job_id}/stop")
@@ -113,14 +117,30 @@ def stop(workspace_id: str, job_id: str, request: Request, actor: Actor, db: Db)
     return response(request, job_view(db, stop_job(db, actor, get_job(db, actor, workspace_id, job_id, True))))
 
 
+@router.patch("/jobs/{job_id}/priority")
+def change_priority(workspace_id: str, job_id: str, payload: JobPriorityInput, request: Request, actor: Actor, db: Db, expected: Expected):
+    job = update_job_priority(db, actor, workspace_id, job_id, payload.priority, expected)
+    return response(request, job_view(db, job, request.app.state.settings))
+
+
 @router.post("/jobs/{job_id}/retry", status_code=201)
-def retry(workspace_id: str, job_id: str, request: Request, actor: Actor, db: Db):
+def retry(workspace_id: str, job_id: str, request: Request, actor: Actor, db: Db,
+          idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key", max_length=128)] = None):
     job = get_job(db, actor, workspace_id, job_id, True)
     if job.status not in TERMINAL:
         raise Problem(409, "INVALID_STATE", "结束后的任务可以重跑")
+    if idempotency_key:
+        drafts = db.scalars(select(Job).where(Job.workspace_id == workspace_id, Job.created_by == actor.id, Job.status == "draft").order_by(Job.created_at.desc()).limit(50)).all()
+        for existing in drafts:
+            if (existing.snapshot or {}).get("retry_idempotency_key") == idempotency_key:
+                return response(request, job_view(db, existing))
     payload = JobInput(**{key: getattr(job, key) for key in JobInput.model_fields})
     payload.name = (job.name[:92] + " · 重跑")
-    return response(request, job_view(db, create_job(db, actor, workspace_id, payload)))
+    created = create_job(db, actor, workspace_id, payload)
+    if idempotency_key:
+        created.snapshot = {**(created.snapshot or {}), "retry_idempotency_key": idempotency_key}
+        commit(db)
+    return response(request, job_view(db, created))
 
 
 @router.get("/jobs/{job_id}/events")

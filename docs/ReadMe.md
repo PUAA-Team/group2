@@ -6,9 +6,43 @@
 
 2026-10-28 已确认一期真实训练覆盖文本分类、图像分类、小型 Qwen LoRA 微调，并接入真实大模型 API，完成智能标注、智能参数推荐和智能日志解释。模型和数据集由管理员或获授权用户从页面维护；外发数据采用工作空间授权、用户选定内容、脱敏预览确认后调用的方式。Agents、记忆、工具调用、新任务类型、训练器插件及云平台高级扩展入口作为后续方向。已进入[真实版本一期工程](./stage5/ReadMe.md)，先形成设计及 API 基线，再实现基础后端；实际完成状态见[实施进度](./stage5/实施进度与交接.md)。
 
-项目已接通真实数据、资源、训练、评估与内部推理流程，并完成云端控制、本机GPU执行的部署验证。8765纯前端原型保留用于对照；当前真实版本不包含自助注册及三项智能辅助的外部API实现，具体完成状态见当前进度。
+项目已接通真实数据、资源、训练、评估与内部推理流程，并完成云端控制、本机GPU执行的部署验证。8765纯前端原型保留用于对照；当前真实版本支持管理员建号、邀请注册及三项智能辅助。公共自由注册保持关闭，具体完成状态见当前进度。
 
 ## 当前进度
+
+2026-12-04：在 `lx/hotfix-structured-clone-modal` 分支完成 **Hotfix（弹窗 structuredClone 无法克隆 Vue reactive Proxy）**：生产 `/` 跑的是 Vue 前端（`frontend/web/dist`），store 的 ctx 是 `reactive()`，所有经 openModal 打开的弹窗拿到的 item 都是 reactive Proxy（或内含嵌套 Proxy），直接 `structuredClone(item)` 抛 `DataCloneError: #<Object> could not be cloned`，所有走 openModal 的功能都中招。新增 `frontend/live/modal-clone.js` 的 `cloneModalItem()`（先把值递归拍平为普通对象/数组再 structuredClone，仍有不可克隆值时回落 JSON 往返），`frontend/live/app.js` 与 `frontend/web/src/stores/app.ts` 的 openModal 共用；另加 `frontend/tests/hotfix-structured-clone-modal.test.js`（7 项，含用仓库自带 Vue 复现生产报错的断言）。本地验证通过：后端 `235 passed`（1 条既有 Starlette 弃用警告），前端 `156 pass, 0 fail`，`frontend/web` 的 `vue-tsc --noEmit && vite build` 通过（JS 262.02 kB）。无表结构变更，无新增接口。未合并 main，未部署，未推送。重新部署见本 hotfix 的汇报步骤（推分支触发 GitHub Actions 构建 GHCR 镜像，VPS 上改 RELEASE_ID 后拉起）。
+
+2026-11-26：在 `lx/stage22a-vue3-vite-migration` 分支完成 **Stage 22A（前端 Vue 3 + TypeScript + Vite 工程化迁移）**：新建 `frontend/web/`（Vue 3.5 + TypeScript 5.7 + Vite 6），完整复用既有 `frontend/styles/*` 与 `frontend/live/*.css` 保持界面视觉与交互零改动，接入强类型 `ApiClient`、Vue 3 `reactive` 状态管理与 `AppShell`/`AuthView`/`ModalHost`/`ToastHost`/`WorkspaceContent` SFC 外壳，同时保留 `frontend/live/` 支持 5 人团队按页面渐进替换为纯 Vue SFC；后端 `web.py` 优先提供 `frontend/web/dist/` 并自动回退 `frontend/live/`，Docker 升级为 `node:22-alpine` + Python 多阶段构建。详见 [frontend/web/README.md](../frontend/web/README.md)。
+
+2026-11-26：在 `lx/stage21a-workspace-governance` 分支完成 **Stage 21A（空间自治与团队治理）**：落地 4 级空间角色（`admin`/`editor`/`annotator`/`viewer`）、空间所有权转让、本空间已归属设备策略自治、空间总预算与成员子配额三层收敛及空间成员用量账单（schema `0017_workspace_governance`）。本地验证通过：后端 `234 passed, 1 skipped`，前端 `149 pass, 0 fail`。详见[Stage 21A 实施与验收](./stage21/实施与验收.md) 与 [OpenAPI](./stage21/openapi.json)。
+
+2026-11-26：在 `lx/stage20b-1-deploy-hardening` 分支完成 **Stage 20B-1（网关、数据库与容器运行时安全加固）**：db/gateway 加 `cap_drop: [ALL]` + `no-new-privileges`（按需保留 CHOWN/DAC_OVERRIDE/SETGID/SETUID 最小能力），网关加 healthcheck（wget 探 `/readyz`），网关镜像固定 `nginx:1.30.8-alpine`；nginx 配置改为 `.template` 并经 envsubst 渲染，统一加 HSTS（仅 HTTPS）、nosniff、`X-Frame-Options: DENY`、Referrer-Policy 与同源 CSP，证书路径改读 `${TLS_IP}`；旧 IP `47.93.115.188` 从现网配置与脚本中清除，改为 `.env` 的 `PUBLIC_HOST`/`TLS_IP`；certbot 镜像固定 `v5.10.0`；修了 `backup.sh` 备份错库的 bug（原先实际备份的是 postgres 维护库，现改为应用库 `model_platform`），备份新增 `tables.txt`/`backup.json` 清单，新建 `restore.sh`（摘要校验、停服务恢复、逐表行数与存储文件数校验、通过后才重启）与每日 03:00 备份 systemd 定时器；本地桩演练备份→恢复全流程通过，真实 PostgreSQL 演练待预发环境。本地验证通过：后端 `233 passed`（含新增 18 项部署加固回归测试），前端 `147 pass, 0 fail`。无表结构变更，无新增接口。未合并 main，未部署。详见[Stage 20B-1 实施与验收](./stage20b-1/实施与验收.md)与 [OpenAPI](./stage20b-1/openapi.json)。
+
+2026-11-26：在 `lx/stage20a-2-live-decoupling` 分支完成 **Stage 20A-2（前端 live/ 结构解耦与安全升级）**：live 所需通用原语（shell、NAV_GROUPS、ADMIN_NAV、badge、icon 等）与状态提示内聚迁移到 `frontend/live/ui/`，live/ 不再引用原型目录 `frontend/js/`；缓存版本标识统一为单一构建常量 `ASSET_VERSION = "stage20a-2"`（live/ 内 101 处 `?v=` 全一致，测试逐文件校验）；events.js 点击分发改为 `clickPipeline` + `Map<action, handler>`（25 个单动作）、dialogs.js 的 `||` 串联改为 `DIALOG_RENDERERS`（50 个 kind 到 10 个渲染函数）；`table()` 默认转义单元格、`raw()` 标记受信任片段，17 个调用点同步迁移。纯前端，无后端改动、无表结构变更、无新增接口。本地验证通过：后端 `215 passed`，前端 `147 pass, 0 fail`（含新增 5 项）。未合并 main，未部署。详见[Stage 20A-2 实施与验收](./stage20a-2/实施与验收.md)与 [OpenAPI](./stage20a-2/openapi.json)。
+
+2026-11-26：在 `lx/stage20a-1-password-reset` 分支完成 **Stage 20A-1（用户自助找回/重置密码）**：管理员签发一次性密码重置码（8 位无歧义字符，库里只存 HMAC-SHA-256 摘要，15 分钟过期、一次有效，签发新码作废旧码），用户在登录页“忘记密码”入口凭码自助重置并自动踢出全部历史会话；猜码失败计入账号维度限流桶（15 次锁定 15 分钟），已锁定账号仍可凭有效码重置解锁；迁移 `0016_password_reset_codes`（新建 `password_reset_codes` 表）。本地验证通过：后端 `215 passed`（含新增 8 项），前端 `142 pass, 0 fail`（含新增 2 项）。新增 2 个接口（OpenAPI 146 路径）。未合并 main，未部署。详见[Stage 20A-1 实施与验收](./stage20a-1/实施与验收.md)与 [OpenAPI](./stage20a-1/openapi.json)。
+
+2026-11-26：在 `lx/stage19b-3-login-rate-limit` 分支完成 **Stage 19B-3（登录限流与上传产物并发保护）**：登录在原有“账号+IP”单桶之外新增纯账号维度全局滑动计数（15 分钟窗口内累计 15 次失败锁定账号 15 分钟，轮换 IP 无法绕过）；`store_artifact()` 写盘前用条件更新抢占式声明产物槽位，并发双传只有一个成功、另一个按幂等/冲突处理不覆盖已落盘产物，写盘改用唯一临时文件名 `{execution.id}.{uuid}.zip`；迁移 `0015_login_account_rate_limit`（`login_attempts` 新增 `window_started_at`）。本地验证通过：后端 `207 passed`（含新增 4 项），前端 `140 pass, 0 fail`。无新增接口。未合并 main，未部署。详见[Stage 19B-3 实施与验收](./stage19b-3/实施与验收.md)与 [OpenAPI](./stage19b-3/openapi.json)。
+
+2026-11-26：在 `lx/stage19b-2-streaming-data` 分支完成 **Stage 19B-2（训练数据流式读取与单样本/空验证集零分母防护）**：新增 `iter_rows()` 生成器按行流式读 CSV/JSONL、图像只存原始字节并按需解码像素；单样本非分类任务全进训练集、空数据集明确报错、`scores()` 空标签/空验证集不再除零；`Classifier.train()` 空验证集跳过验证前向、`val_loss` 置 0。本地验证通过：后端 `203 passed`（含新增 12 项），前端 `140 pass, 0 fail`。无表结构变更，无新增接口。未合并 main，未部署。详见[Stage 19B-2 实施与验收](./stage19b-2/实施与验收.md)与 [OpenAPI](./stage19b-2/openapi.json)。
+
+2026-11-26：在 `lx/stage19b-1-credential-rotation` 分支完成 **Stage 19B-1（Worker 凭据轮换与已撤销节点防复活）**：已撤销节点重新接入时新建独立节点、旧记录保留，`machine_id` / `installation_id` 改为仅未撤销节点部分唯一；新增 `POST /api/worker/v1/rotate-credential` 与 `credential_expires_at`（默认 90 天），Worker 临期自动轮换并原子写入 `node-state.json`；迁移 `0014_worker_credential`。本地验证通过：后端 `191 passed`，前端 `140 pass, 0 fail`。未合并 main，未部署。详见[Stage 19B-1 实施与验收](./stage19/实施与验收.md)与 [OpenAPI](./stage19/openapi.json)。
+
+2026-11-26：在 `lx/stage19a-worker-deploy-hardening` 分支完成 **Stage 19A（SSRF IP 钉扎、CSRF 服务端密钥分离、Worker 异常处理与超时清理、部署备份加固）**。本地验证通过：后端 `187 passed, 1 skipped`，前端 `140 pass, 0 fail`。详见[Stage 19A 实施与验收](./stage19/实施与验收.md)。
+
+2026-11-26：在 `lx/stage18b-hardening-sessions` 分支完成 **Stage 18B（状态机/租约/并发加固、多端会话管理与管理端作业行内操作）**：新增过期租约自动回收、执行结案源状态白名单、`lock_batch`/`publish_operation` 乐观锁条件更新、`retry` 幂等、多端会话查看与踢出、管理端作业列表行内停止/重跑。本地验证通过：后端 `184 passed, 1 skipped`，前端 `140 pass, 0 fail`。详见[Stage 18B 实施与验收](./stage18/实施与验收.md) 与 [OpenAPI](./stage18/openapi.json)。
+
+2026-11-26：在 `lx/stage17a-storage-weights` 分支完成 **Stage 17A（统一默认文件存储与受控权重上传）** 与 **Stage 18A（控制台补齐与 `/assistants` 导航修复）**：新增模型受控权重上传（schema `0013_model_storage`）、工作台待处理事项、用户空间个人任务、数据集校验报告与标签分布、统计面板创建人/时间筛选。本地验证通过：后端 `181 passed, 1 skipped`，前端 `138 pass, 0 fail`。详见[Stage 17A/18A 实施与验收](./stage17/实施与验收.md) 与 [OpenAPI](./stage17/openapi.json)。
+
+2026-11-01：[项目、筛选与报告](./stage15/运行与验收.md)已发布20261101-15a，缓存stage15-1、schema0011_console。项目维护和归档、资产及管理组合筛选、密钥调用统计和期限、审计/评估导出均接入页面。164项镜像后端、126项前端、132项布局、5项PG迁移与并发检查通过；云端CPU真实训练/评估/服务和公网12项认证查询通过。[实拍与记录](./stage15/previews/ReadMe.md)、[继续入口](./stage15/实施进度与交接.md)。原记录保留，本机CPU/GPU继续暂停。
+
+2026-10-31：[一期补齐](./stage14/运行与验收.md)已发布20261031-14a1，缓存stage14-2、schema0010_templates。数据字段映射、共享参数模板接入真实页面，157项后端、120项前端及125项布局/状态检查通过；云端CPU完成页面提交训练、成员标注清洗协作、断网恢复，服务器内备份恢复通过。[截图与结果](./stage14/previews/ReadMe.md)、[20菜单未完成细项](./stage14/功能复核与后续批次.md)。本机CPU/GPU继续暂停。
+
+2026-10-31：[B5b资源治理](./stage13/B5b运行与验收.md)已上线20261031-13b5b，schema0009_audit、缓存stage13-5b。设备授权、历史监控、组共享预算、真实文件计量、归档、执行核查、管理作业标签和失败审计均接入页面。145项后端、115项前端、105项三视口布局、5项PostgreSQL迁移及竞争检查通过；[实拍](./stage13/previews/b5b/ReadMe.md)。本机GPU继续暂停，Qwen本轮回归和其他剩余事项已明确列出。[Claude Code排查](./stage13/ClaudeCode调用排查.md)完成可用路由和Read/Write核验。
+
+2026-10-31：[B5a结果与服务](./stage13/B5a运行与验收.md)已上线20261031-13b5a，schema0007_results、缓存stage13-5a。121项镜像内后端、109项云端前端、24项浏览器布局及双容器CPU真实闭环通过。[实拍](./stage13/previews/b5a/ReadMe.md)。B5b资源治理仍在实现，本机资源暂停不变；当前OpenAPI对应线上版本。
+
+2026-10-31：[B4智能辅助复核与验收](./stage13/B4代码复核与验收.md)已发布至20261031-13b4，schema0006_assist，缓存stage13-4。支持空间授权、固定外发预览、智能标注/参数/日志及人工采纳；111项后端、104项前端、24项云端浏览器布局和三项真实合成调用通过。[页面实拍](./stage13/previews/b4/ReadMe.md)。本机保持暂停；各空间外发默认关闭，B5/B6仍在后续范围。
 
 2026-10-29：[B3数据与人工标注](./stage13/B3运行与验收.md)已上线20261029-13b3，缓存stage13-3、schema0005_data。完成人工标注复核发布、真实清洗/划分/增强、样本图像浏览下载和版本来源；Windows94个后端用例、Linux94项、前端100项及本地/公网各72项布局通过。“数据工作流示例”空间可演示；节点心跳正常，保持用户的暂停接收设置。[实拍](./stage13/previews/b3/ReadMe.md)。三项智能辅助按[B4设计](./stage13/B4智能辅助设计.md)继续实现。
 
@@ -36,6 +70,11 @@
 
 ### 真实版本开发规划
 
+- [Stage 21A 空间自治与团队治理设计](./stage21/空间自治与团队治理设计.md)：4 级空间角色、所有权转让、空间总预算与成员子配额、本空间设备自治及空间用量账单（规划中）。
+- [真实版本开发路线图](./真实版本开发路线图.md)：模块化控制端下的分批任务、依赖、一期验收和后续扩展。
+- [Stage 16 索引](./stage16/ReadMe.md) · [16A 本地验收](./stage16/运行与验收.md) · [16B 本地验收](./stage16/16B本地验收.md)：设备用途、队列筛选、资源汇总和排队原因。旧云服务器已停止。
+- [项目维护、筛选与报告](./stage15/ReadMe.md)：项目资料/归档、管理筛选、密钥使用与期限、审计/评估导出；已完成云端验收并发布。
+- [一期补齐与完整流程验收](./stage14/ReadMe.md)：列映射、可复用参数模板、真实业务链及原型差异复核；先设计后实现，当前进度见该阶段交接。
 - [基础功能补齐与完整界面恢复](./stage13/ReadMe.md)：20个菜单逐项范围、原型差异、三项智能辅助、界面/API/数据与验收；B1～B3已发布，B4～B6继续实施。
 - [Linux 部署与本机 GPU 联调](./stage12/ReadMe.md)：部署包、远端环境、文件归属、独立节点身份和一次真实 GPU 训练验收。
 - [服务器监控](./stage12/服务器监控.md)：云服务器Komari Agent、自动注册、禁用远程控制与停用恢复。
@@ -66,6 +105,15 @@
 - [需求分析分工与时间安排](./需求分析/分工.md)：2026-10-19 更新。沿用 A、B、C、D、E、F、H、I、J、K 十人代号，分 Part 1 前序修订和 Part 2 需求分析；明确前两阶段拆分材料、1 张核心类图及 18 张顺序图、两组及合并报告、PPT、汇报和中间交接节点。
 - [业务模型与用例交互模型统一约定](./需求分析/业务模型与用例交互模型统一约定.md)：共同对象与类关系、权限和配额、状态与消息、各图内容、故障处理、45 个原用例追踪及新增条目；C/D/E/F 与报告作者共用。当前为协作约定，正式图与报告尚待制作。
 - [旧分工与统一口径](<./需求调研+需求建模/需求分析阶段分工与统一口径.md>)：历史 V0.2，保留数字编号和旧图目供追溯；本轮不再采用。
+
+### 架构调研与设计阶段协作
+
+- [阶段入口](./架构调研和设计/ReadMe.md)：课堂要求、课件、项目任务书和阅读版索引。
+- [系统架构设计说明书](./架构调研和设计/系统架构设计说明书.md) · [PDF](./架构调研和设计/系统架构设计说明书.pdf)：四层逻辑、模块化控制端、Worker、文件存储、部署拓扑、质量目标与 ADR。
+- [阶段任务与十人分工](./架构调研和设计/阶段任务与十人分工.md)列出必做事项、共用图、两组文字稿及提交安排。
+- [架构调研执行提纲](./架构调研和设计/架构调研执行提纲.md)说明四类调研的对象、负责人和报告产出。
+- [两组架构统一口径与方案草案](./架构调研和设计/两组架构统一口径与方案草案.md)说明模块化控制端、微服务对照、四层职责、部署、需求追踪与质量场景。
+- [作业 4 要求覆盖核对](./架构调研和设计/作业4要求覆盖核对.md)列出已补设计、正式提交物和待验证事项。
 
 ### 前端视觉方案审查
 

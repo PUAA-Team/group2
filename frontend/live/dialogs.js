@@ -1,8 +1,14 @@
-import { ACTIONS, btn, description, e, input, options, QUOTAS, select, taskOptions } from "./components.js?v=stage13-3a";
-import { computeDialog } from "./compute.js?v=stage13-3a";
-import { workflowDialog } from "./workflows.js?v=stage13-3a";
-import { administrationDialog } from "./administration.js?v=stage13-3a";
-import { dataDialog } from "./data-workflows.js?v=stage13-3a";
+import { ACTIONS, badge, btn, description, e, fieldsInfo, input, options, QUOTAS, select, table, taskOptions } from "./components.js?v=stage20a-2";
+import { computeDialog } from "./compute.js?v=stage20a-2";
+import { workflowDialog } from "./workflows.js?v=stage20a-2";
+import { administrationDialog } from "./administration.js?v=stage20a-2";
+import { dataDialog } from "./data-workflows.js?v=stage20a-2";
+import { assistantDialog } from "./assistant.js?v=stage20a-2";
+import { governanceDialog } from './governance.js?v=stage20a-2';
+import { parameterTemplateDialog } from './parameter-templates.js?v=stage20a-2';
+import { projectDialog } from './projects.js?v=stage20a-2';
+import { keyDialog } from './key-management.js?v=stage20a-2';
+import { queryDialog } from './query-controls.js?v=stage20a-2';
 
 function policyFields(item = {}, personal = false) {
   const checks = (name, label) => `<fieldset class="live-check-field"><legend>${label}</legend><div class="live-checks">${ACTIONS.map(([key, text]) => `<label><input type="checkbox" name="${name}" value="${key}" ${(item[name] || []).includes(key) ? "checked" : ""}/>${e(text)}</label>`).join("")}</div></fieldset>`;
@@ -10,10 +16,25 @@ function policyFields(item = {}, personal = false) {
     `<div class="live-field-grid">${QUOTAS.map(([key, label]) => input(label, key, item.quota?.[key] ?? "", `type="number" min="0" step="1" ${personal ? 'placeholder="继承"' : 'placeholder="0"'}`)).join("")}</div>`;
 }
 
+// 对话框 kind → 渲染函数路由表（替代原来的 || 串联；新增 kind 只需在此加一行）。
+const DIALOG_RENDERERS = new Map([
+  ...["project-new", "project-edit", "project-archive", "project-delete"].map(kind => [kind, projectDialog]),
+  ...["keys-expiry", "keys-example"].map(kind => [kind, keyDialog]),
+  ["query-filter", queryDialog],
+  ...["parameter-template-list", "parameter-template-new", "parameter-template-edit", "parameter-template-archive"].map(kind => [kind, parameterTemplateDialog]),
+  ...["gov-device-policy", "gov-group-budget", "gov-workspace-budget", "gov-archive", "gov-delete", "gov-review"].map(kind => [kind, governanceDialog]),
+  ...["assistant-policy", "assistant-annotation-new", "assistant-parameters-new", "assistant-logs-new", "assistant-apply"].map(kind => [kind, assistantDialog]),
+  ...["data-annotation-new", "data-operation-new", "data-publish", "annotation-publish", "data-cancel"].map(kind => [kind, dataDialog]),
+  ...["settings-edit", "connection-new", "connection-edit", "invite-new", "password-own", "password-reset", "profile", "workspace-edit", "workspace-invite", "workspace-join", "workspace-delete", "member-remove", "user-access", "group-members"].map(kind => [kind, administrationDialog]),
+  ...["enroll-new", "local-worker", "node-edit", "node-toggle", "node-revoke", "enrollment-revoke", "local-stop"].map(kind => [kind, computeDialog]),
+  ...["job-new", "job-edit", "job-stop", "job-priority", "service-invoke", "key-new", "key-revoke", "key-rotate"].map(kind => [kind, workflowDialog]),
+]);
+
 export function renderDialog(modal, ctx) {
   if (!modal) return "";
   const item = modal.item || {};
-  let { title = "", fields = "", submit = "保存", wide = false, readOnly = false } = dataDialog(modal, ctx) || administrationDialog(modal, ctx) || computeDialog(modal, ctx) || workflowDialog(modal, ctx) || {};
+  const renderer = DIALOG_RENDERERS.get(modal.kind);
+  let { title = "", fields = "", submit = "保存", wide = false, readOnly = false } = renderer ? renderer(modal, ctx) || {} : {};
   if (modal.kind === "workspace-new") { title = "创建工作空间"; fields = input("空间名称", "name", "", 'required maxlength="100"'); submit = "创建"; }
   if (["model-new", "dataset-new"].includes(modal.kind)) {
     const model = modal.kind === "model-new";
@@ -24,13 +45,27 @@ export function renderDialog(modal, ctx) {
   }
   if (modal.kind === "asset-edit") { title = "修改名称与说明"; fields = input("名称", "name", item.name, 'required maxlength="100"') + description(item.description); }
   if (modal.kind === "model-version") { title = "登记模型版本"; fields = input("版本", "version", "", 'required maxlength="64" placeholder="例如 v1.0"') + input("模型来源", "source_ref", item.source_ref, 'required maxlength="1000"'); submit = "登记"; }
+  if (modal.kind === "model-upload") {
+    title = "上传受控权重"; submit = "上传";
+    fields = `<div class="notice">仅支持包含 manifest.json 与 safetensors 权重的受控 .zip 包（≤ 64 MiB）。</div>` +
+      input("版本", "version", "", 'required maxlength="64" placeholder="例如 import-v1"') +
+      `<div class="field"><label for="model-weight-file">选择权重包</label><input id="model-weight-file" name="file" class="input live-file" type="file" required accept=".zip" /></div>`;
+  }
   if (modal.kind === "dataset-version") {
     title = "导入数据版本"; submit = "导入";
     fields = `<div class="heading-actions">${btn("下载模板", "template", item.task_type)}</div><div class="field"><label for="version-file">选择文件</label><input id="version-file" name="file" class="input live-file" type="file" required accept="${item.task_type === "llm_sft" ? ".jsonl" : item.task_type === "image_classification" ? ".zip" : ".csv"}" /></div>`;
   }
   if (modal.kind === "member") {
-    title = item.user_id ? "修改成员角色" : "添加空间成员";
-    fields = input("已有用户账号", "account", item.account, `required maxlength="64" ${item.user_id ? "readonly" : ""}`) + select("空间角色", "role", options([["editor", "编辑者"], ["viewer", "查看者"]], item.role || "editor"));
+    title = item.user_id ? "配置空间成员" : "添加空间成员";
+    const sub = item.quota || {};
+    fields = input("已有用户账号", "account", item.account, `required maxlength="64" ${item.user_id ? "readonly" : ""}`) +
+      select("空间角色", "role", options([["admin", "空间管理员"], ["editor", "研发成员"], ["annotator", "标注员"], ["viewer", "查看者"]], item.role || "editor")) +
+      `<div class="live-field-grid">${QUOTAS.map(([key, label]) => input(`空间子配额：${label}`, `quota_${key}`, sub[key] ?? "", 'type="number" min="0" max="10000" placeholder="不另设上限"')).join("")}</div>`;
+  }
+  if (modal.kind === "transfer-owner") {
+    title = "转让空间所有权"; submit = "确认转让";
+    fields = `<div class="notice">转让后目标成员将成为空间所有者，您将保留空间管理员身份。</div>` +
+      fieldsInfo([["目标成员", e(item.display_name)], ["账号", e(item.account)]]);
   }
   if (["group-new", "group-edit"].includes(modal.kind)) { title = modal.kind === "group-new" ? "新增用户组" : "配置用户组"; fields = input("用户组名称", "name", item.name, 'required maxlength="100"') + policyFields(item); wide = true; }
   if (["user-new", "user-edit"].includes(modal.kind)) {
@@ -48,6 +83,18 @@ export function renderDialog(modal, ctx) {
   if (modal.kind === "examples") {
     title = "添加示例资产"; submit = "添加";
     fields = `<div class="live-checks live-checks-stacked"><label><input type="checkbox" name="examples" value="text" checked />文本分类</label><label><input type="checkbox" name="examples" value="sft" checked />Qwen LoRA</label><label><input type="checkbox" name="examples" value="image" checked />图像分类</label></div>`;
+  }
+  if (modal.kind === "dataset-report") {
+    title = "数据集校验报告"; readOnly = true; wide = true;
+    const rows = (item.label_distribution || []).map(row => [row.label, row.count, `${((Number(row.ratio) || 0) * 100).toFixed(1)}%`]);
+    fields = fieldsInfo([
+      ["版本", `v${e(item.number ?? "")}`],
+      ["样本数", e(item.sample_count ?? 0)],
+      ["空标签样本", e(item.empty_labels ?? 0)],
+      ["文件大小", `${((Number(item.size_bytes) || 0) / 1024).toFixed(1)} KiB`],
+      ["完整性", badge(item.integrity_ok ? "正常" : "异常")],
+      ["SHA256", `<code>${e(item.sha256 || "—")}</code>`],
+    ]) + `<div class="section-heading"><h2>标签分布</h2></div>` + table(["标签", "样本数", "占比"], rows, "暂无标签样本");
   }
   return `<div class="modal-layer" id="live-modal"><div class="modal-scrim" data-action="close-modal"></div><section class="modal-panel ${wide ? "modal-wide" : ""}" role="dialog" aria-modal="true" aria-labelledby="live-dialog-title"><form data-form="dialog">
     <div class="modal-header"><h2 id="live-dialog-title">${e(title)}</h2><button class="icon-button" type="button" data-action="close-modal" aria-label="关闭">×</button></div><div class="modal-body stack"><div class="notice notice-danger" data-modal-error role="alert" hidden></div>${fields}</div><div class="modal-footer">${btn(readOnly ? "关闭" : "取消", "close-modal")}${readOnly ? "" : `<button class="btn btn-primary" type="submit">${submit}</button>`}</div></form></section></div>`;

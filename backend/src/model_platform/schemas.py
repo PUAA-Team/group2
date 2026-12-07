@@ -53,6 +53,33 @@ class Login(Input):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
 
 
+class PasswordResetCodeIssue(Input):
+    """管理员签发一次性密码重置码：按账号签发。"""
+    account: str = Field(min_length=1, max_length=64)
+
+
+class PasswordReset(Input):
+    """用户凭重置码自助重置密码：账号 + 8 位重置码 + 新密码。"""
+    account: str = Field(min_length=1, max_length=64)
+    code: str = Field(min_length=8, max_length=8)
+    password: str = Field(min_length=12, max_length=256, strict=True)
+
+    @field_validator("code", mode="before")
+    @classmethod
+    def normalize_code(cls, value):
+        # 重置码为 8 位无歧义大写字母数字，输入时容忍小写与首尾空格。
+        return value.strip().upper() if isinstance(value, str) else value
+
+    @field_validator("password", mode="before")
+    @classmethod
+    def password_not_blank(cls, value):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("密码不能为空")
+        return value
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
+
+
 class UserCreate(Policy):
     account: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{2,63}$")
     display_name: str = Field(min_length=1, max_length=100)
@@ -111,13 +138,34 @@ class SetupInput(Input):
 class MemberInput(Input):
     user_id: str | None = None
     account: str | None = Field(default=None, min_length=3, max_length=64)
-    role: Literal["editor", "viewer"]
+    role: Literal["admin", "editor", "annotator", "viewer"]
+    quota: dict[str, int | None] | None = None
+
+    @field_validator("quota")
+    @classmethod
+    def check_member_quota(cls, value):
+        if value is None:
+            return None
+        cleaned = {}
+        for key, limit in value.items():
+            if key not in QUOTAS:
+                raise ValueError(f"未知配额项: {key}")
+            if limit is None:
+                continue
+            if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0 or limit > 10000:
+                raise ValueError(f"配额 {key} 须为 0～10000 之间的整数")
+            cleaned[key] = limit
+        return cleaned
 
     @model_validator(mode="after")
     def one_identity(self):
         if bool(self.user_id) == bool(self.account):
             raise ValueError("请选择一个已有用户或填写账号")
         return self
+
+
+class WorkspaceOwnerTransfer(Input):
+    user_id: str = Field(min_length=1, max_length=40)
 
 
 def safe_source(value):

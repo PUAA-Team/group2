@@ -1,17 +1,55 @@
 from datetime import timedelta
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 
 from ..compute_models import ComputeDevice
 from ..administration_models import PlatformSetting
-from ..database import aware, new_id, utcnow
+from ..database import new_id, utcnow
 from ..errors import Problem
-from ..job_models import Execution, Job
+from ..governance_models import DevicePolicy
+from ..job_models import Execution, Job, Project, ServiceCall
 from ..models import User
-from ..permissions import effective_policy, workspace_access
+from ..permissions import workspace_access
+from .call_lifecycle import finish_call
 from .common import commit
 from .compute import lock_node
-from .jobs import ACTIVE, action_for
+from .jobs import ACTIVE, action_for, personal_capacity_available
+from .budgets import allocation_allowed, workspace_allocation_allowed
+from .resource_policies import device_allowed, device_fits, node_accepts_tasks, purpose_matches, runtime_fits
+from .asset_lifecycle import ensure_active, lock_active
+
+CLAIM_BATCH = 64
+QUEUE_KINDS = ("train", "evaluate", "service")
+
+
+def candidates_for_node(db, node, runtime, devices):
+    trainers = runtime.get("trainers", ())
+    if not trainers:
+        return
+    capacities = {}
+    for device, rule in devices:
+        for kind in QUEUE_KINDS:
+            if purpose_matches(rule.get("purpose", "shared"), kind):
+                key = kind, device.kind
+                capacities[key] = max(capacities.get(key, 0), device.memory_mb)
+    if not capacities:
+        return
+    possible = [and_(Job.kind == kind, Job.device_kind == device_kind, Job.min_memory_mb <= memory)
+                for (kind, device_kind), memory in capacities.items()]
+    query = (select(Job).where(Job.workspace_id == node.workspace_id, Job.status == "queued",
+             or_(Job.node_id.is_(None), Job.node_id == node.id),
+             Job.snapshot["trainer_id"].as_string().in_(trainers), or_(*possible))
+             .order_by(Job.priority.desc(), Job.created_at, Job.id).limit(CLAIM_BATCH))
+    page = query
+    while True:
+        batch = db.scalars(page).all()
+        yield from batch
+        if len(batch) < CLAIM_BATCH:
+            return
+        last = batch[-1]
+        page = query.where(or_(Job.priority < last.priority,
+            and_(Job.priority == last.priority, Job.created_at > last.created_at),
+            and_(Job.priority == last.priority, Job.created_at == last.created_at, Job.id > last.id)))
 
 
 def assignment(db, execution):
@@ -22,13 +60,65 @@ def assignment(db, execution):
             "event_seq": execution.event_seq}
 
 
+def reclaim_expired_leases(db, node_id=None):
+    """回收租约已超时的未结案执行，释放设备占用与并发槽位。"""
+    now = utcnow()
+    query = select(Execution).where(Execution.finished_at.is_(None), Execution.lease_until < now)
+    if node_id is not None:
+        query = query.where(Execution.node_id == node_id)
+    expired = db.scalars(query).all()
+    if not expired:
+        return 0
+    reclaimed = 0
+    for execution in expired:
+        res = db.execute(
+            update(Execution)
+            .where(Execution.id == execution.id, Execution.finished_at.is_(None))
+            .values(status="failed", finished_at=now)
+            .execution_options(synchronize_session=False)
+        )
+        if not res.rowcount:
+            continue
+        reclaimed += 1
+        db.execute(
+            update(Job)
+            .where(Job.id == execution.job_id, Job.status.in_(ACTIVE))
+            .values(
+                status="failed",
+                error="执行租约超时，Worker 已失联",
+                revision=Job.revision + 1,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        db.execute(
+            update(ComputeDevice)
+            .where(ComputeDevice.id == execution.device_id, ComputeDevice.reserved_execution_id == execution.id)
+            .values(reserved_execution_id=None)
+            .execution_options(synchronize_session=False)
+        )
+        job = db.get(Job, execution.job_id)
+        if job and job.kind == "service":
+            for call in db.scalars(select(ServiceCall).where(ServiceCall.job_id == job.id, ServiceCall.status == "pending")):
+                finish_call(call, "failed", {"error": "执行租约超时"})
+    if reclaimed:
+        commit(db)
+    return reclaimed
+
+
 def claim(db, node, settings, known):
     lock_node(db, node)
+    if not node.approved or node.revoked or not node.enabled:
+        return None
+    reclaim_expired_leases(db, node.id)
     outstanding = db.scalars(select(Execution).where(Execution.node_id == node.id, Execution.finished_at.is_(None))).all()
     for execution in outstanding:
         if execution.id not in known:
-            return {**assignment(db, execution), "redelivered": True}
-    if not node.approved or not node.enabled or not node.last_seen_at or (utcnow() - aware(node.last_seen_at)).total_seconds() > settings.node_timeout_seconds or len(outstanding) >= node.slots:
+            job = db.get(Job, execution.job_id)
+            if job and job.status in {"preparing", "running", "ready", "stopping"}:
+                return {**assignment(db, execution), "redelivered": True}
+    if not node_accepts_tasks(node, settings) or len(outstanding) >= node.slots:
+        return None
+    if node.inventory.get('runtime', {}).get('execution_contract_version', 0) < 1:
         return None
     # 全局策略行串行保护跨节点的总并发上限。
     db.execute(update(PlatformSetting).where(PlatformSetting.id == "platform").values(revision=PlatformSetting.revision))
@@ -36,17 +126,15 @@ def claim(db, node, settings, known):
     if db.scalar(select(func.count()).select_from(Job).where(Job.status.in_(ACTIVE))) >= platform_config(db).global_concurrent_jobs:
         db.commit()
         return None
-    trainers = node.inventory.get("runtime", {}).get("trainers", [])
-    devices = db.scalars(select(ComputeDevice).where(ComputeDevice.node_id == node.id, ComputeDevice.present.is_(True), ComputeDevice.reserved_execution_id.is_(None)).order_by(ComputeDevice.id)).all()
-    candidates = db.scalars(select(Job).where(Job.workspace_id == node.workspace_id, Job.status == "queued").order_by(Job.priority.desc(), Job.created_at, Job.id).limit(200)).all()
-    for job in candidates:
-        if job.snapshot.get("trainer_id") not in trainers or job.node_id and job.node_id != node.id:
-            continue
-        if job.snapshot.get("config", {}).get("inference") is not None and node.inventory.get("runtime", {}).get("inference_contract_version", 0) < 1:
-            continue
-        device = next((item for item in devices if item.kind == job.device_kind and item.memory_mb >= job.min_memory_mb
-                       and (item.kind != "cuda" or node.inventory.get("runtime", {}).get("cuda_available"))), None)
-        if device is None:
+    runtime = node.inventory.get("runtime", {})
+    rows = db.execute(select(ComputeDevice, DevicePolicy.value)
+        .outerjoin(DevicePolicy, DevicePolicy.id == ComputeDevice.id)
+        .where(ComputeDevice.node_id == node.id, ComputeDevice.present.is_(True),
+               ComputeDevice.reserved_execution_id.is_(None)).order_by(ComputeDevice.id))
+    devices = [(item, rule or {}) for item, rule in rows if (rule or {}).get("enabled", True)
+               and (item.kind != "cuda" or runtime.get("cuda_available"))]
+    for job in candidates_for_node(db, node, runtime, devices):
+        if not runtime_fits(job, runtime):
             continue
         # 同一用户跨节点领取串行核验，避免两个节点同时突破并发额度。
         db.execute(update(User).where(User.id == job.created_by).values(revision=User.revision).execution_options(synchronize_session=False))
@@ -54,19 +142,31 @@ def claim(db, node, settings, known):
         try:
             if not actor.active:
                 continue
+            # 先锁定并刷新组，再核验继承权限/额度，避免沿用调整前的配置。
+            if not allocation_allowed(db, actor, job.device_kind):
+                continue
             workspace_access(db, actor, job.workspace_id, action_for(job.kind, True))
+            if job.project_id:
+                project = db.get(Project, job.project_id)
+                if not project or project.workspace_id != job.workspace_id:
+                    continue
+                lock_active(db, project)
+            from ..models import Dataset, DatasetVersion, ModelAsset, ModelVersion
+            model_version = db.get(ModelVersion, job.model_version_id)
+            ensure_active(db.get(ModelAsset, model_version.model_id))
+            if job.dataset_version_id:
+                data_version = db.get(DatasetVersion, job.dataset_version_id)
+                ensure_active(db.get(Dataset, data_version.dataset_id))
         except Problem:
             continue
-        _, quota = effective_policy(db, actor)
-        active = select(Job).where(Job.created_by == actor.id, Job.status.in_(ACTIVE))
-        count = db.scalar(select(func.count()).select_from(active.subquery()))
-        gpu = db.scalar(select(func.count()).select_from(active.where(Job.device_kind == "cuda").subquery()))
-        if count >= quota["concurrent_jobs"] or device.kind == "cuda" and gpu >= quota["gpu_count"]:
+        device = next((item for item, rule in devices if device_fits(job, item, runtime)
+                       and device_allowed(rule, actor, job.kind)), None)
+        if device is None or not personal_capacity_available(db, actor, job.device_kind, job.workspace_id) or not workspace_allocation_allowed(db, job.workspace_id, job.device_kind):
             continue
         result = db.execute(update(Job).where(Job.id == job.id, Job.status == "queued").values(status="preparing", revision=Job.revision + 1).execution_options(synchronize_session=False))
         if not result.rowcount:
             continue
-        execution = Execution(id=new_id("exe"), job_id=job.id, node_id=node.id, device_id=device.id, lease_until=utcnow() + timedelta(seconds=30))
+        execution = Execution(id=new_id("exe"), job_id=job.id, node_id=node.id, device_id=device.id, group_id=actor.group_id, lease_until=utcnow() + timedelta(seconds=30))
         result = db.execute(update(ComputeDevice).where(ComputeDevice.id == device.id, ComputeDevice.reserved_execution_id.is_(None)).values(reserved_execution_id=execution.id))
         if not result.rowcount:
             db.rollback(); return None

@@ -50,6 +50,23 @@ class LoginAttempt(Base):
     key_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
     failures: Mapped[int] = mapped_column(Integer, default=0)
     blocked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # 账号维度滑动窗口的起始时间；单 IP 桶不使用该字段。
+    window_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class PasswordResetCode(Timestamp, Base):
+    """一次性密码重置码（Stage 20A-1）：管理员签发，用户凭码自助重置密码。
+
+    明文码只在签发响应里返回一次，库里只存 HMAC-SHA-256 摘要；
+    码 15 分钟过期，一次有效，重置成功后自动踢出该用户全部历史会话。
+    """
+    __tablename__ = "password_reset_codes"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    code_digest: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
 
 
 class Workspace(Timestamp, Revision, Base):
@@ -64,6 +81,7 @@ class Membership(Base):
     workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), primary_key=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
     role: Mapped[str] = mapped_column(String(10))
+    quota: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class ModelAsset(Timestamp, Revision, Base):
@@ -76,6 +94,7 @@ class ModelAsset(Timestamp, Revision, Base):
     trainer_id: Mapped[str] = mapped_column(String(64))
     source_ref: Mapped[str] = mapped_column(String(1000))
     description: Mapped[str] = mapped_column(Text, default="")
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class ModelVersion(Timestamp, Base):
@@ -85,6 +104,9 @@ class ModelVersion(Timestamp, Base):
     model_id: Mapped[str] = mapped_column(ForeignKey("models.id"), index=True)
     version: Mapped[str] = mapped_column(String(64))
     source_ref: Mapped[str] = mapped_column(String(1000))
+    storage_key: Mapped[str | None] = mapped_column(String(200), unique=True)
+    sha256: Mapped[str | None] = mapped_column(String(64))
+    size_bytes: Mapped[int | None] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(24), default="registered")
     created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
 
@@ -97,6 +119,7 @@ class Dataset(Timestamp, Revision, Base):
     name: Mapped[str] = mapped_column(String(100))
     task_type: Mapped[str] = mapped_column(String(32))
     description: Mapped[str] = mapped_column(Text, default="")
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class DatasetVersion(Timestamp, Base):
@@ -124,3 +147,5 @@ class AuditEvent(Timestamp, Base):
     action: Mapped[str] = mapped_column(String(64))
     target_id: Mapped[str] = mapped_column(String(40))
     result: Mapped[str] = mapped_column(String(24), default="success")
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    request_id: Mapped[str | None] = mapped_column(String(32))

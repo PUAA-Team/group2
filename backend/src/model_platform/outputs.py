@@ -93,6 +93,7 @@ class MemberOut(Output):
     workspace_id: str
     user_id: str
     role: str
+    quota: dict[str, int] | None = None
 
 
 class MemberSummaryOut(MemberOut):
@@ -113,6 +114,7 @@ class DatasetOut(Entity):
     task_type: str
     description: str
     revision: int
+    archived: bool = False
 
 
 class ModelOut(DatasetOut):
@@ -124,6 +126,8 @@ class ModelVersionOut(Entity):
     model_id: str
     version: str
     source_ref: str
+    sha256: str | None = None
+    size_bytes: int | None = None
     status: str
     created_by: str
 
@@ -160,3 +164,5 @@ class AuditOut(Entity):
     action: str
     target_id: str
     result: str
+    error_code: str | None = None
+    request_id: str | None = None
