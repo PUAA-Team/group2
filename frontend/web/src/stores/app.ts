@@ -326,11 +326,15 @@ export async function load() {
         );
       }
     } else if (!ctx.forbidden && ctx.workspace && ctx.path === "/space" && ctx.access.actions.includes("members.manage")) {
+      const billParams = new URLSearchParams();
+      for (const key of ["created_from", "created_to"]) {
+        if (ctx.params.get(key)) billParams.set(key, ctx.params.get(key)!);
+      }
       const [members, invites, joinRequests, governanceSummary] = await Promise.all([
         api.request(`${base}/members?page=${ctx.page}&page_size=20`, { signal }),
         api.request(`${base}/invites`, { signal }),
         api.request(`${base}/join-requests`, { signal }),
-        api.request(`${base}/governance/summary`, { signal }),
+        api.request(`${base}/governance/summary${billParams.size ? `?${billParams}` : ""}`, { signal }),
       ]);
       data.members = members;
       data.invites = invites.data;

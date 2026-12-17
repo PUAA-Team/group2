@@ -11,9 +11,10 @@ export function filterControls(ctx) {
 export function queryDialog(modal) {
   if (modal.kind !== 'query-filter') return null;
   const item = modal.item;
+  const dates = `<div class="live-field-grid">${input('开始日期', 'created_from', item.created_from || '', 'type="date"')}${input('结束日期', 'created_to', item.created_to || '', 'type="date"')}</div>`;
+  if (item.path === '/space') return { title: '账单时间区间', submit: '应用筛选', fields: dates };
   return { title: '筛选条件', submit: '应用筛选', fields: input(item.path === '/admin/audit' ? '操作者名称' : '创建人名称', 'creator', item.creator || '', 'maxlength="100"') +
-    `<div class="live-field-grid">${input('开始日期', 'created_from', item.created_from || '', 'type="date"')}${input('结束日期', 'created_to', item.created_to || '', 'type="date"')}</div>` +
-    (item.path === '/admin/audit' ? input('操作代码', 'action', item.action || '', 'maxlength="100"') : '') };
+    dates + (item.path === '/admin/audit' ? input('操作代码', 'action', item.action || '', 'maxlength="100"') : '') };
 }
 
 function destination(item, form) {

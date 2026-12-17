@@ -60,6 +60,71 @@ class NodePage(PageEnvelope[NodeOut]):
     summary: ResourceSummary | None = None
 
 
+class DashboardSlice(Output):
+    key: str
+    label: str
+    count: int
+
+
+class DashboardPeriod(Output):
+    days: int
+    start_at: datetime
+    end_at: datetime
+
+
+class DashboardJobs(Output):
+    total: int
+    slices: list[DashboardSlice]
+
+
+class DashboardUsers(Output):
+    total_users: int
+    total_jobs: int
+    slices: list[DashboardSlice]
+
+
+class DashboardGpuModel(Output):
+    model: str
+    total: int
+    occupied: int
+    idle: int
+    unavailable: int
+
+
+class DashboardGpu(Output):
+    total: int
+    schedulable: int
+    occupied: int
+    idle: int
+    unavailable: int
+    models: list[DashboardGpuModel]
+
+
+class DashboardQueueJob(Output):
+    id: str
+    name: str
+    created_at: datetime
+    waited_seconds: int
+    reason_code: str
+    reason: str
+
+
+class DashboardQueue(Output):
+    queued: int
+    running: int
+    mine: int
+    jobs: list[DashboardQueueJob]
+
+
+class ResourceDashboardOut(Output):
+    period: DashboardPeriod
+    generated_at: datetime
+    jobs: DashboardJobs
+    users: DashboardUsers
+    gpu: DashboardGpu
+    queue: DashboardQueue
+
+
 class EnrollmentOut(Output):
     id: str
     expires_at: datetime

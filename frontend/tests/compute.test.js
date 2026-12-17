@@ -10,13 +10,13 @@ const ctx = { path: "/admin/resources", params: new URLSearchParams(), q: "", wo
   data: { data: [node], runtime: { local_enabled: true, runtimes: [{ id: "llm", configured: true, name: "Qwen" }] } } };
 
 test("资源页显示真实硬件，未知利用率不冒充零", () => {
-  const html = renderCompute(ctx);
+  const html = renderCompute({ ...ctx, params: new URLSearchParams("tab=devices") });
   assert.ok(html.includes("RTX 4060") && html.includes("8188 MiB"));
   assert.ok(html.includes("CUDA 就绪") && !html.includes("0%"));
   assert.ok(html.includes("接入本机") && html.includes("生成接入命令"));
 });
 test("查看者资源页没有接入或变更操作", () => {
-  const html = renderCompute({ ...ctx, path: "/monitor", session: { user: { is_admin: false }, access: { actions: ["resources.read", "resources.manage"] } }, access: { actions: ["resources.read"] } });
+  const html = renderCompute({ ...ctx, params: new URLSearchParams("tab=devices"), path: "/monitor", session: { user: { is_admin: false }, access: { actions: ["resources.read", "resources.manage"] } }, access: { actions: ["resources.read"] } });
   assert.ok(!html.includes("生成接入命令") && !html.includes("接入本机"));
 });
 test("接入命令显示遮蔽版本，复制内容保留在受控状态", () => {
@@ -33,7 +33,7 @@ test("资源新增和节点修改提供完整弹窗字段", () => {
 });
 
 test("资源列表按当前空间请求汇总，翻页后展示服务端总数", async () => {
-  const page = { ...ctx, path: "/monitor", page: 2,
+  const page = { ...ctx, path: "/monitor", page: 2, params: new URLSearchParams("tab=devices"),
     session: { user: { is_admin: false }, access: { actions: ["resources.read"] } } };
   const api = { async request(path) {
     assert.match(path, /^\/workspaces\/wsp_1\/resources\?page=2&.*include_summary=true$/);

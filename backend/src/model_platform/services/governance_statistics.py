@@ -28,7 +28,7 @@ def resource_totals(db, actions, space, kinds):
     files = select(func.sum(StoredObject.size_bytes)).where(StoredObject.kind.in_(allowed))
     if space:
         files = files.where(StoredObject.workspace_id == space)
-    executions = select(Execution).join(Job).where(Job.device_kind == 'cuda', Job.kind.in_(kinds), Execution.finished_at.is_not(None))
+    executions = select(Execution).join(Job).where(Job.device_kind == 'cuda', Job.kind.in_(kinds), Job.mock.is_(False), Execution.finished_at.is_not(None))
     if space:
         executions = executions.where(Job.workspace_id == space)
     seconds = 0

@@ -85,6 +85,12 @@ def workspace_access(db, user, workspace_id, action):
         if "members.manage" in denied:
             raise Problem(403, "FORBIDDEN", "无权执行此操作")
         return workspace
+    if action == "resources.read" and is_workspace_admin(user, workspace, member):
+        group = db.get(UserGroup, user.group_id) if user.group_id else None
+        denied = set(user.deny_actions) | (set(group.deny_actions) if group else set())
+        if "resources.read" in denied:
+            raise Problem(403, "FORBIDDEN", "无权执行此操作")
+        return workspace
     require_action(db, user, action)
     if not user.is_admin and member.role == "viewer" and action.endswith(WRITE_SUFFIXES):
         raise Problem(403, "FORBIDDEN", "当前成员角色只允许读取")

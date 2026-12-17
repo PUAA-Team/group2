@@ -1,4 +1,5 @@
 import { ACTIONS, badge, btn, can, card, date, e, fieldsInfo, link, pageHeader, pager, QUOTAS, raw, table, tag, TASKS, workspaceRequired } from "../components.js?v=stage20a-2";
+import { filterControls } from "../query-controls.js?v=stage20a-2";
 
 const JOB_STATUS_LABELS = { draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中", stopping: "停止中", succeeded: "已完成", failed: "失败", stopped: "已停止", cancelled: "已取消" };
 
@@ -43,17 +44,23 @@ export function renderSpace(ctx) {
     return QUOTAS.filter(([k]) => q[k] != null).map(([k, label]) => `${label}:${q[k]}`).join(" / ") || "跟随平台";
   };
   const gov = ctx.data.governanceSummary;
-  const govSection = gov ? `<div class="section-heading"><h2>空间预算与成员账单</h2>${ctx.session?.user?.is_admin ? btn("配置空间预算", "gov-workspace-budget", ctx.workspace.id) : ""}</div>` +
+  const usage = gov?.usage || {};
+  const hours = seconds => `${((seconds || 0) / 3600).toFixed(2)} 小时`;
+  const govSection = gov ? `<div class="section-heading"><h2>空间预算与成员账单</h2><div class="heading-actions">${filterControls(ctx)}${ctx.session?.user?.is_admin ? btn("配置空间预算", "gov-workspace-budget", ctx.workspace.id) : ""}</div></div>` +
     fieldsInfo([
       ["并发预算", `${gov.budget.usage.concurrent_jobs} / ${gov.budget.concurrent_jobs ?? "不限"}`],
       ["GPU 预算", `${gov.budget.usage.gpu_count} / ${gov.budget.gpu_count ?? "不限"}`],
       ["存储预算", `${(gov.budget.usage.storage_bytes / 1048576).toFixed(2)} MiB / ${gov.budget.storage_gib == null ? "不限" : `${gov.budget.storage_gib} GiB`}`],
+      ["本期 GPU 预留", hours(usage.gpu_seconds)],
+      ["本期 CPU 预留", hours(usage.cpu_seconds)],
+      ["本期智能 Token", String(usage.assistant_tokens ?? 0)],
     ]) +
-    table(["成员", "角色", "空间子配额", "存储占用", "作业(总/运行/成功)", "GPU 时长", "智能 Token"], (gov.members || []).map(m => [
+    table(["成员", "角色", "空间子配额", "作业(总/运行/成功/失败)", "GPU 预留时长", "CPU 预留时长", "存储占用", "智能 Token"], (gov.members || []).map(m => [
       `${m.display_name} (${m.account})`, raw(tag(roleLabels[m.role] || m.role)), formatQuota(m.quota),
-      `${(m.storage_bytes / 1048576).toFixed(2)} MiB`,
-      `${m.jobs.total} / ${m.jobs.active} / ${m.jobs.succeeded}`,
-      `${(m.gpu_seconds / 3600).toFixed(2)} 小时`, String(m.assistant_tokens),
+      `${m.jobs.total} / ${m.jobs.active} / ${m.jobs.succeeded} / ${m.jobs.failed ?? 0}`,
+      `${hours(m.gpu_seconds)}${m.gpu_active_seconds ? `（运行中 ${hours(m.gpu_active_seconds)}）` : ""}`,
+      `${hours(m.cpu_seconds)}${m.cpu_active_seconds ? `（运行中 ${hours(m.cpu_active_seconds)}）` : ""}`,
+      `${(m.storage_bytes / 1048576).toFixed(2)} MiB`, String(m.assistant_tokens),
     ]), "暂无成员账单") : "";
   const memberSection = can(ctx, "members.manage") ? `<div class="section-heading"><h2>空间成员</h2><div class="heading-actions">${btn("生成空间邀请", "modal", "workspace-invite")}${btn("添加成员", "modal", "member", "primary")}</div></div>` + inviteBanner +
     table(["成员", "账号", "空间角色", "空间子配额", "操作"], (members?.data || []).map(member => [member.display_name, member.account, raw(tag(roleLabels[member.role] || member.role)), formatQuota(member.quota),

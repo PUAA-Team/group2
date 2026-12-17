@@ -144,3 +144,39 @@ def test_claim_and_purpose_change_cannot_both_succeed(app, admin, workspace):
         else:
             assert data(change_result)["purpose"] == "inference"
             assert data(admin.get(base + f"/jobs/{job['id']}"))["queue_reason_code"] == "no_matching_purpose"
+
+
+def test_disabled_device_policy_is_not_reported_as_idle(app, admin, workspace):
+    base, payload = prepare(app, admin, workspace)
+    with ExitStack() as stack:
+        worker, node, policy = attach(app, admin, workspace, stack, "禁用策略测试")
+        updated = data(admin.post(policy, json={"revision": 0, "enabled": False}))
+        assert updated["enabled"] is False
+
+        detail = data(admin.get(f"/api/v1/resources/nodes/{node}"))
+        device = detail["devices"][0]
+        assert device["status"] == "暂停接收"
+        listed = data(admin.get(f"/api/v1/workspaces/{workspace}/resources"))[0]["devices"][0]
+        assert listed["status"] == "暂停接收"
+        assert listed["selectable"] is False
+
+        job = submit(admin, base, payload)
+        assert claim(worker) is None
+        waiting = data(admin.get(base + f"/jobs/{job['id']}"))
+        assert waiting["status"] == "queued"
+        assert waiting["queue_reason_code"] == "no_available_device"
+
+
+def test_paused_node_device_is_not_selectable(app, admin, workspace):
+    with ExitStack() as stack:
+        _, node, _ = attach(app, admin, workspace, stack, "暂停节点状态测试")
+        detail = data(admin.get(f"/api/v1/resources/nodes/{node}"))
+        paused = data(admin.patch(
+            f"/api/v1/resources/nodes/{node}",
+            headers={"If-Match": f'"{detail["revision"]}"'},
+            json={"enabled": False},
+        ))
+        assert paused["devices"][0]["status"] == "暂停接收"
+        listed = data(admin.get(f"/api/v1/workspaces/{workspace}/resources"))[0]["devices"][0]
+        assert listed["status"] == "暂停接收"
+        assert listed["selectable"] is False

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .database import Base, utcnow
@@ -41,6 +41,18 @@ class Job(Timestamp, Revision, Base):
     artifact_sha256: Mapped[str | None] = mapped_column(String(64))
     artifact_bytes: Mapped[int | None] = mapped_column(Integer)
     output_model_version_id: Mapped[str | None] = mapped_column(ForeignKey("model_versions.id"))
+    preempted_by: Mapped[str | None] = mapped_column(String(40))
+    gpu_count: Mapped[int] = mapped_column(Integer, default=1)
+    mock: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class JobSubmission(Base):
+    __tablename__ = "job_submissions"
+    __table_args__ = (Index("ix_job_submissions_user_submitted_at", "user_id", "submitted_at"),)
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id"), unique=True)
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class Execution(Timestamp, Base):
