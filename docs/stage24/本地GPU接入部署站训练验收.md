@@ -16,11 +16,11 @@
 | 本机 GPU | NVIDIA GeForce RTX 4070 Laptop GPU，8188 MiB，驱动 566.36 |
 | GPU 计算能力 | 8.9 |
 | GPU CUDA 检查 | `torch.cuda.is_available() == True`，CUDA Runtime 12.4 |
-| 训练虚拟环境 | `D:\mt-gpu-worker-venv-20261216`，Python 3.13 |
+| 训练依赖目录 | `D:\model-training-demo\mt-runtime\mt-gpu-worker-venv-20261216`，Python 3.13 包；由同目录下的 `mt-python313-embed-20261217\python.exe` 加载 |
 | PyTorch | `torch 2.6.0+cu124` |
 | 其他训练依赖 | `numpy 2.2.6`、`safetensors 0.8.0`、`pillow 12.3.0` |
-| Worker 运行目录 | `D:\mt-local-worker-20261216` |
-| Worker 包 | `D:\mt-local-worker-20261216\worker.pyz`，25068 字节，SHA-256 `bbb1dc2249036fac8b939a4dc2218aff1eafb7dd6f865b7005f76f042266181c`，与部署站下发摘要一致 |
+| Worker 运行目录 | `D:\model-training-demo\mt-runtime\mt-local-worker-20261216` |
+| Worker 包 | `D:\model-training-demo\mt-runtime\mt-local-worker-20261216\worker.pyz`，25068 字节，SHA-256 `bbb1dc2249036fac8b939a4dc2218aff1eafb7dd6f865b7005f76f042266181c`，与部署站下发摘要一致 |
 | 目标部署站 | `https://8.152.206.86:5488`，`/readyz` 返回 `ready`，schema `0017_workspace_governance` |
 
 说明：部署站当前 Worker 包的节点清单没有显示本工作区新增的 `host_id`、`isolation`、`metrics_source` 字段，说明线上运行的是此前版本；这不影响本次 Worker 注册、GPU 识别和训练，但本机新增的宿主来源字段需要部署新版本后才在线上显示。
@@ -37,7 +37,7 @@
 
 ## 三、准备阶段记录
 
-1. 当前机器原有 Python 环境均未安装 PyTorch，在 D 盘创建隔离虚拟环境 `D:\mt-gpu-worker-venv-20261216`。
+1. 当前机器原有 Python 环境均未安装 PyTorch，在 D 盘创建隔离虚拟环境；2026-12-17 已统一迁入 `D:\model-training-demo\mt-runtime`。
 2. 首次从官方源下载 CUDA wheel 单连接约 230 KB/s，预计耗时过长，停止后测试镜像：
    - Aliyun 镜像单连接约 0.4–0.5 MB/s；
    - 南京大学 PyTorch 镜像单连接约 6.8 MB/s；
@@ -51,7 +51,7 @@
 收到开始指令后执行：
 
 1. 使用管理员权限在默认空间创建新的接入申请（`auto_approve=true`），一次性接入码只写入本机临时文件，并在注册成功后删除。接入申请 ID：`enr_031ec261c5394a268aabdd458916eeb0`。
-2. 使用部署站下发的 Worker 包启动本机 Worker，参数为单槽位 `--slots 1`，训练 Python 指向 `D:\mt-gpu-worker-venv-20261216\Scripts\python.exe`。
+2. 使用部署站下发的 Worker 包启动本机 Worker，参数为单槽位 `--slots 1`。迁移后训练 Python 指向 `D:\model-training-demo\mt-runtime\mt-python313-embed-20261217\python.exe`。
 3. 首次注册的 Worker 进程 PID 为 4752，节点注册成功：
    - 节点 ID：`nod_70af28d5a4d844bcbcb98ef37edb72af`
    - 节点名称：`本机RTX4070-20261216`
@@ -126,8 +126,8 @@
    - PID：`41128`
    - 状态：运行中
    - 节点：`nod_70af28d5a4d844bcbcb98ef37edb72af`，节点仍为在线状态；
-   - 日志：`D:\mt-local-worker-20261216\worker-out.log`、`worker-err.log`（错误日志为空）；
-   - 需要停止时，在 `D:\mt-local-worker-20261216\stop-request.json` 写入 `{}`，等待 Worker 平滑退出；节点凭据保存在 `node-state.json`，不要提交到版本库或发给无关人员。
+   - 日志：`D:\model-training-demo\mt-runtime\mt-local-worker-20261216\worker-out.log`、`worker-err.log`（错误日志为空）；
+   - 需要停止时，在 `D:\model-training-demo\mt-runtime\mt-local-worker-20261216\stop-request.json` 写入 `{}`，等待 Worker 平滑退出；节点凭据保存在 `node-state.json`，不要提交到版本库或发给无关人员。
 
 ## 七、验收结论
 
