@@ -1,21 +1,22 @@
-import { shell } from "./ui/ui.js?v=stage20a-2";
-import { installStatusTooltip } from "./ui/status-tooltip.js?v=stage20a-2";
-import { ApiClient, errorMessage } from "./api.js?v=stage20a-2";
-import { btn, options, pageHeader, pageTitle, workspaceRequired } from "./components.js?v=stage20a-2";
-import { renderDialog } from "./dialogs.js?v=stage20a-2";
-import { loadPreferences, savePreferences } from "./preferences.js?v=stage20a-2";
-import { renderAuth } from "./pages/auth.js?v=stage20a-2";
-import { renderAssets, renderAssetDetail } from "./pages/assets.js?v=stage20a-2";
-import { renderAudit, renderUsers } from "./pages/admin.js?v=stage20a-2";
-import { renderHome, renderPending, renderSpace } from "./pages/overview.js?v=stage20a-2";
-import { installEvents } from "./events.js?v=stage20a-2";
-import { cloneModalItem } from "./modal-clone.js?v=stage20a-2";
-import { isComputePage, loadCompute, renderCompute } from "./compute.js?v=stage20a-2";
-import { isWorkflowPage, loadWorkflow, renderWorkflow } from "./workflows.js?v=stage20a-2";
-import { renderDatasetImport } from "./dataset-import.js?v=stage20a-2";
-import { isManagementPage, loadManagement, renderManagement } from "./administration.js?v=stage20a-2";
-import { isDataPage, loadDataWorkflow, renderDataWorkflow } from "./data-workflows.js?v=stage20a-2";
-import { isAssistantPage, loadAssistant, renderAssistant } from "./assistant.js?v=stage20a-2";
+import { shell } from "./ui/ui.js?v=stage22a-sample-scroll-2";
+import { installStatusTooltip } from "./ui/status-tooltip.js?v=stage22a-sample-scroll-2";
+import { ApiClient, errorMessage } from "./api.js?v=stage22a-sample-scroll-2";
+import { btn, options, pageHeader, pageTitle, workspaceRequired } from "./components.js?v=stage22a-sample-scroll-2";
+import { renderDialog } from "./dialogs.js?v=stage22a-sample-scroll-2";
+import { loadPreferences, savePreferences } from "./preferences.js?v=stage22a-sample-scroll-2";
+import { hasJobReadAccess } from "./access.js?v=stage22a-sample-scroll-2";
+import { renderAuth } from "./pages/auth.js?v=stage22a-sample-scroll-2";
+import { renderAssets, renderAssetDetail } from "./pages/assets.js?v=stage22a-sample-scroll-2";
+import { renderAudit, renderUsers } from "./pages/admin.js?v=stage22a-sample-scroll-2";
+import { renderHome, renderPending, renderSpace } from "./pages/overview.js?v=stage22a-sample-scroll-2";
+import { installEvents } from "./events.js?v=stage22a-sample-scroll-2";
+import { cloneModalItem } from "./modal-clone.js?v=stage22a-sample-scroll-2";
+import { isComputePage, loadCompute, renderCompute } from "./compute.js?v=stage22a-sample-scroll-2";
+import { isWorkflowPage, loadWorkflow, renderWorkflow } from "./workflows.js?v=stage22a-sample-scroll-2";
+import { renderDatasetImport } from "./dataset-import.js?v=stage22a-sample-scroll-2";
+import { isManagementPage, loadManagement, renderManagement } from "./administration.js?v=stage22a-sample-scroll-2";
+import { isDataPage, loadDataWorkflow, renderDataWorkflow } from "./data-workflows.js?v=stage22a-sample-scroll-2";
+import { isAssistantPage, loadAssistant, renderAssistant } from "./assistant.js?v=stage22a-sample-scroll-2";
 
 const root = document.getElementById("app");
 const api = new ApiClient();
@@ -61,7 +62,7 @@ function render() {
   else content = renderPending(ctx.path);
   const workspaceControl = `<select class="select live-workspace-select" data-workspace-select aria-label="当前工作空间">${options(ctx.workspaces.length ? ctx.workspaces.map(space => [space.id, space.name]) : [["", "暂无工作空间"]], ctx.ui.workspaceId)}</select>`;
   const html = shell(ctx.path || "/home", content, pageTitle(ctx.path || "/home"), { name: ctx.session.user.display_name, role: ctx.session.user.is_admin ? "管理员" : "成员" },
-    { ...ctx.ui, platformName: ctx.platform?.platform_name, environmentLabel: ["localhost", "127.0.0.1", "::1", "[::1]"].includes(location.hostname) ? "本机环境" : "服务器环境", workspaceControl });
+    { ...ctx.ui, platformName: ctx.platform?.platform_name, workspaceControl });
   root.innerHTML = (ctx.ui.modal ? html.replace('id="shell"', 'id="shell" inert') : html) + renderDialog(ctx.ui.modal, ctx);
   const nav = root.querySelector(".sidebar-nav");
   if (nav) nav.scrollTop = ctx.ui.sidebarScroll;
@@ -160,7 +161,7 @@ async function load() {
     }
     if (!ctx.forbidden && ctx.workspace && ctx.path === '/space' && ctx.access.actions.includes('datasets.read'))
       data.storage = (await api.request(`${base}/storage-usage`, { signal })).data;
-    if (!ctx.forbidden && ctx.workspace && ctx.path === '/space' && ctx.access.actions.includes('training.read'))
+    if (!ctx.forbidden && ctx.workspace && ctx.path === '/space' && hasJobReadAccess(ctx.access.actions))
       data.myJobs = (await api.request(`${base}/my-jobs?page=1&page_size=10`, { signal })).data;
     if (!ctx.forbidden && ctx.path === '/space')
       data.sessions = (await api.request('/auth/sessions', { signal })).data;

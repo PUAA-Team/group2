@@ -1,5 +1,5 @@
-import { badge, btn, can, date, e, fieldsInfo, input, link, options, pageHeader, pager, raw, select, table, tag, TASKS, workspaceRequired } from "./components.js?v=stage20a-2";
-import { captureDraft, jobPayload } from "./training-wizard.js?v=stage20a-2";
+import { badge, breadcrumb, btn, can, date, e, fieldsInfo, input, link, options, pageHeader, pager, raw, select, table, tag, TASKS, workspaceRequired } from "./components.js?v=stage22a-sample-scroll-2";
+import { captureDraft, jobPayload } from "./training-wizard.js?v=stage22a-sample-scroll-2";
 
 const STATES = { preview: "预览待确认", queued: "排队中", running: "进行中", succeeded: "已完成", applied: "已采纳", failed: "失败", cancelled: "已取消" };
 const PURPOSES = { annotation: "智能标注", parameters: "智能参数", logs: "智能解释" };
@@ -78,7 +78,7 @@ function requestDetail(ctx) {
   if (preview.image_count) marks.push(tag(`图像 ${preview.image_count} 张 · 序号 ${(preview.image_indices || []).join(", ")}`));
   for (const [label, count] of Object.entries(preview.redactions || {})) marks.push(tag(`${label}已脱敏 ${count}`));
   const usage = Object.entries(item.usage || {}).filter(([, value]) => typeof value === "number");
-  return `<div class="breadcrumb">${link("智能辅助", "/assistants")} / ${e(objectText(item))}</div>` + pageHeader(objectText(item), "", actions) +
+    return breadcrumb([["智能辅助", "/assistants"], [objectText(item)]]) + pageHeader(objectText(item), "", actions) +
     `<div class="live-detail-meta">${marks.join("")}</div>` +
     fieldsInfo([["对象", objectLink(item)], ["模型连接", e(preview.connection ? `${preview.connection.name} · ${preview.connection.model}` : item.connection_id)],
       ["创建时间", date(item.created_at)], ["确认时间", date(item.confirmed_at)],

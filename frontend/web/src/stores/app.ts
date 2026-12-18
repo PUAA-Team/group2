@@ -2,6 +2,7 @@ import { reactive, ref } from "vue";
 import { ApiClient, errorMessage } from "@/api/client";
 import type { AccessPolicy, ModalState, SessionData, SetupState, UiPreferences, WorkspaceSummary } from "@/types/platform";
 import { loadPreferences, savePreferences } from "@live/preferences.js";
+import { hasJobReadAccess } from "@live/access.js";
 import { installStatusTooltip } from "@live/ui/status-tooltip.js";
 import { isComputePage, loadCompute } from "@live/compute.js";
 import { isWorkflowPage, loadWorkflow } from "@live/workflows.js";
@@ -345,7 +346,7 @@ export async function load() {
     if (!ctx.forbidden && ctx.workspace && ctx.path === "/space" && ctx.access.actions.includes("datasets.read")) {
       data.storage = (await api.request(`${base}/storage-usage`, { signal })).data;
     }
-    if (!ctx.forbidden && ctx.workspace && ctx.path === "/space" && ctx.access.actions.includes("training.read")) {
+    if (!ctx.forbidden && ctx.workspace && ctx.path === "/space" && hasJobReadAccess(ctx.access.actions)) {
       data.myJobs = (await api.request(`${base}/my-jobs?page=1&page_size=10`, { signal })).data;
     }
     if (!ctx.forbidden && ctx.path === "/space") {

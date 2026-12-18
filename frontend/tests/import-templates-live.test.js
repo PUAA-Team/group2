@@ -6,20 +6,23 @@ import { ensureDraft, renderWizard } from '../live/training-wizard.js';
 
 test('字段识别及预览上传使用同一映射，正式上传保留原文件', async () => {
   const file = new File(['body,category\nhello,yes\n'], 'raw.csv');
-  const draft = { file, task_type: 'text_classification', workspaceId: 'w1', name: '映射测试' };
+  const draft = { file, task_type: 'text_classification', workspaceId: 'w1', name: '映射测试', inspecting: true };
   const requests = [];
   const api = { async request(path, options) {
     requests.push({ path, ...options });
     if (path.endsWith('inspection')) return { data: { columns: ['body', 'category'], suggested_mapping: { text: null, label: null } } };
     if (path.endsWith('previews')) return { data: { sha256: 'normalized', samples: [{ text: 'hello', label: 'yes' }] } };
-    return { data: { id: 'dat1' } };
+    if (path.endsWith('/dataset-imports')) return { data: { dataset: { id: 'dat1' }, version: { id: 'v1' } } };
+    throw new Error('unexpected request: ' + path);
   } };
   await inspectImport(api, draft);
   assert.equal(draft.preview, null);
+  assert.equal(draft.inspecting, false);
+  assert.deepEqual(draft.columnMapping, { text: null, label: null });
   draft.columnMapping = { text: 'body', label: 'category' };
   await previewImport(api, draft); await persistImport(api, draft);
   const preview = requests.find(row => row.path.endsWith('previews'));
-  const upload = requests.find(row => row.path.endsWith('/versions'));
+  const upload = requests.find(row => row.path.endsWith('/dataset-imports'));
   assert.equal(preview.body.get('column_mapping'), upload.body.get('column_mapping'));
   assert.equal(upload.body.get('file'), file);
 });

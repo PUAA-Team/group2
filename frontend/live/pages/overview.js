@@ -1,6 +1,6 @@
-import { ACTIONS, badge, btn, can, card, date, e, fieldsInfo, link, pageHeader, pager, QUOTAS, raw, table, tag, TASKS, workspaceRequired } from "../components.js?v=stage20a-2";
+import { ACTIONS, badge, btn, can, date, e, fieldsInfo, link, pageHeader, pager, QUOTAS, raw, table, tag, TASKS, workspaceRequired } from "../components.js?v=stage22a-sample-scroll-2";
 
-const JOB_STATUS_LABELS = { draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中", stopping: "停止中", succeeded: "已完成", failed: "失败", stopped: "已停止", cancelled: "已取消" };
+const JOB_STATUS_LABELS = { draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中", ready: "已就绪", stopping: "停止中", succeeded: "已完成", failed: "失败", stopped: "已停止", cancelled: "已取消" };
 
 export function renderHome(ctx) {
   if (!ctx.workspace) return pageHeader("工作台") + workspaceRequired(ctx);
@@ -9,13 +9,11 @@ export function renderHome(ctx) {
   const actions = can(ctx, "training.write") ? '<a class="btn btn-primary" href="#/train/new">新建训练</a>' : "";
   const rows = (ctx.data.recent_jobs || []).map(item => [raw(link(item.name, `/runs/${item.id}`)), raw(tag(TASKS[item.task_type] || "—")), raw(badge(JOB_STATUS_LABELS[item.status] || item.status)), item.result?.accuracy == null ? "—" : `${(item.result.accuracy * 100).toFixed(1)}%`, item.model_name || "—", date(item.created_at)]);
   const shortcuts = [["新建训练", "/train/new", "training.write"], ["导入数据集", "/datasets/new", "datasets.write"], ["在线标注", "/annotation", "datasets.write"], ["模型仓库", "/models", "models.read"]].filter(([, , action]) => can(ctx, action)).map(([label, href]) => `<a class="quick-link" href="#${href}">${label}<span aria-hidden="true">›</span></a>`).join("");
-  const actionNames = { "presets.create": "添加示例资产", "jobs.create": "创建任务", "jobs.submit": "提交任务", "jobs.stop": "停止任务", "projects.create": "新建项目", "datasets.create": "新增数据集", "dataset_versions.create": "导入数据", "models.create": "登记模型", "model_versions.create": "登记模型版本" };
-  const activity = (ctx.data.activity || []).map(item => `<div class="console-activity"><strong>${e(actionNames[item.action] || item.action)}</strong><span>${e(item.actor_name)}</span><time>${date(item.created_at)}</time></div>`).join("");
   const pItems = Array.isArray(ctx.data.pending_items) ? ctx.data.pending_items : [];
   const pendingBar = pItems.length ? `<div class="section-heading"><h2>待处理事项</h2></div><section class="console-summary">${pItems.map(item => `<a href="#${e(item.href)}"><span>${e(item.label)}</span><strong>${e(item.count)}</strong></a>`).join("")}</section>` : "";
   return pageHeader("工作台", "", actions) + `<section class="console-summary">${counts.map(([label, value, href]) => `<a href="#${href}"><span>${label}</span><strong>${value ?? "—"}</strong></a>`).join("")}</section>` + pendingBar +
     `<div class="section-heading"><h2>最近训练</h2>${can(ctx, "training.read") ? '<a class="entity-link" href="#/runs">全部训练</a>' : ""}</div>` + table(["任务", "任务类型", "状态", "准确率", "模型", "创建时间"], rows) +
-    `<div class="section-heading"><h2>继续操作</h2>${can(ctx, "models.write") && can(ctx, "datasets.write") ? btn("添加示例资产", "modal", "examples") : ""}</div><div class="console-home-bottom"><div class="console-quick">${shortcuts || '<a class="quick-link" href="#/space">用户空间</a>'}</div>${card(`<div class="card-header"><h2>近期操作</h2></div>${activity || '<div class="empty-state">暂无操作记录</div>'}`)}</div>`;
+    `<div class="section-heading"><h2>继续操作</h2>${can(ctx, "models.write") && can(ctx, "datasets.write") ? btn("添加示例资产", "modal", "examples") : ""}</div><div class="console-quick">${shortcuts || '<a class="quick-link" href="#/space">用户空间</a>'}</div>`;
 }
 
 export function renderSpace(ctx) {

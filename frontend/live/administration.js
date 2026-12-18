@@ -1,12 +1,12 @@
-import { ACTIONS, badge, btn, can, card, date, e, fieldsInfo, input, link, options, pageHeader, pager, QUOTAS, raw, select, table, tag, TASKS, toolbar } from "./components.js?v=stage20a-2";
-import { actionLabel } from "./labels.js?v=stage20a-2";
-import { extraJobView, jobTabs, renderExtraJobs } from './admin-workflows.js?v=stage20a-2';
-import { filterControls, auditExport } from './query-controls.js?v=stage20a-2';
+import { ACTIONS, badge, btn, can, card, date, e, fieldsInfo, input, link, options, pageHeader, pager, QUOTAS, raw, select, table, tag, TASKS, toolbar } from "./components.js?v=stage22a-sample-scroll-2";
+import { actionLabel } from "./labels.js?v=stage22a-sample-scroll-2";
+import { extraJobView, jobTabs, renderExtraJobs } from './admin-workflows.js?v=stage22a-sample-scroll-2';
+import { filterControls, auditExport } from './query-controls.js?v=stage22a-sample-scroll-2';
 
 const catalogs = { "/admin/data": "datasets", "/admin/models": "models", "/admin/jobs": "jobs", "/admin/audit": "audit" };
 const titles = { datasets: "数据管理", models: "模型管理", jobs: "作业管理", audit: "操作记录" };
 const kinds = { train: "训练", evaluate: "评估", service: "在线服务" };
-const states = { draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中", ready: "运行中", stopping: "停止中", stopped: "已停止", cancelled: "已取消", succeeded: "已完成", failed: "失败" };
+const states = { draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中", ready: "已就绪", stopping: "停止中", stopped: "已停止", cancelled: "已取消", succeeded: "已完成", failed: "失败" };
 const capabilities = { text: "文本", vision: "视觉", json: "结构化输出" };
 export const isManagementPage = path => !!catalogs[path] || ["/admin/stats", "/admin/settings"].includes(path);
 const spaceFilter = ctx => `<select class="select filter-select" data-query-filter="space" aria-label="工作空间筛选">${options([["", "全部工作空间"], ...ctx.workspaces.map(item => [item.id, item.name])], ctx.params?.get("space") || "")}</select>`;

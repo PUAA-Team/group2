@@ -1,4 +1,9 @@
-import { e, icon, input } from "../components.js?v=stage20a-2";
+import { e, icon, input } from "../components.js?v=stage22a-sample-scroll-2";
+
+function passwordInput(label, name, attrs) {
+  const id = `live-${name}`;
+  return `<div class="field"><label for="${id}">${e(label)}</label><div class="password-wrap"><input id="${id}" class="input" name="${e(name)}" type="password" ${attrs} /><button class="password-toggle" type="button" data-action="toggle-password" data-password-target="${id}" aria-controls="${id}" aria-label="显示密码" aria-pressed="false" title="显示密码">${icon("eye", 17)}</button></div></div>`;
+}
 
 export function renderAuth({ initialized = true, enabled = false, registration = false, reset = false, invitation = "", invitations_enabled = false, self_registration_enabled = false, platform_name = "模训平台" } = {}, error = "") {
   const setup = !initialized && enabled;
@@ -11,13 +16,13 @@ export function renderAuth({ initialized = true, enabled = false, registration =
     ${locked || register && !canRegister ? `<div class="notice">${locked ? "请联系管理员完成初始化" : "注册已关闭"}</div>` : reset ? `<form class="auth-form" data-form="reset-password">
       ${input("账号", "account", "", 'required maxlength="64" autocomplete="username" pattern="[a-zA-Z0-9][a-zA-Z0-9_.-]{2,63}"')}
       ${input("重置码（8 位，管理员签发，15 分钟内有效）", "code", "", 'required minlength="8" maxlength="8" autocomplete="off"')}
-      ${input("新密码（至少 12 位）", "password", "", 'type="password" required minlength="12" maxlength="256" autocomplete="new-password"')}
-      ${input("确认新密码", "confirm", "", 'type="password" required minlength="12" maxlength="256" autocomplete="new-password"')}
+      ${passwordInput("新密码（至少 12 位）", "password", 'required minlength="12" maxlength="256" autocomplete="new-password"')}
+      ${passwordInput("确认新密码", "confirm", 'required minlength="12" maxlength="256" autocomplete="new-password"')}
       <button class="btn btn-primary auth-submit" type="submit">重置密码${icon("arrow", 16)}</button></form>` : `<form class="auth-form" data-form="${setup ? "setup" : register ? "register" : "login"}">
       ${register && (invitations_enabled || invitation) ? input(self_registration_enabled ? "邀请码（选填）" : "邀请码", "invitation", invitation, `${self_registration_enabled ? "" : "required "}minlength="20" maxlength="200" autocomplete="off"`) : ""}
       ${input("账号", "account", setup ? "admin" : "", 'required maxlength="64" autocomplete="username" pattern="[a-zA-Z0-9][a-zA-Z0-9_.-]{2,63}"')}
       ${setup || register ? input("姓名", "display_name", "", 'required maxlength="100" autocomplete="name"') : ""}${setup ? input("工作空间名称", "workspace_name", "研发工作空间", 'required maxlength="100"') : ""}
-      <div class="field"><label for="live-password">${setup || register ? "密码（至少 12 位）" : "密码"}</label><div class="password-wrap"><input id="live-password" name="password" type="password" class="input" required maxlength="256" ${setup || register ? 'minlength="12"' : ""} autocomplete="${setup || register ? "new-password" : "current-password"}" /><button class="password-toggle" type="button" data-action="toggle-password" aria-label="显示密码">${icon("eye", 17)}</button></div></div>
-      ${setup || register ? input("确认密码", "confirm", "", 'type="password" required minlength="12" maxlength="256" autocomplete="new-password"') : ""}
+      ${passwordInput(setup || register ? "密码（至少 12 位）" : "密码", "password", `required maxlength="256" ${setup || register ? 'minlength="12"' : ""} autocomplete="${setup || register ? "new-password" : "current-password"}"`)}
+      ${setup || register ? passwordInput("确认密码", "confirm", 'required minlength="12" maxlength="256" autocomplete="new-password"') : ""}
       <button class="btn btn-primary auth-submit" type="submit">${setup ? "创建并进入" : register ? "注册并进入" : "登录"}${icon("arrow", 16)}</button></form>`}${initialized ? `<div class="auth-switch"><a href="#/login">账号登录</a>${reset ? "" : `<a href="#/reset-password">忘记密码</a>`}${canRegister ? `<a href="#/register">${self_registration_enabled ? "注册账号" : "邀请注册"}</a>` : ""}</div>` : ""}</div></main></div>`;
 }

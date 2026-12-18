@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { renderAuth } from "../live/pages/auth.js";
 import { renderAssets, renderAssetDetail } from "../live/pages/assets.js";
+import { renderProjectCatalog } from "../live/catalog.js";
 import { renderHome, renderPending, renderSpace } from "../live/pages/overview.js";
 import { renderDialog } from "../live/dialogs.js";
 import { renderUsers } from "../live/pages/admin.js";
@@ -45,8 +46,22 @@ test("数据详情使用服务端版本与样本，图像数据支持导入", ()
   const html = renderAssetDetail("datasets", { ...ctx, data: { item, versions: { data: [{ id: "dvr_1", number: 2, filename: "real.csv", format: "csv", sample_count: 7, size_bytes: 512, status: "needs_annotation" }] }, preview: { total: 7, samples: [{ text: "<b>数据</b>", label: "" }] } } });
   assert.ok(html.includes("real.csv") && html.includes("data-status=\"待标注\""));
   assert.ok(html.includes("&lt;b&gt;数据&lt;/b&gt;") && !html.includes("<b>数据</b>"));
+  assert.match(html, /<a class="btn btn-secondary" href="#\/datasets\/dat_1\/samples\?version=dvr_1">浏览样本<\/a>/);
+  assert.match(html, /<a class="btn btn-secondary" href="\/api\/v1\/workspaces\/wsp_1\/dataset-versions\/dvr_1\/download">下载<\/a>/);
+  assert.ok(!html.includes('class="entity-link"'));
   const image = renderAssetDetail("datasets", { ...ctx, data: { item: { ...item, task_type: "image_classification" }, versions: { data: [] } } });
   assert.match(image, /href="#\/datasets\/new\?dataset=dat_1">导入版本/);
+});
+
+test("模型与项目卡片底部操作统一使用按钮样式", () => {
+  const model = { id: "mdl_1", name: "模型", task_type: "text_classification", trainer_id: "text-classifier-v1", source_ref: "team/model", latest_version: { id: "mv_1", version: "v1", source_ref: "team/model" } };
+  const modelHtml = renderAssets("models", { ...ctx, data: { data: [model] } });
+  assert.match(modelHtml, /<a class="btn btn-secondary" href="#\/models\/mdl_1">查看详情<\/a>/);
+  assert.ok(!modelHtml.includes('class="entity-link"'));
+  const project = { id: "prj_1", name: "项目", job_count: 1, archived: false, active_count: 0, latest_job: null, created_at: "2026-12-19T00:00:00Z" };
+  const projectHtml = renderProjectCatalog({ ...ctx, data: { data: [project] } });
+  assert.match(projectHtml, /<a class="btn btn-secondary" href="#\/runs\?project=prj_1">查看实验<\/a>/);
+  assert.ok(!projectHtml.includes('class="entity-link"'));
 });
 
 test("新增和权限设置均通过弹窗，待接入页面没有模拟指标", () => {
@@ -59,6 +74,19 @@ test("新增和权限设置均通过弹窗，待接入页面没有模拟指标",
   assert.ok(!renderPending("/runs").includes("accuracy"));
   assert.ok(renderHome({ ...ctx, data: {} }).includes("添加示例资产"));
   assert.ok(renderSpace({ ...ctx, data: { members: { data: [] } } }).includes("空间成员"));
+});
+
+test("工作台移除近期操作并让继续操作占满内容区", () => {
+  const html = renderHome({
+    ...ctx,
+    data: { activity: [{ action: "jobs.create", actor_name: "不应显示的活动操作人", created_at: "2026-12-19T00:00:00Z" }] },
+  });
+  assert.ok(html.includes("继续操作"));
+  assert.ok(html.includes('<div class="console-quick">'));
+  assert.ok(!html.includes("近期操作"));
+  assert.ok(!html.includes("console-activity"));
+  assert.ok(!html.includes("console-home-bottom"));
+  assert.ok(!html.includes("不应显示的活动操作人"));
 });
 
 test("浏览器偏好仅保存布局和选中空间，全部分组默认展开", () => {

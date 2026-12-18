@@ -1,4 +1,4 @@
-import { badge, btn, date, e, options, pageHeader, pager, raw, table, tag, toolbar } from "../components.js?v=stage20a-2";
+import { badge, btn, date, e, options, pageHeader, pager, raw, table, tag, toolbar } from "../components.js?v=stage22a-sample-scroll-2";
 
 export function renderUsers(ctx) {
   const groups = ctx.tab === "groups";

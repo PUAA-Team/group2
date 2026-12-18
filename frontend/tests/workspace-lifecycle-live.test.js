@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { administrationDialog, saveAdministration } from "../live/administration.js";
+import { installEvents } from "../live/events.js";
+import { hasJobReadAccess } from "../live/access.js";
 import { renderAuth } from "../live/pages/auth.js";
 import { renderSpace } from "../live/pages/overview.js";
 
@@ -58,4 +60,41 @@ test("用户空间页面渲染空间邀请码与待审批加入申请", () => {
   assert.match(html, /删除空间/);
   assert.match(html, /abcd1234…/);
   assert.match(html, /admin-approve-join/);
+});
+
+test("用户空间切换空间后停留在用户空间页面", async () => {
+  const listeners = {};
+  const previousDocument = globalThis.document;
+  globalThis.document = { addEventListener(type, handler) { listeners[type] = handler; } };
+  try {
+    const ctx = { path: "/space", ui: { workspaceId: "ws_1" }, data: {} };
+    const navigations = [];
+    let persisted = 0;
+    installEvents({
+      api: {},
+      ctx,
+      load() {},
+      render() {},
+      persist() { persisted += 1; },
+      navigate(path) { navigations.push(path); },
+      toast() {},
+      openModal() {},
+      closeModal() {},
+    });
+    const button = { disabled: false, dataset: { action: "select-workspace", id: "ws_2", group: "" } };
+    await listeners.click({ target: { closest: () => button } });
+    assert.equal(ctx.ui.workspaceId, "ws_2");
+    assert.equal(persisted, 1);
+    assert.deepEqual(navigations, ["/space"]);
+  } finally {
+    globalThis.document = previousDocument;
+  }
+});
+
+test("个人近期任务对训练读取或服务读取权限开放", () => {
+  assert.equal(hasJobReadAccess(["training.read"]), true);
+  assert.equal(hasJobReadAccess(["services.read"]), true);
+  assert.equal(hasJobReadAccess(["training.read", "services.read"]), true);
+  assert.equal(hasJobReadAccess(["datasets.read", "models.read"]), false);
+  assert.equal(hasJobReadAccess([]), false);
 });

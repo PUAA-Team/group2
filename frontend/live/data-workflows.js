@@ -1,5 +1,5 @@
-import { badge, btn, can, date, e, fieldsInfo, input, link, options, pageHeader, pager, raw, select, table, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage20a-2";
-import { renderAnnotation } from "./annotation-view.js?v=stage20a-2";
+import { badge, breadcrumb, btn, can, date, e, fieldsInfo, input, link, options, pageHeader, pager, raw, select, table, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage22a-sample-scroll-2";
+import { renderAnnotation } from "./annotation-view.js?v=stage22a-sample-scroll-2";
 
 export const DATA_STATES = { open: "进行中", draft: "草稿", submitted: "待审核", approved: "已通过", rejected: "已退回", queued: "排队中", running: "运行中", review: "待发布", published: "已发布", failed: "失败", cancelled: "已取消" };
 export const DATA_KINDS = { clean: "数据清洗", split: "数据划分", augment: "数据增强" };
@@ -41,7 +41,7 @@ export function renderSampleTable(ctx, data, taskType, imageBase) {
 function samplesPage(ctx) {
   const { item, versions, version, samples } = ctx.data;
   const base = `/api/v1/workspaces/${ctx.workspace.id}/dataset-versions/${version?.id}`;
-  return `<div class="breadcrumb">${link("数据集", "/datasets")}/ ${link(item.name, `/datasets/${item.id}`)} / 样本</div>` + pageHeader(item.name, "", version ? `<a class="btn btn-secondary" href="${base}/download">下载版本</a>${can(ctx, "datasets.write") ? btn("新建标注", "data-new-annotation", version.id, "primary") : ""}` : "") +
+  return breadcrumb([["数据集", "/datasets"], [item.name, `/datasets/${item.id}`], ["样本"]]) + pageHeader(item.name, "", version ? `<a class="btn btn-secondary" href="${base}/download">下载版本</a>${can(ctx, "datasets.write") ? btn("新建标注", "data-new-annotation", version.id, "primary") : ""}` : "") +
     `<div class="toolbar"><select class="select" data-query-filter="version" aria-label="数据版本">${options(versions.map(value => [value.id, `v${value.number} · ${value.filename}`]), version?.id)}</select><div class="heading-actions">${tag(TASKS[item.task_type])}${version?.provenance.partition ? tag(PARTITIONS[version.provenance.partition]) : ""}${Object.entries(samples?.labels || {}).map(([label, count]) => tag(`${label} ${count}`)).join("")}</div></div>` + renderSampleTable(ctx, samples, item.task_type, index => `${base}/images/${index}`);
 }
 
@@ -51,7 +51,7 @@ function operationDetail(ctx) {
   const write = can(ctx, "datasets.write");
   const actions = btn("刷新", "refresh") + (write && ["queued", "running", "review"].includes(item.status) ? btn("取消任务", "data-confirm-cancel", item.id) : "") + (write && item.status === "review" ? btn("发布版本", "data-confirm-publish", item.id, "primary") : "");
   const choices = item.candidates.map((value, index) => [index, `${PARTITIONS[value.partition] || DATA_KINDS[item.kind]} · ${value.sample_count} 条`]);
-  return `<div class="breadcrumb">${link(DATA_KINDS[item.kind], item.kind === "augment" ? "/augmentation" : "/data-operations")} / ${e(item.name)}</div>` + pageHeader(item.name, "", actions) +
+  return breadcrumb([[DATA_KINDS[item.kind], item.kind === "augment" ? "/augmentation" : "/data-operations"], [item.name]]) + pageHeader(item.name, "", actions) +
     `<div class="live-detail-meta">${tag(DATA_KINDS[item.kind])}${badge(DATA_STATES[item.status])}</div>` + fieldsInfo([["源数据", link(`${item.dataset_name} · v${item.version_number}`, `/datasets/${item.dataset_id}/samples?version=${item.version_id}`)], ["随机种子", e(item.options.seed)], ["处理进度", `${e(item.progress.phase || "等待处理")} ${item.progress.total ? `${item.progress.done}/${item.progress.total}` : ""}`], ["创建时间", e(date(item.created_at))]]) +
     (item.error ? `<div class="notice notice-danger" role="alert">${e(item.error)}</div>` : "") +
     (item.status === "published" ? `<div class="section-heading"><h2>已发布版本</h2><div class="heading-actions">${item.output_version_ids.map((id, index) => link(PARTITIONS[item.candidates[index]?.partition] || "查看样本", `/datasets/${item.dataset_id}/samples?version=${id}`)).join("")}</div></div>` : "") +

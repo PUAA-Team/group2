@@ -1,5 +1,5 @@
-import { badge, btn, can, date, e, fieldsInfo, link, pageHeader, pager, raw, STATUS, table, tag, TASKS, toolbar, workspaceRequired } from "../components.js?v=stage20a-2";
-import { renderAssetCatalog } from "../catalog.js?v=stage20a-2";
+import { badge, breadcrumb, btn, can, date, e, fieldsInfo, link, pageHeader, pager, raw, STATUS, table, tag, TASKS, toolbar, workspaceRequired } from "../components.js?v=stage22a-sample-scroll-2";
+import { renderAssetCatalog } from "../catalog.js?v=stage22a-sample-scroll-2";
 
 export function renderAssets(kind, ctx) {
   if (!ctx.path?.startsWith("/admin/")) return renderAssetCatalog(kind, ctx);
@@ -25,8 +25,8 @@ export function renderAssetDetail(kind, ctx) {
   if (item.description) metadata.push(["说明", e(item.description)]);
   const rows = versions.map(version => models
     ? [raw(tag(version.version)), raw(`<span class="live-break">${e(version.source_ref)}</span>`), version.size_bytes == null ? "—" : `${(version.size_bytes / 1024).toFixed(1)} KiB`, raw(badge(version.status === "available" ? "可训练" : "已登记")), date(version.created_at)]
-    : [raw(tag(`v${version.number}`)), version.filename, version.format.toUpperCase(), version.sample_count, `${(version.size_bytes / 1024).toFixed(1)} KiB`, raw(tag(({train:"训练集",validation:"验证集",test:"测试集"})[version.provenance?.partition] || ({annotation:"人工标注",clean:"数据清洗",augment:"数据增强"})[version.provenance?.operation] || "上传")), raw(badge(STATUS[version.status] || version.status)), raw(`<div class="live-row-actions">${link("浏览样本", `/datasets/${item.id}/samples?version=${version.id}`)}<a class="entity-link" href="/api/v1/workspaces/${ctx.workspace.id}/dataset-versions/${version.id}/download">下载</a>${btn("校验报告", "dataset-report", `${item.id}:${version.id}`)}${write ? btn("处理", "data-new-operation", `clean:${version.id}`) : ""}</div>`)]);
-  return `<div class="breadcrumb"><a href="#/${kind}">${models ? "模型仓库" : "数据集"}</a><span>/</span><span>${e(item.name)}</span></div>` +
+    : [raw(tag(`v${version.number}`)), version.filename, version.format.toUpperCase(), version.sample_count, `${(version.size_bytes / 1024).toFixed(1)} KiB`, raw(tag(({train:"训练集",validation:"验证集",test:"测试集"})[version.provenance?.partition] || ({annotation:"人工标注",clean:"数据清洗",augment:"数据增强"})[version.provenance?.operation] || "上传")), raw(badge(STATUS[version.status] || version.status)), raw(`<div class="live-row-actions"><a class="btn btn-secondary" href="#/datasets/${e(item.id)}/samples?version=${e(version.id)}">浏览样本</a><a class="btn btn-secondary" href="/api/v1/workspaces/${e(ctx.workspace.id)}/dataset-versions/${e(version.id)}/download">下载</a>${btn("校验报告", "dataset-report", `${item.id}:${version.id}`)}${write ? btn("处理", "data-new-operation", `clean:${version.id}`) : ""}</div>`)]);
+  return breadcrumb([[models ? "模型仓库" : "数据集", `/${kind}`], [item.name]]) +
       pageHeader(item.name, "", actions) + `<div class="live-detail-meta">${tag(TASKS[item.task_type])}${item.archived ? tag('已归档') : ''}</div>` +
     fieldsInfo(metadata) + `<div class="section-heading"><h2>历史版本</h2>${!models && uploadSupported ? btn("下载模板", "template", item.task_type) : ""}</div>` +
     table(models ? ["版本", "模型来源", "文件大小", "状态", "登记时间"] : ["版本", "文件", "格式", "样本数", "大小", "来源", "状态", "操作"], rows, "暂无版本") +

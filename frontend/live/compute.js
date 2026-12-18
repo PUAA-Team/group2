@@ -1,6 +1,6 @@
-import { badge, btn, can, card, date, e, fieldsInfo, input, link, options, pageHeader, pager, raw, select, table, tag, toolbar } from "./components.js?v=stage20a-2";
-import { historyHtml } from './governance.js?v=stage20a-2';
-import { devicePurposes } from './labels.js?v=stage20a-2';
+import { badge, breadcrumb, btn, can, card, date, e, fieldsInfo, input, link, options, pageHeader, pager, raw, select, table, tag, toolbar } from "./components.js?v=stage22a-sample-scroll-2";
+import { historyHtml } from './governance.js?v=stage22a-sample-scroll-2';
+import { devicePurposes } from './labels.js?v=stage22a-sample-scroll-2';
 
 export const isComputePage = path => ["/monitor", "/admin/resources"].includes(path);
 
@@ -62,7 +62,7 @@ export function renderCompute(ctx) {
 function renderNode(ctx, node, manage) {
   const actions = manage ? btn("配置", "node-config", node.id) + '<a class="btn btn-secondary" href="/api/worker/v1/bundle" download="worker.pyz">下载 Worker</a>' + btn("重新探测", "node-probe", node.id) + btn(node.enabled ? "暂停接收" : "恢复接收", "node-toggle", node.id) + btn("撤销接入", "node-revoke", node.id, "danger") : "";
   const runtime = node.inventory.runtime;
-  return `<div class="breadcrumb"><a href="#${ctx.path}">计算节点</a><span>/</span><span>${e(node.name)}</span></div>` + pageHeader(node.name, "", actions) +
+  return breadcrumb([["计算节点", ctx.path], [node.name]]) + pageHeader(node.name, "", actions) +
     `<div class="live-detail-meta">${badge(node.status)}${node.probe_request_id ? tag("探测处理中") : ""}</div>` +
     fieldsInfo([["主机", e(node.inventory.hostname)], ["系统", e(node.inventory.platform)], ["CPU 线程", e(node.inventory.cpu_count)],
       ["内存", node.inventory.memory_mb ? `${node.inventory.memory_mb} MiB` : "—"], ["最近心跳", date(node.last_seen_at)], ["最近探测", date(node.last_inventory_at)],

@@ -10,6 +10,7 @@ import { renderDatasetImport } from "@live/dataset-import.js";
 import { isManagementPage, renderManagement } from "@live/administration.js";
 import { isDataPage, renderDataWorkflow } from "@live/data-workflows.js";
 import { isAssistantPage, renderAssistant } from "@live/assistant.js";
+import { hasBreadcrumb } from "@live/ui/ui.js";
 import { ctx, renderTick } from "@/stores/app";
 
 const emit = defineEmits<{ (e: "breadcrumb", hasCustom: boolean): void }>();
@@ -37,7 +38,7 @@ const pageHtml = computed(() => {
 watch(
   pageHtml,
   html => {
-    emit("breadcrumb", html.trimStart().startsWith('<div class="breadcrumb">'));
+    emit("breadcrumb", hasBreadcrumb(html));
   },
   { immediate: true }
 );

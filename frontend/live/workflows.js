@@ -1,16 +1,16 @@
-import { badge, btn, can, date, e, fieldsInfo, input, link, options, pageHeader, pager, raw, select, table, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage20a-2";
-import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage20a-2";
-import { renderTrainingDetail } from "./job-detail.js?v=stage20a-2";
-import { renderWizard } from "./training-wizard.js?v=stage20a-2";
-import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage20a-2";
-import { reviewButton } from './governance.js?v=stage20a-2';
-import { renderProjectDetail } from './projects.js?v=stage20a-2';
-import { renderKeys } from './key-management.js?v=stage20a-2';
-import { nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage20a-2";
+import { badge, breadcrumb, btn, can, date, e, fieldsInfo, input, link, options, pageHeader, pager, raw, select, table, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage22a-sample-scroll-2";
+import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage22a-sample-scroll-2";
+import { renderTrainingDetail } from "./job-detail.js?v=stage22a-sample-scroll-2";
+import { renderWizard } from "./training-wizard.js?v=stage22a-sample-scroll-2";
+import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage22a-sample-scroll-2";
+import { reviewButton } from './governance.js?v=stage22a-sample-scroll-2';
+import { renderProjectDetail } from './projects.js?v=stage22a-sample-scroll-2';
+import { renderKeys } from './key-management.js?v=stage22a-sample-scroll-2';
+import { nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage22a-sample-scroll-2";
 
 const routes = { "/runs": "train", "/admin/jobs": "train", "/evaluation": "evaluate", "/services": "service" };
 const titles = { train: "训练任务", evaluate: "模型评估", service: "在线服务" };
-export const JOB_STATUS = { draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中", ready: "运行中", stopping: "停止中", stopped: "已停止", cancelled: "已取消", succeeded: "已完成", failed: "失败" };
+export const JOB_STATUS = { draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中", ready: "已就绪", stopping: "停止中", stopped: "已停止", cancelled: "已取消", succeeded: "已完成", failed: "失败" };
 const ended = ["cancelled", "stopped", "succeeded", "failed"];
 export const isWorkflowPage = path => isResultPage(path) || !!routes[path] || path === "/train/new" || path === "/projects" || path === "/api-keys" || /^\/(runs|projects)\/[^/]+$/.test(path);
 const formFields = ["name", "model_version_id", "dataset_version_id", "project_id", "device_kind", "node_id"];
@@ -112,7 +112,7 @@ function detail(ctx) {
   const prediction = ctx.callResult?.job_id === job.id ? ctx.callResult.result : null;
   const predictionHtml = prediction?.label ? fieldsInfo([["分类结果", tag(prediction.label)]]) : prediction ? `<pre class="execution-output">${e(typeof prediction.text === "string" ? prediction.text : JSON.stringify(prediction, null, 2))}</pre>` : "";
   const invoke = job.kind === "service" && can(ctx, "services.invoke") ? `<div class="section-heading"><h2>调用测试</h2>${btn("发送请求", "workflow-invoke", job.id, "primary", job.status !== "ready")}</div>${predictionHtml}` : "";
-  return `<div class="breadcrumb"><a href="#${job.kind === "train" ? "/runs" : job.kind === "service" ? "/services" : "/evaluation"}">${titles[job.kind]}</a><span>/</span>${e(job.name)}</div>` + pageHeader(job.name, "", actions) +
+  return breadcrumb([[titles[job.kind], job.kind === "train" ? "/runs" : job.kind === "service" ? "/services" : "/evaluation"], [job.name]]) + pageHeader(job.name, "", actions) +
     fieldsInfo(meta) + (job.queue_reason ? `<div class="notice">${e(job.queue_reason)}</div>` : "") +
     (job.error ? `<div class="notice notice-danger" role="alert">${e(job.error)}</div>` : "") + outcome + invoke +
     (job.kind === "train" ? `<div class="execution-charts ${languageModel ? "execution-single-chart" : ""}">${metricChart(events, ["loss", "val_loss"], "Loss")}${languageModel ? "" : metricChart(events, ["accuracy", "val_accuracy"], "准确率")}</div>${configuration}` : "") +
