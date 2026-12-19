@@ -31,10 +31,18 @@ export async function loadWorkflow(api, ctx, signal) {
   let data;
   if (detailId) {
     const job = (await api.request(`${base}/jobs/${encodeURIComponent(detailId)}`, { signal })).data;
-    let events = [], after = 0;
-    for (let round = 0; round < 25; round++) {
+    const sameExecution = job.execution?.id && job.id === ctx.data?.item?.id &&
+      job.workspace_id === ctx.workspace.id && job.execution.id === ctx.data.item.execution?.id;
+    const events = sameExecution ? [...(ctx.data.events || [])] : [];
+    let after = events.at(-1)?.seq || 0;
+    // 仅补取当前执行的增量。限定到读取详情时的水位，避免持续写入导致首次加载不结束。
+    const watermark = job.execution?.event_seq;
+    while (watermark == null || after < watermark) {
       const batch = (await api.request(`${base}/jobs/${encodeURIComponent(detailId)}/events?after=${after}`, { signal })).data;
-      events.push(...batch); if (batch.length < 200) break; after = batch.at(-1).seq;
+      if (!batch.length || batch.at(-1).seq <= after) break;
+      events.push(...batch);
+      after = batch.at(-1).seq;
+      if (batch.length < 200) break;
     }
     data = { item: job, events };
     if (job.kind === 'evaluate' && job.status === 'succeeded') data.evaluationSummary = (await api.request(`${base}/jobs/${job.id}/evaluation-summary`, { signal })).data;

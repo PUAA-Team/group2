@@ -40,6 +40,7 @@ export interface AppContext {
 }
 
 export const ctx = reactive<AppContext>({
+  trainingLogs: true,
   ui: { ...loadPreferences(localStorage), modal: null, menuOpen: false },
   session: null,
   setup: {},
@@ -368,6 +369,12 @@ export async function load() {
   }
 }
 
+function editingForm() {
+  const active = document.activeElement;
+  // 日志筛选和选行由 Vue 保存，轮询不会覆盖这些控件。其余表单仍暂停刷新。
+  return !!active?.matches("input,select,textarea") && !active.closest(".training-logs");
+}
+
 export function bootstrapApp() {
   if (initialized) return;
   initialized = true;
@@ -401,13 +408,12 @@ export function bootstrapApp() {
   void load();
 
   setInterval(async () => {
-    const editing = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName || "");
     if (
       refreshing ||
       !ctx.session ||
       ctx.loading ||
       ctx.ui.modal ||
-      editing ||
+      editingForm() ||
       isManagementPage(ctx.path) ||
       ctx.path === "/train/new" ||
       !(isComputePage(ctx.path) || isWorkflowPage(ctx.path) || isAssistantPage(ctx.path) || ctx.path.startsWith("/data-operations")) ||
@@ -438,7 +444,7 @@ export function bootstrapApp() {
             ? await loadCompute(api, ctx)
             : await loadWorkflow(api, ctx);
       const access = ctx.workspace ? (await api.request<AccessPolicy>(`/workspaces/${ctx.workspace.id}/access`)).data : ctx.access;
-      if (epoch === ctx.epoch && !ctx.ui.modal && !["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName || "")) {
+      if (epoch === ctx.epoch && !ctx.ui.modal && !editingForm()) {
         ctx.data = data;
         ctx.access = access;
         ctx.error = "";

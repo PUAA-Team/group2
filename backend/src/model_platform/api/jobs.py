@@ -18,6 +18,7 @@ from ..services.jobs import TERMINAL, action_for, create_job, get_job, inputs, j
 from ..services.presets import seed_presets
 from ..services.inference_contracts import inference_suggestion
 from ..services.console import job_summary
+from ..services.assistant_sources import redact
 from .deps import Actor, Db, Expected, Page, PageSize, Search
 
 router = APIRouter(prefix="/api/v1/workspaces/{workspace_id}", tags=["训练与执行"])
@@ -148,7 +149,12 @@ def events(workspace_id: str, job_id: str, request: Request, actor: Actor, db: D
     job = get_job(db, actor, workspace_id, job_id)
     execution = db.scalar(select(Execution).where(Execution.job_id == job.id))
     rows = db.scalars(select(ExecutionEvent).where(ExecutionEvent.execution_id == execution.id, ExecutionEvent.seq > after).order_by(ExecutionEvent.seq).limit(200)).all() if execution else []
-    return response(request, [serialize(row) for row in rows])
+    events = [serialize(row) for row in rows]
+    for event in events:
+        if event["type"] == "log":
+            # 只处理返回副本，历史事件的幂等比对仍使用原始载荷。
+            event["payload"] = redact(event["payload"], {})
+    return response(request, events)
 
 
 @router.get("/jobs/{job_id}/artifact")

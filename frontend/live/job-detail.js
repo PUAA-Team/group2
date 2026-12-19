@@ -20,6 +20,7 @@ export function renderTrainingDetail(ctx, metricChart) {
   let panel;
   if (tab === "metrics") panel = `<div class="execution-charts ${llm ? "execution-single-chart" : ""}">${metricChart(events, ["loss", "val_loss"], "训练损失")}${llm ? "" : metricChart(events, ["accuracy", "val_accuracy"], "准确率")}</div>` +
     (events.some(event => event.type === "metric") ? table(["Epoch", "Loss", "验证 Loss", ...(llm ? [] : ["准确率", "验证准确率"])], events.filter(event => event.type === "metric").map(({ payload: row }) => [row.epoch, ...["loss", "val_loss", ...(llm ? [] : ["accuracy", "val_accuracy"])].map(key => row[key] == null ? "—" : Number(row[key]).toFixed(4))])) : "");
+  else if (tab === "logs" && ctx.trainingLogs) panel = "";
   else if (tab === "logs") {
     const search = ctx.params?.get("log_q") || "";
     const logs = events.filter(event => event.type === "log").map(event => event.payload.message || "").filter(message => !search || message.toLowerCase().includes(search.toLowerCase()));

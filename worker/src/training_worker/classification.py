@@ -10,6 +10,7 @@ from torch import nn
 
 from .training_data import image_input, read_rows, row_pixels, scores, split_rows
 from .result_limits import evaluation_result
+from .training_logs import log_epoch
 
 
 def network(manifest):
@@ -56,6 +57,7 @@ class Classifier:
 
     def train(self):
         config = self.spec["snapshot"]["config"]
+        self.runtime.log("开始读取分类数据并划分训练集与验证集")
         rows = read_rows(self.spec)
         train, validation = split_rows(rows, config["validation_ratio"], config["seed"])
         if not train:
@@ -73,6 +75,9 @@ class Classifier:
         x, y = tensors(train, self.manifest)
         vx, vy = (tensors(validation, self.manifest) if has_validation else (None, None))
         self.runtime.log(f"训练 {len(train)} 条，验证 {len(validation)} 条；设备 {self.device}")
+        if not has_validation:
+            self.runtime.log("验证集为空，本次不计算验证指标", "WARN")
+        self.runtime.log("分类模型初始化完成，开始训练")
         optimizer = torch.optim.Adam(self.model.parameters(), lr=config["learning_rate"])
         criterion = nn.CrossEntropyLoss()
         step = 0
@@ -85,6 +90,8 @@ class Classifier:
                 batch = indices[start:start + config["batch_size"]]
                 bx, by = x[batch].to(self.device), y[batch].to(self.device)
                 optimizer.zero_grad(); logits = self.model(bx); loss = criterion(logits, by)
+                if not torch.isfinite(loss):
+                    raise ValueError("loss 非有限值，请调整学习率或数据")
                 loss.backward(); optimizer.step(); step += 1
                 total += loss.item() * len(batch); correct += (logits.argmax(-1) == by).sum().item()
             if has_validation:
@@ -92,6 +99,8 @@ class Classifier:
                 with torch.no_grad():
                     output = self.model(vx.to(self.device)); val_loss = criterion(output, vy.to(self.device)).item()
                     accuracy = (output.argmax(-1).cpu() == vy).float().mean().item()
+            log_epoch(self.runtime, epoch, config["epochs"], step, total / len(train),
+                      val_loss if has_validation else None, correct / len(train), accuracy if has_validation else None)
             self.runtime.emit("metric", {"epoch": epoch, "step": step, "loss": total / len(train), "accuracy": correct / len(train), "val_loss": val_loss, "val_accuracy": accuracy})
         self.runtime.check_stop()
         with zipfile.ZipFile(self.runtime.root / "artifact.zip", "w", compression=zipfile.ZIP_DEFLATED) as archive:

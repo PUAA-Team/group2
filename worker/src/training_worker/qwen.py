@@ -9,6 +9,7 @@ from peft import LoraConfig, PeftModel, get_peft_model
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from .training_data import read_rows, split_rows
+from .training_logs import log_epoch
 
 REPO = "Qwen/Qwen3-0.6B"
 REVISION = "c1899de289a04d12100db370d81485cdf75e47ca"
@@ -61,6 +62,9 @@ class Qwen:
     def train(self):
         config = self.spec["snapshot"]["config"]
         train, validation = split_rows(read_rows(self.spec), config["validation_ratio"], config["seed"], False)
+        self.runtime.log(f"指令数据划分完成，训练 {len(train)} 条，验证 {len(validation)} 条")
+        if not validation:
+            self.runtime.log("验证集为空，本次不计算验证指标", "WARN")
         if not train:
             raise ValueError("训练集为空，无法训练")
         self.model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
@@ -80,6 +84,7 @@ class Qwen:
                 if (index + 1) % config["batch_size"] == 0 or index + 1 == len(train):
                     torch.nn.utils.clip_grad_norm_(self.model.parameters(), 1.0); optimizer.step(); optimizer.zero_grad(); step += 1
             val_loss, tokens = self.validation(validation)
+            log_epoch(self.runtime, epoch, config["epochs"], step, total / len(train), val_loss if tokens else None)
             self.runtime.emit("metric", {"epoch": epoch, "step": step, "loss": total / len(train), "val_loss": val_loss})
         self.runtime.check_stop()
         adapter = self.runtime.root / "output"; adapter.mkdir(exist_ok=True)

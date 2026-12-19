@@ -11,6 +11,7 @@ from ..permissions import workspace_access
 from ..services.dataset_files import parse_samples
 from ..services.console import dataset_catalog, model_catalog, my_jobs, overview, project_catalog
 from ..services.jobs import get_job
+from ..services.assistant_sources import redact
 from .deps import Actor, Db, Page, PageSize, Search
 
 router = APIRouter(prefix="/api/v1/workspaces/{workspace_id}", tags=["控制台概览与目录"])
@@ -59,7 +60,8 @@ def download_logs(workspace_id: str, job_id: str, actor: Actor, db: Db):
         if execution:
             query = select(ExecutionEvent).where(ExecutionEvent.execution_id == execution.id, ExecutionEvent.type == "log").order_by(ExecutionEvent.seq).execution_options(yield_per=100)
             for event in db.scalars(query):
-                yield (str(event.payload.get("message", "")) + "\n").encode("utf-8")
+                message = redact(event.payload.get("message", ""), {})
+                yield (str(message) + "\n").encode("utf-8")
 
     return StreamingResponse(content(), media_type="text/plain; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{job.id}.log"'})
 @router.post("/dataset-previews")

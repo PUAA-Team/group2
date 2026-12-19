@@ -132,6 +132,24 @@ def store_artifact(db, settings, node, execution_id, content):
     return {"sha256": sha}
 
 
+def _training_outcome(db, execution, status, result):
+    """仅在结案事务中写一次，涵盖子进程尚未启动和产物传输失败的情况。"""
+    level, message = "INFO", "模型产物已接收，训练完成"
+    if status == "stopped":
+        level, message = "WARN", "训练已停止"
+    elif status == "failed":
+        stage = {"preparing": "运行环境准备", "input_transfer": "输入传输", "model_loading": "模型加载",
+                 "training": "训练", "artifact_upload": "模型产物上传"}.get(str(result.get("failure_stage")), "任务执行")
+        reason = {"OUT_OF_MEMORY": "内存不足", "NON_FINITE_LOSS": "损失出现非有限值",
+                  "FILE_NOT_READY": "输入文件未就绪", "MODEL_NOT_READY": "模型未就绪",
+                  "EMPTY_DATASET": "数据集为空", "RUNTIME_ERROR": "运行时异常"}.get(str(result.get("failure_code")))
+        level, message = "ERROR", f"{stage}失败" + (f"：{reason}" if reason else "")
+    # 不把原始异常、路径或第三方库堆栈复制到可下载的日志。
+    execution.event_seq += 1
+    db.add(ExecutionEvent(id=f"{execution.id}:{execution.event_seq}", execution_id=execution.id,
+        seq=execution.event_seq, type="log", payload={"message": message, "level": level}))
+
+
 def finish(db, node, execution_id, payload, settings=None):
     execution, job = owned_execution(db, node, execution_id, lock=True)
     fingerprint = hashlib.sha256(json.dumps(payload.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
@@ -166,6 +184,8 @@ def finish(db, node, execution_id, payload, settings=None):
                               source_ref=f"artifact://{job.id}", status="available", created_by=job.created_by)
         db.add(output); db.flush(); job.output_model_version_id = output.id
     execution.status, execution.finished_at, execution.finish_digest = status, utcnow(), fingerprint
+    if job.kind == "train":
+        _training_outcome(db, execution, status, payload.result)
     db.execute(update(ComputeDevice).where(ComputeDevice.id == execution.device_id, ComputeDevice.reserved_execution_id == execution.id).values(reserved_execution_id=None))
     if job.kind == "service":
         for call in db.scalars(select(ServiceCall).where(ServiceCall.job_id == job.id, ServiceCall.status == "pending")):
