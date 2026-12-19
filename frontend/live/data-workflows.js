@@ -7,6 +7,17 @@ export const PARTITIONS = { train: "训练集", validation: "验证集", test: "
 export const isDataPage = path => ["/annotation", "/augmentation", "/data-operations"].includes(path) || /^\/(annotation|data-operations)\/[^/]+$/.test(path) || /^\/datasets\/[^/]+\/samples$/.test(path);
 export const versionOptions = (ctx, chosen = "") => options((ctx.dataChoices?.versions || []).map(version => [version.id, `${version.name} · v${version.number} · ${TASKS[version.task_type]}`]), chosen);
 
+function annotationChoices(ctx, chosen = '') {
+  const versions = ctx.dataChoices?.versions || [];
+  const selected = versions.find(version => version.id === chosen);
+  const datasetId = selected?.dataset_id || '';
+  const datasets = [...new Map(versions.map(version => [version.dataset_id, version.name])).entries()];
+  const dataset = select('数据集', 'dataset_id', options([['', '请选择数据集'], ...datasets], datasetId), 'required data-annotation-dataset');
+  const version = select('数据版本', 'version_id', `<option value="">请选择数据版本</option>${versions.map(item =>
+    `<option value="${e(item.id)}" data-dataset-id="${e(item.dataset_id)}" ${item.dataset_id === datasetId ? '' : 'hidden disabled'} ${item.id === chosen ? 'selected' : ''}>v${e(item.number)} · ${e(item.filename || '数据版本')}</option>`).join('')}`, 'required data-annotation-version');
+  return dataset + version;
+}
+
 export async function loadDataWorkflow(api, ctx, signal) {
   if (!ctx.workspace) return {};
   const base = `/workspaces/${ctx.workspace.id}`;
@@ -72,7 +83,7 @@ export function renderDataWorkflow(ctx) {
 
 export function dataDialog(modal, ctx) {
   const item = modal.item || {};
-  if (modal.kind === "data-annotation-new") return { title: "新建标注批次", fields: input("批次名称", "name", "", 'required maxlength="100"') + select("数据版本", "version_id", versionOptions(ctx, item.version_id), "required") + `<div class="field"><label for="annotation-labels">标签集合</label><textarea id="annotation-labels" class="textarea" name="labels" rows="3" placeholder="分类数据每行一个标签；指令数据可留空">${e((item.labels || []).join("\n"))}</textarea></div>` + `<div class="live-field-grid">${input("样本数量", "limit", 100, 'required type="number" min="1" max="10000"')}${select("分配成员", "assigned_to", options([["", "共同编辑"], ...(ctx.dataChoices?.members || []).map(member => [member.id, member.name])]))}</div>`, submit: "创建" };
+  if (modal.kind === "data-annotation-new") return { title: "新建标注批次", fields: input("批次名称", "name", "", 'required maxlength="100"') + annotationChoices(ctx, item.version_id) + `<div class="field"><label for="annotation-labels">标签集合</label><textarea id="annotation-labels" class="textarea" name="labels" rows="3" placeholder="分类数据每行一个标签；指令数据可留空">${e((item.labels || []).join("\n"))}</textarea></div>` + `<div class="live-field-grid">${input("样本数量", "limit", 100, 'required type="number" min="1" max="10000"')}${select("分配成员", "assigned_to", options([["", "共同编辑"], ...(ctx.dataChoices?.members || []).map(member => [member.id, member.name])]))}</div>`, submit: "创建" };
   if (modal.kind === "data-operation-new") return { title: "新建数据处理", fields: input("任务名称", "name", "", 'required maxlength="100"') + select("数据版本", "version_id", versionOptions(ctx, item.version_id), "required data-processing-version") + select("处理类型", "kind", options(Object.entries(DATA_KINDS), item.kind || "clean"), "data-processing-kind") + input("随机种子", "seed", 42, 'required type="number" min="0" max="2147483647"') +
     `<fieldset class="live-check-field" data-processing-section="clean" ${item.kind && item.kind !== "clean" ? "hidden" : ""}><legend>清洗规则</legend><div class="live-checks">${[["deduplicate", "去除重复样本"], ["trim", "去除首尾空白"], ["drop_unlabeled", "过滤未标注样本"]].map(([key, label]) => `<label><input type="checkbox" name="${key}" ${key !== "drop_unlabeled" ? "checked" : ""}/>${label}</label>`).join("")}</div><div class="field"><label for="label-map">标签映射</label><textarea id="label-map" class="textarea" name="label_map" rows="2" placeholder="旧标签=新标签，每行一组"></textarea></div></fieldset>` +
     `<div class="live-field-grid" data-processing-section="split" ${item.kind !== "split" ? "hidden" : ""}>${input("训练集比例", "train_ratio", 0.8, 'type="number" min="0.1" max="0.9" step="0.05"')}${input("验证集比例", "validation_ratio", 0.1, 'type="number" min="0.05" max="0.4" step="0.05"')}</div>` +

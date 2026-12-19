@@ -33,8 +33,10 @@ test("标注工作区转义样本文字，未审核完成不能发布，查看�
 
 test("发布和取消使用确认弹窗；标注和增强配置提交真实业务字段", async () => {
   const ctx = context(), calls = [];
-  ctx.dataChoices = { versions: [{ id: "v1", name: "图片", number: 1, task_type: "image_classification" }], members: [] };
-  assert.ok(dataDialog({ kind: "data-annotation-new", item: {} }, ctx).fields.includes('name="assigned_to"'));
+  ctx.dataChoices = { versions: [{ id: "v1", dataset_id: "d1", name: "图片", number: 1, task_type: "image_classification" }], members: [] };
+  const annotationFields = dataDialog({ kind: "data-annotation-new", item: { version_id: 'v1' } }, ctx).fields;
+  assert.ok(annotationFields.includes('name="assigned_to"'));
+  assert.ok(annotationFields.indexOf('name="dataset_id"') < annotationFields.indexOf('name="version_id"'));
   const form = new FormData();
   for (const [key, value] of Object.entries({ name: "增强", version_id: "v1", kind: "augment", seed: "7", train_ratio: "0.8", validation_ratio: "0.1" })) form.set(key, value);
   form.append("methods", "flip");
@@ -42,6 +44,13 @@ test("发布和取消使用确认弹窗；标注和增强配置提交真实业�
   assert.equal(destination.destination, "/data-operations/op1");
   assert.deepEqual(calls[0].input.body.options.methods, ["flip"]); assert.equal(calls[0].input.body.options.seed, 7);
   assert.equal(dataDialog({ kind: "data-publish", item: { name: "增强", status: "review" } }, ctx).submit, "确认发布");
+});
+
+test('标注批次只接受所选数据集下的版本', async () => {
+  const ctx = context();
+  ctx.dataChoices = { versions: [{ id: 'v1', dataset_id: 'd1', name: '数据集甲', number: 1, task_type: 'text_classification' }] };
+  const form = new FormData(); form.set('name', '标注'); form.set('dataset_id', 'd2'); form.set('version_id', 'v1');
+  await assert.rejects(saveDataWorkflow({ request() { throw new Error('不应提交'); } }, { kind: 'data-annotation-new', workspaceId: 'w1' }, form, ctx), /对应版本/);
 });
 
 test("图像样本读取受控端点，版本可追溯且候选不会提前成为正式版本", () => {

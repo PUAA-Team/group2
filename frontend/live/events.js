@@ -7,7 +7,7 @@ import { pageAction, pageChanged, syncImport } from "./page-events.js?v=stage20a
 import { captureDraft, ensureDraft, persistTraining } from "./training-wizard.js?v=stage20a-2";
 import { persistImport } from "./dataset-import.js?v=stage20a-2";
 import { administrationAction, saveAdministration } from "./administration.js?v=stage20a-2";
-import { captureAnnotation, dataAction, saveAnnotation, saveDataWorkflow, syncProcessing } from "./data-actions.js?v=stage20a-2";
+import { captureAnnotation, dataAction, loadAnnotationLabels, saveAnnotation, saveDataWorkflow, syncAnnotationDataset, syncProcessing } from "./data-actions.js?v=stage20a-2";
 import { assistantAction, saveAssistant } from "./assistant.js?v=stage20a-2";
 import { governanceAction, saveGovernance } from './governance.js?v=stage20a-2';
 import { parameterTemplateAction, saveParameterTemplate } from './parameter-templates.js?v=stage20a-2';
@@ -106,6 +106,8 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
   document.addEventListener("change", event => {
     captureAnnotation(event.target, ctx);
     if (event.target.matches("[data-processing-kind],[data-processing-version]")) syncProcessing(event.target.form, ctx);
+    if (event.target.matches('[data-annotation-dataset]')) syncAnnotationDataset(event.target.form);
+    if (event.target.matches('[data-annotation-version]')) loadAnnotationLabels(api, ctx, event.target.form).catch(error => toast(errorMessage(error)));
     pageChanged(event.target, ctx, render);
     if (event.target.matches("[data-query-filter]")) changedQuery({ [event.target.dataset.queryFilter]: event.target.value, page: 1 });
     if (event.target.matches("[data-job-model]")) workflowModelChanged(event.target.form, ctx);

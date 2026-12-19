@@ -13,15 +13,38 @@ export function syncProcessing(form, ctx) {
   });
 }
 
+export function syncAnnotationDataset(form) {
+  const dataset = form?.elements.namedItem('dataset_id');
+  const version = form?.elements.namedItem('version_id');
+  if (!dataset || !version) return;
+  version.value = '';
+  for (const option of version.options) {
+    if (!option.value) continue;
+    const available = option.dataset.datasetId === dataset.value;
+    option.hidden = !available;
+    option.disabled = !available;
+  }
+  form.elements.namedItem('labels').value = '';
+}
+
+export async function loadAnnotationLabels(api, ctx, form) {
+  const version = form?.elements.namedItem('version_id')?.value;
+  const labels = form?.elements.namedItem('labels');
+  if (!version || !labels) return;
+  labels.value = '';
+  const samples = (await api.request(`/workspaces/${ctx.workspace.id}/dataset-versions/${version}/samples?page_size=1`)).data;
+  if (form.isConnected && form.elements.namedItem('version_id').value === version && !labels.value) labels.value = Object.keys(samples.labels || {}).filter(value => value !== '未标注').join('\n');
+}
+
 export async function dataAction(action, id, { api, ctx, openModal, load, toast }) {
   const base = `/workspaces/${ctx.workspace?.id}`;
   if (["data-new-annotation", "data-new-operation"].includes(action)) {
     ctx.dataChoices = (await api.request(`${base}/data-options`)).data;
     if (!ctx.dataChoices.versions.length) throw new Error("请先导入数据版本");
     const [kind, chosen] = action === "data-new-operation" ? id.split(":") : ["", id];
-    const versionId = chosen || ctx.dataChoices.versions[0].id;
+    const versionId = chosen || (action === 'data-new-operation' ? ctx.dataChoices.versions[0].id : '');
     let labels = [];
-    if (action === "data-new-annotation") {
+    if (action === "data-new-annotation" && versionId) {
       const samples = (await api.request(`${base}/dataset-versions/${versionId}/samples?page_size=1`)).data;
       labels = Object.keys(samples.labels || {}).filter(value => value !== "未标注");
     }
@@ -42,6 +65,8 @@ export async function dataAction(action, id, { api, ctx, openModal, load, toast 
 export async function saveDataWorkflow(api, modal, form, ctx) {
   const base = `/workspaces/${modal.workspaceId}`;
   if (modal.kind === "data-annotation-new") {
+    const version = ctx.dataChoices?.versions.find(item => item.id === form.get('version_id'));
+    if (!version || version.dataset_id !== form.get('dataset_id')) throw new Error('请先选择数据集，再选择对应版本');
     const result = await api.request(`${base}/annotation-batches`, { method: "POST", body: {
       name: form.get("name"), version_id: form.get("version_id"), labels: String(form.get("labels") || "").split(/\r?\n/).map(value => value.trim()).filter(Boolean),
       limit: Number(form.get("limit")), assigned_to: form.get("assigned_to") || null } });

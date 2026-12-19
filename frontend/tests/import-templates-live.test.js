@@ -32,6 +32,47 @@ test('预览返回前修改映射或文件，不采纳过时结果', async () =>
   await assert.rejects(pending, /重新预览/); assert.equal(draft.preview, undefined);
 });
 
+test('首次预览先识别字段，缺少必填映射时给出下一步', async () => {
+  const draft = { file: new File(['content,category\nhello,yes\n'], 'raw.csv'), workspaceId: 'w1', task_type: 'text_classification' };
+  const calls = [];
+  const api = { async request(path) {
+    calls.push(path);
+    if (path.endsWith('inspection')) return { data: {
+      columns: ['content', 'category'], targets: [{ name: 'text', required: true }, { name: 'label', required: false }],
+      suggested_mapping: { text: null, label: null },
+    } };
+    return { data: { samples: [{ text: 'hello', label: 'yes' }] } };
+  } };
+  await assert.rejects(previewImport(api, draft), /请先为文本选择原字段/);
+  assert.equal(calls.length, 1);
+  assert.equal(draft.inspection.columns[0], 'content');
+  draft.columnMapping = { text: 'content', label: 'category' };
+  await previewImport(api, draft);
+  assert.equal(calls.length, 2);
+  assert.equal(draft.preview.samples[0].text, 'hello');
+});
+
+test('标准表头经字段识别后仍保留原文件上传', async () => {
+  const file = new File(['text,label\n待标注内容,\n'], 'source.csv');
+  const draft = { file, task_type: 'text_classification', workspaceId: 'w1', name: '未标注集' };
+  const calls = [];
+  const api = { async request(path, options) {
+    calls.push({ path, options });
+    if (path.endsWith('inspection')) return { data: { columns: ['text', 'label'], targets: [{ name: 'text', required: true }, { name: 'label', required: false }], suggested_mapping: { text: 'text', label: 'label' } } };
+    if (path.endsWith('previews')) return { data: { status: 'needs_annotation', samples: [{ text: '待标注内容', label: '' }] } };
+    return { data: { id: 'd1' } };
+  } };
+  await previewImport(api, draft);
+  await persistImport(api, draft);
+  assert.equal(calls.find(call => call.path.endsWith('previews')).options.body.has('column_mapping'), false);
+  assert.equal(calls.find(call => call.path.endsWith('/versions')).options.body.has('column_mapping'), false);
+});
+
+test('超出默认文件上限在上传前给出可操作提示', async () => {
+  const draft = { file: new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'huge.csv'), task_type: 'text_classification', workspaceId: 'w1' };
+  await assert.rejects(previewImport({ request() { throw new Error('不应请求服务端'); } }, draft), /超过 10 MiB 上限/);
+});
+
 test('模板只应用参数，保留草稿名称、数据、模型和节点', () => {
   const values = { name: '任务', task_type: 'text_classification', model_version_id: 'm1', dataset_version_id: 'd1', node_id: 'n1', priority: 6, epochs: 1 };
   const draft = { values, created: { id: 'j1' } };

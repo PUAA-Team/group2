@@ -8,7 +8,7 @@ from ..errors import Problem, response
 from ..job_models import Execution, ExecutionEvent
 from ..schemas import TaskType
 from ..permissions import workspace_access
-from ..services.dataset_files import parse_samples
+from ..services.dataset_files import parse_samples, upload_limit_text
 from ..services.console import dataset_catalog, model_catalog, my_jobs, overview, project_catalog
 from ..services.jobs import get_job
 from .deps import Actor, Db, Page, PageSize, Search
@@ -72,12 +72,12 @@ async def preview_upload(workspace_id: str, request: Request, actor: Actor, db: 
     settings = dataset_limits(db, settings)
     content = await file.read(settings.max_upload_bytes + 1)
     if len(content) > settings.max_upload_bytes:
-        raise Problem(413, "FILE_TOO_LARGE", "文件超过大小限制")
+        raise Problem(413, "FILE_TOO_LARGE", f"文件超过 {upload_limit_text(settings.max_upload_bytes)} 上限，请缩小文件后重试")
     from ..services.dataset_mapping import decode_mapping, normalize_upload
     filename, normalized, provenance, rows, metadata = normalize_upload(content, task_type, file.filename,
         settings.max_samples, decode_mapping(column_mapping))
     if len(normalized) > settings.max_upload_bytes:
-        raise Problem(413, "FILE_TOO_LARGE", "标准化文件超过大小限制")
+        raise Problem(413, "FILE_TOO_LARGE", f"字段映射后的文件超过 {upload_limit_text(settings.max_upload_bytes)} 上限，请缩小文件后重试")
     return response(request, {**metadata, "samples": rows[:50], "filename": filename, "provenance": provenance})
 
 
@@ -90,5 +90,5 @@ async def inspect_upload(workspace_id: str, request: Request, actor: Actor, db: 
     settings = dataset_limits(db, request.app.state.settings)
     content = await file.read(settings.max_upload_bytes + 1)
     if len(content) > settings.max_upload_bytes:
-        raise Problem(413, 'FILE_TOO_LARGE', '文件超过大小限制')
+        raise Problem(413, 'FILE_TOO_LARGE', f'文件超过 {upload_limit_text(settings.max_upload_bytes)} 上限，请缩小文件后重试')
     return response(request, inspect_columns(content, task_type, file.filename, settings.max_samples))

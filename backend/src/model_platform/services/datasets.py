@@ -4,7 +4,7 @@ from ..database import new_id
 from ..errors import Problem
 from ..models import DatasetVersion
 from .common import audit, commit, revision_update
-from .dataset_files import parse_samples
+from .dataset_files import parse_samples, upload_limit_text
 from .file_storage import delete_object, read_verified, write_atomic
 from .asset_lifecycle import ensure_active
 from .budgets import charge_objects
@@ -15,7 +15,7 @@ async def store_version(db, settings, actor, dataset, upload, column_mapping=Non
     settings = dataset_limits(db, settings)
     content = await upload.read(settings.max_upload_bytes + 1)
     if len(content) > settings.max_upload_bytes:
-        raise Problem(413, "FILE_TOO_LARGE", "文件超过大小限制")
+        raise Problem(413, "FILE_TOO_LARGE", f"文件超过 {upload_limit_text(settings.max_upload_bytes)} 上限，请缩小文件后重试")
     from .dataset_mapping import normalize_upload
     filename, content, provenance, _, _ = normalize_upload(content, dataset.task_type, upload.filename, settings.max_samples, column_mapping)
     return store_versions(db, settings, actor, dataset, [(filename, content, provenance)])[0]
@@ -31,7 +31,7 @@ def store_versions(db, settings, actor, dataset, files, *, parent=None, finalize
     prepared = []
     for filename, content, provenance in files:
         if len(content) > settings.max_upload_bytes:
-            raise Problem(413, "FILE_TOO_LARGE", "结果文件超过大小限制")
+            raise Problem(413, "FILE_TOO_LARGE", f"结果文件超过 {upload_limit_text(settings.max_upload_bytes)} 上限")
         _, metadata = parse_samples(content, dataset.task_type, filename, settings.max_samples)
         prepared.append((filename, content, provenance, metadata))
     # 先取得父对象写入锁，再分配版本号；竞争更新由 revision 校验拒绝。
