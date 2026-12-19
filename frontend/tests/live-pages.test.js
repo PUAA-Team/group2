@@ -49,6 +49,19 @@ test("数据详情使用服务端版本与样本，图像数据支持导入", ()
   assert.match(image, /href="#\/datasets\/new\?dataset=dat_1">导入版本/);
 });
 
+test('数据版本操作按钮统一，训练入口选择最近可训练版本', () => {
+  const item = { id: 'dat_1', name: '样本', task_type: 'text_classification' };
+  const versions = [
+    { id: 'train', number: 1, filename: 'train.csv', format: 'csv', sample_count: 3, size_bytes: 100, status: 'available', provenance: { partition: 'train' } },
+    { id: 'test', number: 2, filename: 'test.csv', format: 'csv', sample_count: 3, size_bytes: 100, status: 'available', provenance: { partition: 'test' } },
+  ];
+  const html = renderAssetDetail('datasets', { ...ctx, access: { actions: ['datasets.write', 'training.write'] }, data: { item, versions: { data: versions } } });
+  assert.ok(html.includes('href="#/train/new?dataset_version=train"'));
+  assert.ok(!html.includes('href="#/train/new?dataset_version=test"'));
+  assert.equal((html.match(/class="btn btn-secondary"[^>]*>浏览样本/g) || []).length, 2);
+  assert.equal((html.match(/class="btn btn-secondary"[^>]*\/download">下载/g) || []).length, 2);
+});
+
 test("新增和权限设置均通过弹窗，待接入页面没有模拟指标", () => {
   for (const kind of ["workspace-new", "model-new", "dataset-new", "user-new", "user-edit", "group-new", "group-edit", "member", "toggle-user", "examples"]) {
     const html = renderDialog({ kind, item: {} }, ctx);

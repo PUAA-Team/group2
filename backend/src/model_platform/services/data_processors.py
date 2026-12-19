@@ -75,9 +75,15 @@ def process_data(task_type, rows, content, kind, options, check, max_samples):
                         transformed = ImageOps.mirror(original)
                     elif method == "brightness":
                         transformed = ImageEnhance.Brightness(original).enhance(rng.choice([0.85, 1.15]))
-                    else:
+                    elif method == "contrast":
+                        transformed = ImageEnhance.Contrast(original).enhance(rng.choice([0.85, 1.15]))
+                    elif method == "rotate":
+                        transformed = original.rotate(rng.choice([-8, 8]), resample=Image.Resampling.BILINEAR, fillcolor=original.getpixel((0, 0)))
+                    elif method == "noise":
                         pixels = bytes(max(0, min(255, value + rng.randint(-8, 8))) for value in original.tobytes())
                         transformed = Image.frombytes("RGB", original.size, pixels)
+                    else:
+                        raise Problem(422, "UNSUPPORTED_OPERATION", "不支持所选增强方法")
                     filename = f"aug/{i}-{method}.png"
                     while filename in archive.namelist() or filename in extra:
                         filename = "aug/" + filename

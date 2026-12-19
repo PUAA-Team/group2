@@ -53,7 +53,7 @@ class ProcessingOptions(Input):
     label_map: dict[str, str] = Field(default_factory=dict, max_length=32)
     train_ratio: float = Field(default=0.8, ge=0.1, le=0.9)
     validation_ratio: float = Field(default=0.1, ge=0.05, le=0.4)
-    methods: list[Literal["flip", "brightness", "noise", "punctuation"]] = Field(default_factory=list, max_length=3)
+    methods: list[Literal["flip", "brightness", "noise", "rotate", "contrast", "punctuation"]] = Field(default_factory=list, max_length=5)
 
     @model_validator(mode="after")
     def valid_options(self):

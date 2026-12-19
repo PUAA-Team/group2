@@ -35,6 +35,8 @@ test("发布和取消使用确认弹窗；标注和增强配置提交真实业�
   const ctx = context(), calls = [];
   ctx.dataChoices = { versions: [{ id: "v1", name: "图片", number: 1, task_type: "image_classification" }], members: [] };
   assert.ok(dataDialog({ kind: "data-annotation-new", item: {} }, ctx).fields.includes('name="assigned_to"'));
+  const augmentFields = dataDialog({ kind: 'data-operation-new', item: { kind: 'augment', version_id: 'v1' } }, ctx).fields;
+  assert.ok(augmentFields.includes('value="contrast"') && augmentFields.includes('value="rotate"'));
   const form = new FormData();
   for (const [key, value] of Object.entries({ name: "增强", version_id: "v1", kind: "augment", seed: "7", train_ratio: "0.8", validation_ratio: "0.1" })) form.set(key, value);
   form.append("methods", "flip");

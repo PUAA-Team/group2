@@ -30,7 +30,7 @@ def create_operation(db, actor, workspace_id, payload):
     dataset, version = source(db, workspace_id, payload.version_id)
     ensure_active(dataset)
     if payload.kind == "augment":
-        allowed = {"image_classification": {"flip", "brightness", "noise"}, "text_classification": {"punctuation"}}
+        allowed = {"image_classification": {"flip", "brightness", "noise", "rotate", "contrast"}, "text_classification": {"punctuation"}}
         if not payload.options.methods or set(payload.options.methods) - allowed.get(dataset.task_type, set()):
             raise Problem(422, "UNSUPPORTED_OPERATION", "请选择当前数据类型支持的增强方法")
         if version.provenance.get("partition") in {"validation", "test"}:
@@ -83,6 +83,8 @@ def publish_operation(db, settings, actor, operation):
         _, content = read_source(settings, dataset, SimpleNamespace(**candidate))
         provenance = {**version.provenance, "operation": operation.kind, "operation_id": operation.id,
                       "seed": operation.options["seed"]}
+        if operation.kind == "augment":
+            provenance["methods"] = operation.options["methods"]
         if operation.kind == "split":
             provenance["partition"] = candidate["partition"]
         files.append((candidate["filename"], content, provenance))
