@@ -1,0 +1,13 @@
+{
+  "model": {
+    "name": "CPU 文本情感分类器",
+    "task_type": "text_classification",
+    "trainer_id": "text-classifier-v1",
+    "source_ref": "builtin://text-linear-v1",
+    "description": "内置字符词频线性分类器，从头训练"
+  },
+  "version": {
+    "version": "base-v1",
+    "source_ref": "builtin://text-linear-v1"
+  }
+}

@@ -165,6 +165,23 @@ def test_image_preview_and_real_flip_artifact(app, admin, workspace):
     assert admin.post(path + "/publish").json()["data"]["status"] == "published"
 
 
+def test_image_contrast_and_rotation_keep_labels_and_record_methods(app, admin, workspace):
+    base, _, version = uploaded(admin, workspace, "image_classification", image_zip())
+    path = operation(admin, base, version, "augment", {"methods": ["contrast", "rotate"], "seed": 7})
+    process(app)
+    preview = admin.get(path + "/preview").json()["data"]
+    assert preview["total"] == 3
+    assert [row["label"] for row in preview["samples"]] == ["yes", "yes", "yes"]
+    published = admin.post(path + "/publish")
+    assert published.status_code == 200, published.text
+    output_id = published.json()["data"]["output_version_ids"][0]
+    output = admin.get(base + f"/dataset-versions/{output_id}/samples").json()["data"]
+    assert output["total"] == 3
+    assert all(row["label"] == "yes" for row in output["samples"])
+    with app.state.sessions() as db:
+        assert db.get(DatasetVersion, output_id).provenance["methods"] == ["contrast", "rotate"]
+
+
 def test_cancel_interrupted_and_recover_preserves_review(app, admin, workspace):
     base, _, version = uploaded(admin, workspace)
     path = operation(admin, base, version)

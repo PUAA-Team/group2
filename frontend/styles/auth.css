@@ -14,3 +14,5 @@
 .password-toggle,.auth-demo button { border-radius: var(--radius-control); }
 .auth-kicker,.auth-switch a,.auth-demo button { color: #536a7b; }
 .auth-demo button:hover { background: #f2f5f7; }
+.auth-form input[type="password"]::-ms-reveal { display: none; }
+.auth-form input[type="password"]::-ms-clear { display: none; }

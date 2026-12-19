@@ -4,7 +4,7 @@ from fastapi import APIRouter, Request, Response
 from sqlalchemy import func, select
 
 from ..compute_models import ComputeNode, Enrollment
-from ..compute_outputs import EnrollmentOut, EnrollmentStatus, NodeOut, NodePage
+from ..compute_outputs import EnrollmentOut, EnrollmentStatus, NodeOut, NodePage, ResourceDashboardOut
 from ..compute_schemas import EnrollmentInput, LocalWorkerInput, NodePatch
 from ..database import aware, new_id, utcnow
 from ..errors import Problem, response
@@ -16,15 +16,37 @@ from ..services.compute import create_enrollment, get_visible_node, lock_node, n
 from ..services.compute_views import node_view, resource_summary
 from ..services.local_worker import configured_runtimes, local_allowed, start_local_worker, stop_local_worker
 from ..services.resource_policies import matching_node_ids
+from ..services.resource_dashboard import resource_dashboard
 from .deps import Actor, Db, Expected, Page, PageSize, Search
 
 router = APIRouter(prefix="/api/v1", tags=["计算资源"])
+
+
+def dashboard_days(days):
+    if days not in {1, 7, 30}:
+        raise Problem(422, "VALIDATION_ERROR", "统计范围仅支持 1、7 或 30 天")
+    return days
 
 
 def list_nodes(db, settings, query, page, page_size, *, actor=None):
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     nodes = db.scalars(query.order_by(ComputeNode.created_at, ComputeNode.id).offset((page - 1) * page_size).limit(page_size)).all()
     return [node_view(db, node, settings, actor=actor) for node in nodes], {"page": page, "page_size": page_size, "total": total}
+
+
+@router.get("/admin/resources/overview", response_model=Envelope[ResourceDashboardOut])
+def admin_resource_overview(request: Request, actor: Actor, db: Db, days: int = 7):
+    require_admin(db, actor, "resources.read")
+    return response(request, resource_dashboard(
+        db, request.app.state.settings, actor, days=dashboard_days(days)))
+
+
+@router.get("/workspaces/{workspace_id}/resources/overview", response_model=Envelope[ResourceDashboardOut])
+def workspace_resource_overview(workspace_id: str, request: Request, actor: Actor, db: Db,
+                                days: int = 7):
+    workspace_access(db, actor, workspace_id, "resources.read")
+    return response(request, resource_dashboard(
+        db, request.app.state.settings, actor, workspace_id=workspace_id, days=dashboard_days(days)))
 
 
 @router.get("/admin/nodes", response_model=NodePage)

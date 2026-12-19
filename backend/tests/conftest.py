@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import pytest
 from fastapi.testclient import TestClient
 
@@ -16,8 +14,8 @@ PASSWORD = "test-only-password-2026"
 
 @pytest.fixture
 def settings(tmp_path):
-    assert Path(tmp_path).drive.upper() != "C:", "测试运行文件必须放 D 盘"
-    return Settings(runtime_dir=tmp_path, max_upload_bytes=2048, max_samples=3)
+    # 每个用例独占临时 SQLite 库，禁止继承开发机的应用数据库连接。
+    return Settings(runtime_dir=tmp_path, database_url=None, max_upload_bytes=2048, max_samples=3)
 
 
 @pytest.fixture

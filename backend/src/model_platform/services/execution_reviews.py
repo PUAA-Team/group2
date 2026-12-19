@@ -48,8 +48,8 @@ def reconcile(db, actor, identifier, payload, settings):
     db.add(ExecutionReview(id=new_id('rev'), execution_id=identifier, actor_id=actor.id,
         reason=payload.reason, outcome=payload.outcome))
     execution.status, execution.finished_at, execution.finish_digest = payload.outcome, utcnow(), 'manual:' + new_id('rev')
-    db.execute(update(ComputeDevice).where(ComputeDevice.id == execution.device_id,
-        ComputeDevice.reserved_execution_id == identifier).values(reserved_execution_id=None))
+    db.execute(update(ComputeDevice).where(
+        ComputeDevice.reserved_execution_id.startswith(identifier, autoescape=True)).values(reserved_execution_id=None))
     for call in db.scalars(select(ServiceCall).where(ServiceCall.job_id == job.id, ServiceCall.status == 'pending')):
         finish_call(call, 'failed', {'error': '服务执行已人工结案'})
     audit(db, actor, 'resources.execution.reconcile', identifier, job.workspace_id)

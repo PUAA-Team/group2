@@ -1,34 +1,48 @@
-import { errorMessage } from "./api.js?v=stage20a-2";
-import { QUOTAS, options } from "./components.js?v=stage20a-2";
-import { addExamples, CSV_TEMPLATE, JSONL_TEMPLATE } from "./examples.js?v=stage20a-2";
-import { computeAction, saveCompute } from "./compute.js?v=stage20a-2";
-import { workflowAction, saveWorkflow, workflowModelChanged, workflowOutputModeChanged } from "./workflows.js?v=stage20a-2";
-import { pageAction, pageChanged, syncImport } from "./page-events.js?v=stage20a-2";
-import { captureDraft, ensureDraft, persistTraining } from "./training-wizard.js?v=stage20a-2";
-import { persistImport } from "./dataset-import.js?v=stage20a-2";
-import { administrationAction, saveAdministration } from "./administration.js?v=stage20a-2";
-import { captureAnnotation, dataAction, saveAnnotation, saveDataWorkflow, syncProcessing } from "./data-actions.js?v=stage20a-2";
-import { assistantAction, saveAssistant } from "./assistant.js?v=stage20a-2";
-import { governanceAction, saveGovernance } from './governance.js?v=stage20a-2';
-import { parameterTemplateAction, saveParameterTemplate } from './parameter-templates.js?v=stage20a-2';
-import { projectAction, saveProject } from './projects.js?v=stage20a-2';
-import { keyAction, saveKey } from './key-management.js?v=stage20a-2';
-import { queryAction, saveQuery } from './query-controls.js?v=stage20a-2';
-import { syncResourceNodes } from './resource-options.js?v=stage20a-2';
+import { errorMessage } from "./api.js?v=stage22a-sample-scroll-2";
+import { QUOTAS, icon, options } from "./components.js?v=stage22a-sample-scroll-2";
+import { addExamples, templateDownload } from "./examples.js?v=stage22a-sample-scroll-2";
+import { computeAction, saveCompute } from "./compute.js?v=stage22a-sample-scroll-2";
+import { workflowAction, saveWorkflow, workflowModelChanged, workflowOutputModeChanged } from "./workflows.js?v=stage22a-sample-scroll-2";
+import { pageAction, pageChanged, syncImport } from "./page-events.js?v=stage22a-sample-scroll-2";
+import { captureDraft, ensureDraft, persistTraining } from "./training-wizard.js?v=stage22a-sample-scroll-2";
+import { inspectImport, persistImport } from "./dataset-import.js?v=stage22a-sample-scroll-2";
+import { persistHfImport } from "./hf-import.js?v=stage22a-sample-scroll-2";
+import { administrationAction, saveAdministration } from "./administration.js?v=stage22a-sample-scroll-2";
+import { captureAnnotation, dataAction, loadAnnotationLabels, saveAnnotation, saveDataWorkflow, syncAnnotationDataset, syncProcessing } from "./data-actions.js?v=stage22a-sample-scroll-2";
+import { assistantAction, saveAssistant } from "./assistant.js?v=stage22a-sample-scroll-2";
+import { governanceAction, saveGovernance } from './governance.js?v=stage22a-sample-scroll-2';
+import { parameterTemplateAction, saveParameterTemplate } from './parameter-templates.js?v=stage22a-sample-scroll-2';
+import { projectAction, saveProject } from './projects.js?v=stage22a-sample-scroll-2';
+import { keyAction, saveKey } from './key-management.js?v=stage22a-sample-scroll-2';
+import { queryAction, saveQuery } from './query-controls.js?v=stage22a-sample-scroll-2';
+import { syncResourceNodes } from './resource-options.js?v=stage22a-sample-scroll-2';
 
 function showError(selector, error) {
   const target = document.querySelector(selector);
   if (target) { target.textContent = typeof error === "string" ? error : errorMessage(error); target.hidden = false; target.scrollIntoView({ block: "nearest" }); }
 }
+
+export function togglePasswordVisibility(button) {
+  const field = document.getElementById(button.dataset.passwordTarget || "live-password");
+  if (!field) return;
+  const visible = field.type === "password";
+  field.type = visible ? "text" : "password";
+  const label = visible ? "隐藏密码" : "显示密码";
+  button.setAttribute("aria-label", label);
+  button.setAttribute("title", label);
+  button.setAttribute("aria-pressed", String(visible));
+  button.innerHTML = icon(visible ? "eyeClosed" : "eye", 17);
+}
+
 function policy(form) {
   return { allow_actions: form.getAll("allow_actions"), deny_actions: form.getAll("deny_actions"), quota: Object.fromEntries(
     QUOTAS.filter(([key]) => String(form.get(key) || "").trim() !== "").map(([key]) => [key, Number(form.get(key))])) };
 }
 function template(task) {
   if (task === "image_classification") { const anchor = document.createElement("a"); anchor.href = "/api/v1/dataset-templates/image-classification"; anchor.download = "image-template.zip"; anchor.click(); return; }
-  const sft = task === "llm_sft";
-  const url = URL.createObjectURL(new Blob([sft ? JSONL_TEMPLATE : CSV_TEMPLATE], { type: "text/plain;charset=utf-8" }));
-  const anchor = document.createElement("a"); anchor.href = url; anchor.download = sft ? "instruction-template.jsonl" : "classification-template.csv"; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const file = templateDownload(task);
+  const url = URL.createObjectURL(new Blob([file.content], { type: file.type }));
+  const anchor = document.createElement("a"); anchor.href = url; anchor.download = file.filename; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function installEvents({ api, ctx, load, render, persist, navigate, toast, openModal, closeModal }) {
@@ -64,7 +78,7 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
     deps => workflowAction(deps.action, deps.id, { api: deps.api, ctx: deps.ctx, openModal: deps.openModal, toast: deps.toast, load: deps.load, render: deps.render, navigate: deps.navigate }),
   ];
   const clickActions = new Map([
-    ["toggle-password", deps => { const field = document.getElementById("live-password"); field.type = field.type === "password" ? "text" : "password"; deps.button.setAttribute("aria-label", field.type === "text" ? "隐藏密码" : "显示密码"); }],
+    ["toggle-password", deps => togglePasswordVisibility(deps.button)],
     ["toggle-nav", deps => { deps.ctx.ui.navOpen[deps.group] = !deps.ctx.ui.navOpen[deps.group]; deps.render(); deps.persist(); }],
     ["collapse-sidebar", deps => { deps.ctx.ui.sidebarCollapsed = !deps.ctx.ui.sidebarCollapsed; deps.render(); deps.persist(); }],
     ["open-menu", deps => { deps.ctx.ui.menuOpen = true; document.getElementById("shell")?.classList.toggle("menu-open", true); }],
@@ -83,7 +97,7 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
     ["page", deps => changedQuery({ page: Number(deps.id) })],
     ["clear-search", () => changedQuery({ page: 1, q: "" })],
     ["template", deps => template(deps.id)],
-    ["select-workspace", deps => { deps.ctx.ui.workspaceId = deps.id; deps.persist(); deps.navigate("/home"); }],
+    ["select-workspace", deps => { deps.ctx.ui.workspaceId = deps.id; deps.persist(); deps.navigate(deps.ctx.path || "/space"); }],
     ["preview", async deps => { const epoch = deps.ctx.epoch; const result = await deps.api.request(`/workspaces/${deps.ctx.workspace.id}/datasets/${deps.ctx.data.item.id}/versions/${deps.id}/preview?limit=20`); if (epoch === deps.ctx.epoch) { deps.ctx.data.preview = result.data; deps.render(); document.getElementById("samples")?.scrollIntoView({ block: "start", behavior: "smooth" }); } }],
     ["dataset-report", async deps => { const [datasetId, versionId] = String(deps.id).split(":"); const result = await deps.api.request(`/workspaces/${deps.ctx.workspace.id}/datasets/${datasetId}/versions/${versionId}/report`); deps.openModal("dataset-report", result.data); }],
     ["session-revoke", async deps => { await deps.api.request(`/auth/sessions/${deps.id}`, { method: "DELETE" }); deps.toast("已退出该会话"); await deps.load(); }],
@@ -103,10 +117,22 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
     } catch (error) { toast(errorMessage(error)); }
   });
 
-  document.addEventListener("change", event => {
+  document.addEventListener("change", async event => {
+    if (event.target.matches('#training-compare input[name="ids"]')) {
+      ctx.trainingChecks = new FormData(event.target.form).getAll("ids");
+      return;
+    }
     captureAnnotation(event.target, ctx);
     if (event.target.matches("[data-processing-kind],[data-processing-version]")) syncProcessing(event.target.form, ctx);
+    if (event.target.matches('[data-annotation-dataset]')) syncAnnotationDataset(event.target.form);
+    if (event.target.matches('[data-annotation-version]')) loadAnnotationLabels(api, ctx, event.target.form).catch(error => toast(errorMessage(error)));
     pageChanged(event.target, ctx, render);
+    if (event.target.matches("[data-import-file]") && ctx.importDraft?.file) {
+      const draft = ctx.importDraft, token = draft.inspectionToken;
+      try { await inspectImport(api, draft); }
+      catch (error) { if (draft.inspectionToken === token) draft.error = errorMessage(error); }
+      finally { if (draft.inspectionToken === token) { draft.inspecting = false; render(); } }
+    }
     if (event.target.matches("[data-query-filter]")) changedQuery({ [event.target.dataset.queryFilter]: event.target.value, page: 1 });
     if (event.target.matches("[data-job-model]")) workflowModelChanged(event.target.form, ctx);
     if (event.target.matches("[data-resource-kind]")) syncResourceNodes(event.target, ctx.data.nodes || []);
@@ -137,6 +163,13 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
     const data = new FormData(form), type = form.dataset.form;
     if (type === "search") { changedQuery({ q: data.get("q"), page: 1 }); return; }
     if (type === "logs-search") { changedQuery({ log_q: data.get("log_q") }); return; }
+    if (type === "training-compare") {
+      const ids = data.getAll("ids");
+      if (ids.length < 2 || ids.length > 6) { toast("请选择 2 至 6 个训练任务"); return; }
+      const query = new URLSearchParams();
+      ids.forEach(id => query.append("compare", id));
+      navigate(`/runs?${query}`); return;
+    }
     if (type === "evaluation-compare") {
       const ids = data.getAll("ids");
       if (ids.length < 2 || ids.length > 6) { toast("请选择2～6个已完成评估"); return; }
@@ -163,6 +196,10 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
         const destination = await persistImport(api, syncImport(ctx, form));
         ctx.importDraft = null; ctx.annotationDrafts = null; ctx.dataChoices = null; toast("数据版本已导入"); navigate(destination); return;
       }
+      if (type === 'dataset-hf-import') {
+        const destination = await persistHfImport(api, ctx, data);
+        toast('外部数据集已导入'); navigate(destination); return;
+      }
       if (type === "reset-password") {
         await api.request("/auth/password-reset", { method: "POST", body: { account: data.get("account"), code: String(data.get("code") || "").trim(), password: data.get("password") }, quietAuth: true });
         toast("密码已重置，请使用新密码登录"); navigate("/login"); return;
@@ -175,7 +212,8 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
           const result = await api.request("/workspaces", { method: "POST", body: { name: data.get("workspace_name") || "研发工作空间" } });
           ctx.ui.workspaceId = result.data.id; persist();
         }
-        history.replaceState(null, "", "#/home"); await load(); return;
+        // 通过邀请链接进入的用户登录/注册后直接回到空间页，继续弹出已填入邀请码的加入弹窗。
+        history.replaceState(null, "", ctx.pendingJoinCode ? "#/space" : "#/home"); await load(); return;
       }
       const modal = ctx.ui.modal;
       if (!modal) return;
@@ -217,11 +255,11 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
         case "toggle-user": await api.request(`/admin/users/${modal.item.id}`, { method: "PATCH", revision: modal.item.revision, body: { active: !modal.item.active } }); break;
         case "examples": if (!data.getAll("examples").length) throw new Error("请选择示例资产"); else await addExamples(api, modal.workspaceId, data.getAll("examples")); break;
       }
-      if (ctx.ui.modal === modal) { ctx.ui.modal = null; toast("已保存"); destination ? navigate(destination) : await load(); }
+      if (ctx.ui.modal === modal) { ctx.ui.modal = null; toast(feature?.message || "已保存"); destination ? navigate(destination) : await load(); }
     } catch (error) {
       if (type === "training-wizard") ctx.wizard.error = errorMessage(error);
       if (type === "dataset-import") ctx.importDraft.error = errorMessage(error);
-      showError(type === "dialog" ? "[data-modal-error]" : type === "annotation-result" ? "[data-annotation-error]" : type === "training-wizard" ? "[data-wizard-error]" : type === "dataset-import" ? "[data-import-error]" : "[data-auth-error]", error);
+      showError(type === "dialog" ? "[data-modal-error]" : type === "annotation-result" ? "[data-annotation-error]" : type === "training-wizard" ? "[data-wizard-error]" : ['dataset-import', 'dataset-hf-import'].includes(type) ? "[data-import-error]" : "[data-auth-error]", error);
     }
     finally { busy = false; if (submit.isConnected) { submit.disabled = false; submit.textContent = caption; } }
   });

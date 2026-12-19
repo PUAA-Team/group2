@@ -3,9 +3,11 @@ from contextlib import contextmanager
 import asyncio
 import logging
 import os
+import sqlite3
 import time
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import OperationalError
 
 from .assistant_models import AssistantRequest
 from .config import Settings
@@ -151,49 +153,63 @@ def run_one(sessions, settings):
         return True
 
 
-def run_assistant(sessions, settings):
-    """执行一次已确认的智能请求；每轮只取一条，失败保留记录不自动重试。"""
-    with sessions() as db:
-        item = db.scalar(select(AssistantRequest).where(AssistantRequest.status == "queued")
-                         .order_by(AssistantRequest.confirmed_at, AssistantRequest.id).limit(1))
-        if item is None:
-            return False
-        request_id = item.id
-        claimed = db.execute(update(AssistantRequest).where(AssistantRequest.id == request_id,
-            AssistantRequest.status == "queued").values(status="running", revision=AssistantRequest.revision + 1))
-        commit(db)
-        if claimed.rowcount != 1:
-            return True
+def assistant_write(sessions, request_id, expected, **values):
+    """只重试短事务，不重新执行外部模型请求；释放旧会话再等待。"""
+    delay = 0.1
+    while True:
         try:
+            with sessions() as db:
+                changed = db.execute(update(AssistantRequest).where(
+                    AssistantRequest.id == request_id, AssistantRequest.status == expected
+                ).values(**values, revision=AssistantRequest.revision + 1))
+                commit(db)
+                return changed.rowcount == 1
+        except OperationalError as error:
+            code = getattr(error.orig, "sqlite_errorcode", None)
+            sqlstate = getattr(error.orig, "sqlstate", None)
+            if (not isinstance(code, int) or code & 255 not in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}) and sqlstate not in {"40001", "40P01"}:
+                raise
+            logging.warning("assistant_status_write_retry id=%s expected=%s", request_id, expected)
+            time.sleep(delay)
+            delay = min(delay * 2, 2.0)
+
+
+def run_assistant(sessions, settings):
+    """执行一次已确认的智能请求；不持有数据库事务等待模型。"""
+    with sessions() as db:
+        request_id = db.scalar(select(AssistantRequest.id).where(AssistantRequest.status == "queued")
+                               .order_by(AssistantRequest.confirmed_at, AssistantRequest.id).limit(1))
+    if request_id is None:
+        return False
+    if not assistant_write(sessions, request_id, "queued", status="running"):
+        return True
+
+    usage = {}
+    try:
+        with sessions() as db:
+            item = db.get(AssistantRequest, request_id)
+            if item is None or item.status != "running":
+                return True
             actor = db.get(User, item.created_by)
             if not actor or not actor.active:
                 raise Problem(403, "FORBIDDEN", "创建账号已停用")
             if aware(item.expires_at) <= utcnow():
                 raise Problem(409, "PREVIEW_STALE", "预览已过期，请重新生成")
-            # 执行前复核空间授权与连接，策略或连接已停用时不再外发。
+            # 授权或连接已更改时不发送；关闭读事务后再调用模型。
             _, connection = revalidate(db, actor, item, settings)
             messages, max_tokens, purpose, binding = item.messages, item.max_tokens, item.purpose, item.source
-        except Problem as error:
-            failed(sessions, request_id, error)
-            return True
-        usage = {}
-        try:
-            text, usage = asyncio.run(completion(settings, connection, messages, max_tokens=max_tokens))
-            result = normalize(purpose, text, binding)
-        except Problem as error:
-            failed(sessions, request_id, error, usage=usage)
-            return True
-        except Exception as error:
-            logging.error("assistant_failed id=%s type=%s", request_id, type(error).__name__)
-            failed(sessions, request_id, Problem(502, "PROVIDER_ERROR", "调用模型失败，请重新生成"))
-            return True
-        with sessions() as db:
-            # 期间被取消时状态已不是running，保留取消结果。
-            db.execute(update(AssistantRequest).where(AssistantRequest.id == request_id,
-                AssistantRequest.status == "running").values(status="succeeded", result=result,
-                usage=counted_usage(usage), revision=AssistantRequest.revision + 1))
-            commit(db)
-        return True
+        reply, usage = asyncio.run(completion(settings, connection, messages, max_tokens=max_tokens))
+        result = normalize(purpose, reply, binding)
+    except Problem as error:
+        failed(sessions, request_id, error, usage=usage)
+    except Exception as error:
+        logging.error("assistant_failed id=%s type=%s", request_id, type(error).__name__)
+        failed(sessions, request_id, Problem(502, "PROVIDER_ERROR", "调用模型失败，请重新生成"))
+    else:
+        # 期间被取消时不覆盖取消结果。
+        assistant_write(sessions, request_id, "running", status="succeeded", result=result,
+                        usage=counted_usage(usage))
+    return True
 
 
 def counted_usage(usage):
@@ -206,11 +222,8 @@ def counted_usage(usage):
 
 
 def failed(sessions, request_id, error, *, usage=None):
-    with sessions() as db:
-        db.execute(update(AssistantRequest).where(AssistantRequest.id == request_id,
-            AssistantRequest.status == "running").values(status="failed", revision=AssistantRequest.revision + 1,
-            error={"code": error.code, "message": error.message}, usage=counted_usage(usage)))
-        commit(db)
+    assistant_write(sessions, request_id, "running", status="failed",
+                    error={"code": error.code, "message": error.message}, usage=counted_usage(usage))
 
 
 def main():

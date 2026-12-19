@@ -9,14 +9,25 @@ import zipfile
 
 from ..errors import Problem
 from .dataset_files import parse_samples, validate_filename
-from .image_files import validate_archive
+from .image_files import tar_to_zip, validate_archive
 
 TARGETS = {
     'text_classification': [('text', True), ('label', False)],
+    'text_multilabel': [('text', True), ('labels', False)],
     'llm_sft': [('instruction', True), ('input', False), ('output', True)],
     'image_classification': [('filename', True), ('label', False)],
 }
-SUFFIX = {'text_classification': '.csv', 'llm_sft': '.jsonl', 'image_classification': '.zip'}
+SUFFIX = {'text_classification': '.csv', 'text_multilabel': '.csv', 'llm_sft': '.jsonl', 'image_classification': '.zip'}
+
+
+def prepare_archive(content, task, filename, max_samples):
+    validate_filename(filename)
+    if task != 'image_classification' or not filename.lower().endswith(('.tar', '.tar.gz', '.tgz')):
+        return content, filename, None
+    converted = tar_to_zip(content, max_samples)
+    source = {'filename': filename, 'sha256': hashlib.sha256(content).hexdigest(),
+              'size_bytes': len(content)}
+    return converted, 'converted.zip', source
 
 
 def mapping_error():
@@ -88,7 +99,8 @@ def source_rows(content, task, filename, max_samples):
 
 
 def inspect_columns(content, task, filename, max_samples):
-    columns, rows = source_rows(content, task, filename, max_samples)
+    prepared, prepared_name, _ = prepare_archive(content, task, filename, max_samples)
+    columns, rows = source_rows(prepared, task, prepared_name, max_samples)
     return {'columns': columns, 'sample_count': len(rows),
         'targets': [{'name': name, 'required': required} for name, required in TARGETS[task]],
         'suggested_mapping': {name: name if name in columns else None for name, _ in TARGETS[task]},
@@ -96,9 +108,12 @@ def inspect_columns(content, task, filename, max_samples):
 
 
 def normalize_upload(content, task, filename, max_samples, mapping=None):
+    original_content, original_name = content, filename
+    content, filename, archive_source = prepare_archive(content, task, filename, max_samples)
     if mapping is None:
         rows, metadata = parse_samples(content, task, filename, max_samples)
-        return filename, content, {}, rows, metadata
+        provenance = {'operation': 'archive_conversion', 'source': archive_source} if archive_source else {}
+        return filename, content, provenance, rows, metadata
     columns, original = source_rows(content, task, filename, max_samples)
     targets = dict(TARGETS[task])
     if not isinstance(mapping, dict) or set(mapping) - targets.keys():
@@ -138,8 +153,10 @@ def normalize_upload(content, task, filename, max_samples, mapping=None):
             normalized = output.getvalue()
     output_name = 'mapped' + SUFFIX[task]
     parsed, metadata = parse_samples(normalized, task, output_name, max_samples)
-    provenance = {'operation': 'column_mapping', 'source': {'filename': filename,
-        'sha256': hashlib.sha256(content).hexdigest(), 'size_bytes': len(content)},
+    provenance = {'operation': 'column_mapping', 'source': {'filename': original_name,
+        'sha256': hashlib.sha256(original_content).hexdigest(), 'size_bytes': len(original_content)},
         'columns': {key: mapping.get(key) or None for key in targets},
         'ignored_columns': [key for key in columns if key not in selected]}
+    if archive_source:
+        provenance['archive_conversion'] = True
     return output_name, normalized, provenance, parsed, metadata

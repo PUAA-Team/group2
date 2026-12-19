@@ -1,12 +1,44 @@
 import csv
 import io
 from pathlib import PurePosixPath
+import tarfile
 import warnings
 import zipfile
 
 from PIL import Image, UnidentifiedImageError
 
 from ..errors import Problem
+
+
+def tar_to_zip(content, max_samples):
+    """校验 TAR 条目并转换为下游统一读取的 ZIP，不向磁盘解包。"""
+    output = io.BytesIO()
+    try:
+        with tarfile.open(fileobj=io.BytesIO(content), mode='r:*') as source, zipfile.ZipFile(output, 'w') as target:
+            names, total, count = set(), 0, 0
+            for member in source:
+                count += 1
+                name, path = member.name, PurePosixPath(member.name)
+                if (count > max_samples + 20 or name in names or path.is_absolute() or
+                        '..' in name.split('/') or '\\' in name or ':' in name or
+                        not (member.isfile() or member.isdir())):
+                    raise ValueError('压缩包路径或条目类型无效')
+                names.add(name)
+                if member.isdir():
+                    continue
+                total += member.size
+                if member.size > 8 * 1024 * 1024 or total > 64 * 1024 * 1024:
+                    raise ValueError('图片或解压大小超过限制')
+                entry = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+                entry.compress_type = zipfile.ZIP_DEFLATED
+                target.writestr(entry, source.extractfile(member).read())
+                if output.tell() > 10 * 1024 * 1024:
+                    raise Problem(413, 'FILE_TOO_LARGE', '转换后的图像数据包超过 10 MiB 上限')
+        return output.getvalue()
+    except Problem:
+        raise
+    except (tarfile.TarError, ValueError, OSError, EOFError):
+        raise Problem(422, 'INVALID_IMAGE_DATASET', '图像压缩包无效，请检查图片、labels.csv、路径和大小限制') from None
 
 
 def validate_archive(archive, max_samples):

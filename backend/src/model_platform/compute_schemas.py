@@ -32,6 +32,12 @@ class InventoryInput(Input):
     platform: str = Field(max_length=160)
     cpu_count: int = Field(ge=1, le=100000)
     memory_mb: int = Field(ge=0, le=10000000)
+    host_id: str | None = Field(default=None, max_length=120)
+    isolation: Literal["host", "container", "unknown"] = "unknown"
+    metrics_source: Literal["host", "cgroup", "unknown"] = "unknown"
+    host_cpu_count: int | None = Field(default=None, ge=1, le=100000)
+    host_memory_mb: int | None = Field(default=None, ge=0, le=10000000)
+    is_mock: bool = False
     runtime: RuntimeInput = Field(default_factory=RuntimeInput)
     devices: list[DeviceInput] = Field(max_length=64)
     errors: list[str] = Field(default_factory=list, max_length=16)

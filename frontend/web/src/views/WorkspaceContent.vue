@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch } from "vue";
+import { computed, watch, defineAsyncComponent } from "vue";
 import { btn, pageHeader, workspaceRequired } from "@live/components.js";
 import { renderAssets, renderAssetDetail } from "@live/pages/assets.js";
 import { renderAudit, renderUsers } from "@live/pages/admin.js";
@@ -10,7 +10,11 @@ import { renderDatasetImport } from "@live/dataset-import.js";
 import { isManagementPage, renderManagement } from "@live/administration.js";
 import { isDataPage, renderDataWorkflow } from "@live/data-workflows.js";
 import { isAssistantPage, renderAssistant } from "@live/assistant.js";
+import { hasBreadcrumb } from "@live/ui/ui.js";
 import { ctx, renderTick } from "@/stores/app";
+
+const TrainingView = defineAsyncComponent(() => import("./TrainingView.vue"));
+const TrainingLogs = defineAsyncComponent(() => import("./TrainingLogs.vue"));
 
 const emit = defineEmits<{ (e: "breadcrumb", hasCustom: boolean): void }>();
 
@@ -37,7 +41,7 @@ const pageHtml = computed(() => {
 watch(
   pageHtml,
   html => {
-    emit("breadcrumb", html.trimStart().startsWith('<div class="breadcrumb">'));
+    emit("breadcrumb", hasBreadcrumb(html));
   },
   { immediate: true }
 );
@@ -45,4 +49,7 @@ watch(
 
 <template>
   <div class="page-surface" v-html="pageHtml" />
+  <TrainingView v-if="!ctx.loading && !ctx.error && !ctx.forbidden && (ctx.data.comparison || (ctx.data.item?.kind === 'train' && ['metrics','analysis'].includes(ctx.params.get('tab') || '')))" />
+  <TrainingLogs v-if="!ctx.loading && !ctx.error && !ctx.forbidden && ctx.workspace && ctx.path.startsWith('/runs/') && ctx.data.item?.kind === 'train' && ctx.params.get('tab') === 'logs'"
+    :key="`${ctx.workspace.id}:${ctx.data.item.id}:${ctx.data.item.execution?.id}`" />
 </template>

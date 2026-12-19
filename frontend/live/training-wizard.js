@@ -1,15 +1,26 @@
-import { btn, can, card, e, fieldsInfo, input, options, pageHeader, select, tag, TASKS, workspaceRequired } from "./components.js?v=stage20a-2";
-import { nodeOptions } from "./resource-options.js?v=stage20a-2";
+import { breadcrumb, btn, can, card, e, fieldsInfo, input, options, pageHeader, select, tag, TASKS, workspaceRequired } from "./components.js?v=stage22a-sample-scroll-2";
+import { nodeOptions } from "./resource-options.js?v=stage22a-sample-scroll-2";
 
 const steps = ["任务与模型", "数据集", "参数与资源", "核对提交"];
 const numbers = ["epochs", "batch_size", "learning_rate", "validation_ratio", "seed", "max_length", "lora_rank"];
-const defaults = task => ({ epochs: task === "llm_sft" ? 1 : 5, batch_size: task === "llm_sft" ? 1 : 8, learning_rate: task === "llm_sft" ? 0.0002 : 0.01, validation_ratio: 0.2, seed: 42, max_length: 128, lora_rank: 4 });
+const defaults = task => ({ epochs: task === "llm_sft" ? 1 : 5, batch_size: task === "llm_sft" ? 1 : 8, learning_rate: task === "llm_sft" ? 0.0002 : 0.01, validation_ratio: 0.2, seed: 42, max_length: 128, lora_rank: 4, preemptible: false });
+
+function draftKey(ctx) {
+  for (const field of ["edit", "copy", "dataset_version", "model_version", "project"]) {
+    const id = ctx.params?.get(field);
+    if (id) return field + ":" + id;
+  }
+  return "new";
+}
 
 export function initialDraft(ctx, source) {
   const models = ctx.data.options?.models || [];
-  const model = models.find(item => item.id === (source?.model_version_id || ctx.params?.get("model_version"))) || models[0];
-  const task = model?.task_type || "text_classification";
-  return { workspaceId: ctx.workspace.id, key: ctx.params?.get("edit") || ctx.params?.get("copy") || "new", step: 0,
+  const dataset = ctx.data.options?.datasets?.find(item => item.id === ctx.params?.get("dataset_version"));
+  const selected = source?.model_version_id || ctx.params?.get("model_version");
+  const model = models.find(item => item.id === selected) ||
+    (dataset ? models.find(item => item.task_type === dataset.task_type) : models[0]);
+  const task = model?.task_type || dataset?.task_type || "text_classification";
+  return { workspaceId: ctx.workspace.id, key: draftKey(ctx), step: 0,
     editId: ctx.params?.get("edit") ? source?.id : null, created: null, revision: source?.revision,
     values: { name: source ? source.name + (ctx.params?.get("edit") ? "" : " · 副本") : "", task_type: task,
       project_id: source?.project_id || ctx.params?.get("project") || "", model_version_id: model?.id || "",
@@ -18,14 +29,15 @@ export function initialDraft(ctx, source) {
 }
 
 export function ensureDraft(ctx) {
-  const key = ctx.params?.get("edit") || ctx.params?.get("copy") || "new";
+  const key = draftKey(ctx);
   if (!ctx.wizard || ctx.wizard.workspaceId !== ctx.workspace.id || ctx.wizard.key !== key) ctx.wizard = initialDraft(ctx, ctx.data.sourceJob);
   return ctx.wizard;
 }
 
 export function captureDraft(draft, form) {
   const before = JSON.stringify(draft.values);
-  for (const [key, value] of form.entries()) if (!["submit_now", "parameter_template"].includes(key)) draft.values[key] = numbers.includes(key) || ["priority", "min_memory_mb"].includes(key) ? Number(value) : String(value);
+  if (form.get("preemptible_present")) draft.values.preemptible = form.has("preemptible");
+  for (const [key, value] of form.entries()) if (!["submit_now", "parameter_template", "preemptible", "preemptible_present"].includes(key)) draft.values[key] = numbers.includes(key) || ["priority", "min_memory_mb"].includes(key) ? Number(value) : String(value);
   if (JSON.stringify(draft.values) !== before) draft.dirty = true;
   return draft;
 }
@@ -34,7 +46,7 @@ export function updateTask(draft, choices, task, selected) {
   draft.templateId = '';
   const model = choices.models.find(item => item.id === selected && item.task_type === task) || choices.models.find(item => item.task_type === task);
   const changed = task !== draft.values.task_type;
-  Object.assign(draft.values, { task_type: task, model_version_id: model?.id || "", dataset_version_id: "" });
+  Object.assign(draft.values, { task_type: task, model_version_id: model?.id || "", dataset_version_id: changed ? "" : draft.values.dataset_version_id });
   if (changed) Object.assign(draft.values, defaults(task), { device_kind: task === "llm_sft" ? "cuda" : "cpu", node_id: "" });
 }
 
@@ -52,18 +64,18 @@ export function renderWizard(ctx) {
   if (draft.step === 0) fields = input("训练任务名称", "name", v.name, 'required maxlength="100"') + `<div class="live-field-grid">${select("任务类型", "task_type", options(Object.entries(TASKS), v.task_type), "required data-wizard-task")}${select("训练项目", "project_id", options([["", "未分组"], ...(ctx.data.projects || []).map(item => [item.id, item.name])], v.project_id))}</div>` +
     select("模型版本", "model_version_id", options(choices.models.filter(item => item.task_type === v.task_type).map(item => [item.id, `${item.name} / ${item.version}`]), v.model_version_id), "required data-wizard-model") + (model ? `<div class="console-selection">${tag(TASKS[v.task_type])}${tag(model.trainer_id === "qwen-lora-v1" ? "LoRA" : model.source_ref?.startsWith("artifact://") ? "继续训练" : "基础训练")}${tag(model.version)}</div>` : '<div class="notice">请先登记兼容的模型版本。</div>');
   if (draft.step === 1) fields = select("数据集版本", "dataset_version_id", options([["", "请选择数据版本"], ...compatible.map(item => [item.id, `${item.name} / v${item.number} / ${item.sample_count} 条`])], v.dataset_version_id), "required data-wizard-dataset") +
-    `<div class="heading-actions">${btn("样本预览", "wizard-preview", "", "secondary", !v.dataset_version_id)}<a class="entity-link" href="#/datasets/new">导入数据集</a></div>` + (draft.preview ? `<pre class="template-preview">${e(JSON.stringify(draft.preview.samples, null, 2))}</pre>` : "") + (!compatible.length ? '<div class="notice">当前任务尚无可训练的数据版本。</div>' : "");
+    `<div class="heading-actions">${btn("样本预览", "wizard-preview", "", "secondary", !v.dataset_version_id)}<a class="btn btn-secondary" href="#/datasets/new">导入数据集</a></div>` + (draft.preview ? `<pre class="template-preview">${e(JSON.stringify(draft.preview.samples, null, 2))}</pre>` : "") + (!compatible.length ? '<div class="notice">当前任务尚无可训练的数据版本。</div>' : "");
   if (draft.step === 2) {
     const templates = (ctx.data.parameterTemplates || []).filter(item => !item.archived && item.task_type === v.task_type && item.trainer_id === model?.trainer_id);
-    fields = `<div class="live-field-grid">${select('参数模板', 'parameter_template', options([['', '选择模板'], ...templates.map(item => [item.id, item.name])], draft.templateId), 'data-parameter-template')}<div class="heading-actions">${btn('应用', 'param-apply', '', 'secondary', !draft.templateId)}${btn('另存模板', 'param-new', '', 'secondary', !model)}${btn('管理模板', 'param-manage')}</div></div>` +
-      parameterFields(v, v.task_type === 'llm_sft') + `<div class="section-heading"><h2>计算资源</h2></div><div class="live-field-grid">${select('设备', 'device_kind', options(v.task_type === 'llm_sft' ? [['cuda', 'GPU']] : [['cpu', 'CPU'], ['cuda', 'GPU']], v.device_kind), 'required data-resource-kind="train"')}${select('计算节点', 'node_id', nodeOptions(ctx.data.nodes || [], 'train', v.device_kind, v.node_id))}${input('最低显存 / MiB', 'min_memory_mb', v.min_memory_mb, 'type="number" min="0" max="1048576" required')}${input('优先级', 'priority', v.priority, 'type="number" min="0" max="10" required')}</div>`;
+    fields = `<div class="live-field-grid">${select('参数模板', 'parameter_template', options([['', '选择模板'], ...templates.map(item => [item.id, item.name])], draft.templateId), 'data-parameter-template')}<div class="heading-actions parameter-template-actions">${btn('应用', 'param-apply', '', 'secondary', !draft.templateId)}${btn('另存模板', 'param-new', '', 'secondary', !model)}${btn('管理模板', 'param-manage')}</div></div>` +
+      parameterFields(v, v.task_type === 'llm_sft') + `<div class="section-heading"><h2>计算资源</h2></div><div class="live-field-grid">${select('设备', 'device_kind', options(v.task_type === 'llm_sft' ? [['cuda', 'GPU']] : [['cpu', 'CPU'], ['cuda', 'GPU']], v.device_kind), 'required data-resource-kind="train"')}${select('计算节点', 'node_id', nodeOptions(ctx.data.nodes || [], 'train', v.device_kind, v.node_id))}${input('最低显存 / MiB', 'min_memory_mb', v.min_memory_mb, 'type="number" min="0" max="1048576" required')}${input('优先级', 'priority', v.priority, 'type="number" min="0" max="10" required')}</div>` + '<input type="hidden" name="preemptible_present" value="1"/><label class="check-item"><input type="checkbox" name="preemptible" ' + (v.preemptible ? 'checked' : '') + '/>允许被高优先级任务抢占（结束后从头重跑）</label>';
   }
   if (draft.step === 3) {
     const dataset = compatible.find(item => item.id === v.dataset_version_id);
-    fields = fieldsInfo([["任务名称", e(v.name)], ["任务类型", tag(TASKS[v.task_type])], ["模型", e(model ? `${model.name} / ${model.version}` : "—")], ["数据集", e(dataset ? `${dataset.name} / v${dataset.number}` : "—")], ["设备", tag(v.device_kind === "cuda" ? "GPU" : "CPU")], ["节点", e(ctx.data.nodes?.find(node => node.id === v.node_id)?.name || "自动选择")], ...numbers.filter(key => v.task_type === "llm_sft" || !["max_length", "lora_rank"].includes(key)).map(key => [key, e(v[key])])]);
+    fields = fieldsInfo([["任务名称", e(v.name)], ["任务类型", tag(TASKS[v.task_type])], ["模型", e(model ? `${model.name} / ${model.version}` : "—")], ["数据集", e(dataset ? `${dataset.name} / v${dataset.number}` : "—")], ["设备", tag(v.device_kind === "cuda" ? "GPU" : "CPU")], ["节点", e(ctx.data.nodes?.find(node => node.id === v.node_id)?.name || "自动选择")], ["可被抢占", tag(v.preemptible ? "是（从头重跑）" : "否")], ...numbers.filter(key => v.task_type === "llm_sft" || !["max_length", "lora_rank"].includes(key)).map(key => [key, e(v[key])])], "wizard-review-info");
   }
   const archivedProject = (ctx.data.projects || []).find(item => item.id === v.project_id)?.archived;
-  return `<div class="breadcrumb"><a href="#/runs">训练任务</a><span>/</span><span>${draft.editId ? "编辑草稿" : "新建训练"}</span></div>` + pageHeader(draft.editId ? "编辑训练草稿" : "新建训练") + (archivedProject ? '<div class="notice">项目已归档，请先恢复项目或选择其他项目。</div>' : '') +
+  return breadcrumb([["训练任务", "/runs"], [draft.editId ? "编辑草稿" : "新建训练"]]) + pageHeader(draft.editId ? "编辑训练草稿" : "新建训练") + (archivedProject ? '<div class="notice">项目已归档，请先恢复项目或选择其他项目。</div>' : '') +
     `<ol class="console-stepper">${steps.map((name, index) => `<li class="${index === draft.step ? "active" : index < draft.step ? "complete" : ""}" ${index === draft.step ? 'aria-current="step"' : ""}><span>${index + 1}</span><strong>${name}</strong></li>`).join("")}</ol>` +
     `<form data-form="training-wizard" class="console-wizard-form"><div class="notice notice-danger" data-wizard-error role="alert" ${draft.error ? "" : "hidden"}>${e(draft.error || "")}</div>${card(`<div class="card-header"><h2>${steps[draft.step]}</h2>${draft.step === 2 && can(ctx, "assistants.use") ? btn("智能参数", "assistant-parameters-new") : ""}</div><div class="stack">${fields}</div>`, "console-form-panel")}<div class="console-wizard-footer"><a class="btn btn-secondary" href="#/runs">返回列表</a><div class="heading-actions">${draft.step ? btn("上一步", "wizard-back") : ""}${draft.step < 3 ? btn("下一步", "wizard-next", "", "primary") : '<button class="btn btn-secondary" type="submit" name="intent" value="draft">保存草稿</button><button class="btn btn-primary" type="submit" name="intent" value="submit">提交训练</button>'}</div></div></form>`;
 }
@@ -71,7 +83,7 @@ export function renderWizard(ctx) {
 export function jobPayload(v) {
   // 训练提交与智能参数共用同一份任务载荷形状。
   return { name: v.name, kind: "train", project_id: v.project_id || null, model_version_id: v.model_version_id, dataset_version_id: v.dataset_version_id,
-    device_kind: v.device_kind, node_id: v.node_id || null, min_memory_mb: Number(v.min_memory_mb), priority: Number(v.priority), config: Object.fromEntries(numbers.map(key => [key, Number(v[key])])) };
+    device_kind: v.device_kind, node_id: v.node_id || null, min_memory_mb: Number(v.min_memory_mb), priority: Number(v.priority), config: { ...Object.fromEntries(numbers.map(key => [key, Number(v[key])])), preemptible: Boolean(v.preemptible) } };
 }
 
 export async function persistTraining(api, ctx, submitNow) {

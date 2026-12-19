@@ -50,6 +50,7 @@ class TrainConfig(Input):
     max_length: int = Field(default=128, ge=32, le=512)
     lora_rank: Literal[4, 8, 16] = 4
     inference: InferenceConfig | None = None
+    preemptible: bool = False
 
 
 class JobInput(Input):
@@ -62,6 +63,8 @@ class JobInput(Input):
     min_memory_mb: int = Field(default=0, ge=0, le=1048576)
     node_id: str | None = None
     priority: int = Field(default=0, ge=0, le=10)
+    gpu_count: int = Field(default=1, ge=1, le=8)
+    mock: bool = False
     config: TrainConfig = Field(default_factory=TrainConfig)
 
     @model_validator(mode="after")

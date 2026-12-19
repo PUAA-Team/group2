@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Query, Request
@@ -15,8 +16,8 @@ from ..services.budgets import (
     save_workspace_budget,
     storage_usage,
     workspace_budget_view,
-    workspace_governance_summary,
 )
+from ..services.usage_metering import workspace_usage_summary
 from ..services.common import find_asset
 from ..services.compute import get_visible_node
 from ..services.execution_reviews import reconcile, review_view
@@ -129,9 +130,10 @@ def update_workspace_device_policy(workspace_id: str, device_id: str, payload: D
 
 
 @router.get('/workspaces/{workspace_id}/governance/summary')
-def get_workspace_governance_summary(workspace_id: str, request: Request, actor: Actor, db: Db):
+def get_workspace_governance_summary(workspace_id: str, request: Request, actor: Actor, db: Db,
+                                     created_from: date | None = None, created_to: date | None = None):
     require_workspace_admin(db, actor, workspace_id)
-    return response(request, workspace_governance_summary(db, workspace_id))
+    return response(request, workspace_usage_summary(db, workspace_id, created_from, created_to))
 
 
 @router.get('/workspaces/{workspace_id}/storage-usage')

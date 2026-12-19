@@ -1,14 +1,14 @@
-import { ACTIONS, badge, btn, description, e, fieldsInfo, input, options, QUOTAS, select, table, taskOptions } from "./components.js?v=stage20a-2";
-import { computeDialog } from "./compute.js?v=stage20a-2";
-import { workflowDialog } from "./workflows.js?v=stage20a-2";
-import { administrationDialog } from "./administration.js?v=stage20a-2";
-import { dataDialog } from "./data-workflows.js?v=stage20a-2";
-import { assistantDialog } from "./assistant.js?v=stage20a-2";
-import { governanceDialog } from './governance.js?v=stage20a-2';
-import { parameterTemplateDialog } from './parameter-templates.js?v=stage20a-2';
-import { projectDialog } from './projects.js?v=stage20a-2';
-import { keyDialog } from './key-management.js?v=stage20a-2';
-import { queryDialog } from './query-controls.js?v=stage20a-2';
+import { ACTIONS, badge, btn, description, e, fieldsInfo, input, options, QUOTAS, ROLE_LABELS, select, table, taskOptions } from "./components.js?v=stage22a-sample-scroll-2";
+import { computeDialog } from "./compute.js?v=stage22a-sample-scroll-2";
+import { workflowDialog } from "./workflows.js?v=stage22a-sample-scroll-2";
+import { administrationDialog } from "./administration.js?v=stage22a-sample-scroll-2";
+import { dataDialog } from "./data-workflows.js?v=stage22a-sample-scroll-2";
+import { assistantDialog } from "./assistant.js?v=stage22a-sample-scroll-2";
+import { governanceDialog } from './governance.js?v=stage22a-sample-scroll-2';
+import { parameterTemplateDialog } from './parameter-templates.js?v=stage22a-sample-scroll-2';
+import { projectDialog } from './projects.js?v=stage22a-sample-scroll-2';
+import { keyDialog } from './key-management.js?v=stage22a-sample-scroll-2';
+import { queryDialog } from './query-controls.js?v=stage22a-sample-scroll-2';
 
 function policyFields(item = {}, personal = false) {
   const checks = (name, label) => `<fieldset class="live-check-field"><legend>${label}</legend><div class="live-checks">${ACTIONS.map(([key, text]) => `<label><input type="checkbox" name="${name}" value="${key}" ${(item[name] || []).includes(key) ? "checked" : ""}/>${e(text)}</label>`).join("")}</div></fieldset>`;
@@ -59,7 +59,7 @@ export function renderDialog(modal, ctx) {
     title = item.user_id ? "配置空间成员" : "添加空间成员";
     const sub = item.quota || {};
     fields = input("已有用户账号", "account", item.account, `required maxlength="64" ${item.user_id ? "readonly" : ""}`) +
-      select("空间角色", "role", options([["admin", "空间管理员"], ["editor", "研发成员"], ["annotator", "标注员"], ["viewer", "查看者"]], item.role || "editor")) +
+      select("空间角色", "role", options(Object.entries(ROLE_LABELS), item.role || "editor")) +
       `<div class="live-field-grid">${QUOTAS.map(([key, label]) => input(`空间子配额：${label}`, `quota_${key}`, sub[key] ?? "", 'type="number" min="0" max="10000" placeholder="不另设上限"')).join("")}</div>`;
   }
   if (modal.kind === "transfer-owner") {
@@ -94,7 +94,7 @@ export function renderDialog(modal, ctx) {
       ["文件大小", `${((Number(item.size_bytes) || 0) / 1024).toFixed(1)} KiB`],
       ["完整性", badge(item.integrity_ok ? "正常" : "异常")],
       ["SHA256", `<code>${e(item.sha256 || "—")}</code>`],
-    ]) + `<div class="section-heading"><h2>标签分布</h2></div>` + table(["标签", "样本数", "占比"], rows, "暂无标签样本");
+    ]) + `<div class="section-heading"><h2>标签分布</h2></div>` + (item.task_type === "text_multilabel" ? "<p>每个标签按包含它的样本数统计，一条样本可计入多个标签。</p>" : "") + table(["标签", "样本数", "占比"], rows, "暂无标签样本");
   }
   return `<div class="modal-layer" id="live-modal"><div class="modal-scrim" data-action="close-modal"></div><section class="modal-panel ${wide ? "modal-wide" : ""}" role="dialog" aria-modal="true" aria-labelledby="live-dialog-title"><form data-form="dialog">
     <div class="modal-header"><h2 id="live-dialog-title">${e(title)}</h2><button class="icon-button" type="button" data-action="close-modal" aria-label="关闭">×</button></div><div class="modal-body stack"><div class="notice notice-danger" data-modal-error role="alert" hidden></div>${fields}</div><div class="modal-footer">${btn(readOnly ? "关闭" : "取消", "close-modal")}${readOnly ? "" : `<button class="btn btn-primary" type="submit">${submit}</button>`}</div></form></section></div>`;

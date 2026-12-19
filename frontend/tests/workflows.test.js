@@ -13,6 +13,17 @@ test("训练列表状态只显示统一符号，名称转义并可进入详情",
   assert.ok(!renderWorkflow({ ...ctx, access: { actions: ["training.read"] } }).includes('data-action="workflow-new"'));
 });
 
+test("任务状态筛选在所有任务类型下同时保留 running 和 ready", () => {
+  const statusSelect = path => renderWorkflow({ ...ctx, path }).match(/<select[^>]*data-query-filter="status"[^>]*>[\s\S]*?<\/select>/)?.[0] || "";
+  for (const path of ["/runs", "/evaluation", "/services"]) {
+    const select = statusSelect(path);
+    assert.match(select, /<option value="running"\s*>运行中<\/option>/);
+    assert.match(select, /<option value="ready"\s*>已就绪<\/option>/);
+    assert.equal((select.match(/>运行中<\/option>/g) || []).length, 1);
+    assert.equal((select.match(/>已就绪<\/option>/g) || []).length, 1);
+  }
+});
+
 test("Qwen 新建表单选择 GPU 和微调参数，筛选数据类型", () => {
   const data = { ...ctx.data, options: { models: [{ id: "qwen", name: "Qwen", version: "base-v1", task_type: "llm_sft" }], datasets: [{ id: "sft", name: "指令", number: 1, task_type: "llm_sft" }, { id: "text", name: "文本", number: 1, task_type: "text_classification" }] } };
   const dialog = workflowDialog({ kind: "job-new", item: { kind: "train" } }, { ...ctx, data });

@@ -9,7 +9,8 @@ from ..models import AuditEvent, Dataset, DatasetVersion, Membership, ModelAsset
 from ..permissions import effective_policy
 from .common import page_data, search_query, serialize
 from .console import job_summary
-from .governance_statistics import asset_bytes, resource_totals
+from .governance_statistics import asset_bytes
+from .usage_metering import resource_totals
 from .catalog_filters import filter_catalog
 
 

@@ -2,6 +2,7 @@ import json
 import math
 import random
 import time
+from datetime import datetime, timezone
 
 from .journal import read_json, write_json
 from .result_limits import MAX_RESULT_BYTES, result_bytes
@@ -34,8 +35,8 @@ class Runtime:
         with (self.root / "events.jsonl").open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(event, ensure_ascii=False, allow_nan=False) + "\n"); stream.flush()
 
-    def log(self, text):
-        self.emit("log", {"message": text})
+    def log(self, text, level="INFO"):
+        self.emit("log", {"message": text, "level": level, "time": datetime.now(timezone.utc).isoformat()})
 
 
 def serve(model, runtime):
@@ -63,6 +64,10 @@ def run_job(spec_path):
     stage = 'preparing'
     try:
         runtime = Runtime(spec); runtime.emit("started", {}); runtime.check_stop()
+        if spec["kind"] == "train":
+            config = spec["snapshot"]["config"]
+            runtime.log(f"训练环境已就绪，设备 {runtime.device.upper()}，开始加载模型")
+            runtime.log(f"训练配置：Epochs {config['epochs']}，Batch Size {config['batch_size']}，学习率 {config['learning_rate']}")
         stage = 'model_loading'
         if spec["snapshot"]["trainer_id"] == "qwen-lora-v1":
             from .qwen import Qwen
@@ -76,6 +81,8 @@ def run_job(spec_path):
         stage = 'training' if spec['kind'] == 'train' else 'evaluation'
         metrics = model.train() if spec["kind"] == "train" else model.evaluate()
         runtime.check_stop()
+        if spec["kind"] == "train":
+            runtime.log("模型产物已保存，等待上传")
         result = {"status": "succeeded", "result": metrics}
     except Stopped:
         result = {"status": "stopped", "result": {}}
@@ -85,5 +92,9 @@ def run_job(spec_path):
         traceback.print_exc()
         message = str(error)[:1000] if isinstance(error, ValueError) else ("GPU 显存不足" if "out of memory" in str(error).lower() else type(error).__name__)
         code = 'OUT_OF_MEMORY' if 'out of memory' in str(error).lower() else 'RUNTIME_ERROR'
+        if "非有限值" in str(error):
+            code = "NON_FINITE_LOSS"
+        elif str(error).startswith(("数据集为空", "训练集为空")):
+            code = "EMPTY_DATASET"
         result = {"status": "failed", "result": {'failure_stage': stage, 'failure_code': code}, "error": message}
     write_json(root / "result.json", result)
