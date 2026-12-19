@@ -9,10 +9,10 @@ from ..errors import Problem, response
 from ..models import Dataset, DatasetVersion
 from ..outputs import DatasetOut, DatasetVersionOut, Envelope, PageEnvelope, PreviewOut
 from ..permissions import require_action, workspace_access
-from ..schemas import DatasetCreate, DatasetPatch
+from ..schemas import DatasetCreate, DatasetPatch, HfDatasetImport
 from ..services.common import audit, commit, find_asset, page_data, revision_update, search_query, serialize
 from ..services.dataset_files import parse_samples
-from ..services.datasets import preview, store_version
+from ..services.datasets import preview, store_version, store_versions
 from ..services.file_storage import read_verified
 from ..services.workspace_lifecycle import delete_dataset
 from .deps import Actor, Db, Expected, Page, PageSize, Search
@@ -46,6 +46,33 @@ def create_dataset(workspace_id: str, payload: DatasetCreate, request: Request, 
     audit(db, actor, "datasets.create", dataset.id, workspace_id)
     commit(db)
     return response(request, serialize(dataset))
+
+
+@router.post(base + '/imports/huggingface', status_code=201, response_model=Envelope[dict])
+def import_huggingface_dataset(workspace_id: str, payload: HfDatasetImport, request: Request, actor: Actor, db: Db):
+    from pathlib import PurePosixPath
+    from ..services.dataset_mapping import normalize_upload
+    from ..services.hf_datasets import fetch_hf_file
+    from ..services.platform_settings import dataset_limits
+
+    workspace_access(db, actor, workspace_id, 'datasets.write')
+    settings = dataset_limits(db, request.app.state.settings)
+    content, source = fetch_hf_file(settings, payload.repo_id, payload.file_path, payload.revision,
+                                    settings.max_upload_bytes)
+    filename = PurePosixPath(payload.file_path).name
+    filename, normalized, mapping, _, _ = normalize_upload(content, payload.task_type, filename,
+                                                             settings.max_samples, payload.column_mapping)
+    provenance = {'operation': 'huggingface_import', 'source': source}
+    if mapping:
+        provenance['column_mapping'] = mapping['columns']
+        provenance['ignored_columns'] = mapping['ignored_columns']
+    dataset = Dataset(id=new_id('dat'), workspace_id=workspace_id, name=payload.name,
+                      task_type=payload.task_type, description=payload.description)
+    db.add(dataset)
+    audit(db, actor, 'datasets.create', dataset.id, workspace_id)
+    db.flush()
+    version = store_versions(db, settings, actor, dataset, [(filename, normalized, provenance)])[0]
+    return response(request, {'dataset': serialize(dataset), 'version': serialize(version)})
 
 
 @router.get(base + "/{dataset_id}", response_model=Envelope[DatasetOut])

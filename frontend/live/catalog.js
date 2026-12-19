@@ -13,7 +13,7 @@ export function renderAssetCatalog(kind, ctx) {
   const models = kind === "models", title = models ? "模型仓库" : "数据集";
   if (!ctx.workspace) return pageHeader(title) + workspaceRequired(ctx);
   const write = can(ctx, `${kind}.write`), items = ctx.data.data || [];
-  const add = write ? models ? btn("新增模型", "modal", "model-new", "primary") : '<a class="btn btn-primary" href="#/datasets/new">导入数据集</a>' : "";
+  const add = write ? models ? btn("新增模型", "modal", "model-new", "primary") : '<a class="btn btn-secondary" href="#/datasets/new?source=hf">从 Hugging Face 导入</a><a class="btn btn-primary" href="#/datasets/new">导入本地文件</a>' : "";
   const category = ctx.params?.get("category") || "all", list = ctx.params?.get("view") === "list";
   const params = new URLSearchParams(ctx.params || []);
   const mode = value => { const next = new URLSearchParams(params); next.set("view", value); return `#/models?${next}`; };

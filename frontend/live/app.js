@@ -13,6 +13,7 @@ import { cloneModalItem } from "./modal-clone.js?v=stage20a-2";
 import { isComputePage, loadCompute, renderCompute } from "./compute.js?v=stage20a-2";
 import { isWorkflowPage, loadWorkflow, renderWorkflow } from "./workflows.js?v=stage20a-2";
 import { renderDatasetImport } from "./dataset-import.js?v=stage20a-2";
+import { renderHfImport } from "./hf-import.js?v=stage20a-2";
 import { isManagementPage, loadManagement, renderManagement } from "./administration.js?v=stage20a-2";
 import { isDataPage, loadDataWorkflow, renderDataWorkflow } from "./data-workflows.js?v=stage20a-2";
 import { isAssistantPage, loadAssistant, renderAssistant } from "./assistant.js?v=stage20a-2";
@@ -49,7 +50,7 @@ function render() {
   else if (isManagementPage(ctx.path)) content = renderManagement(ctx);
   else if (ctx.path === "/home") content = renderHome(ctx);
   else if (ctx.path === "/space") content = renderSpace(ctx);
-  else if (ctx.path === "/datasets/new") content = renderDatasetImport(ctx);
+  else if (ctx.path === "/datasets/new") content = ctx.params.get('source') === 'hf' ? renderHfImport(ctx) : renderDatasetImport(ctx);
   else if (isDataPage(ctx.path)) content = renderDataWorkflow(ctx);
   else if (ctx.path === "/admin/users") content = renderUsers(ctx);
   else if (isComputePage(ctx.path)) content = renderCompute(ctx);

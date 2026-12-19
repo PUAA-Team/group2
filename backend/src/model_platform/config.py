@@ -35,12 +35,18 @@ class Settings:
     torch_python: str = field(default_factory=lambda: os.environ.get("MT_TORCH_PYTHON") or "D:/Anaconda/anzhuang/envs/torch_env/python.exe")
     llm_python: str = field(default_factory=lambda: os.environ.get("MT_LLM_PYTHON") or "D:/model-training-demo/worker-llm-runtime/.venv/Scripts/python.exe")
     local_model_cache: str = field(default_factory=lambda: os.environ.get("MT_MODEL_CACHE") or "D:/model-training-demo/worker-llm-runtime/cache/huggingface")
+    hf_proxy_url: str | None = field(default_factory=lambda: os.environ.get("MT_HF_PROXY_URL") or None)
 
     def __post_init__(self):
         if not self.runtime_dir.is_absolute():
             raise ValueError("MT_RUNTIME_DIR 必须是绝对路径")
         if "*" in self.allowed_origins:
             raise ValueError("不允许通配符来源")
+        if self.hf_proxy_url:
+            from urllib.parse import urlsplit
+            proxy = urlsplit(self.hf_proxy_url)
+            if proxy.scheme not in {'http', 'https'} or not proxy.hostname:
+                raise ValueError('MT_HF_PROXY_URL 必须是 HTTP 或 HTTPS 代理地址')
 
     @property
     def db_url(self) -> str:

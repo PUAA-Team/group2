@@ -6,6 +6,7 @@ import { workflowAction, saveWorkflow, workflowModelChanged, workflowOutputModeC
 import { pageAction, pageChanged, syncImport } from "./page-events.js?v=stage20a-2";
 import { captureDraft, ensureDraft, persistTraining } from "./training-wizard.js?v=stage20a-2";
 import { persistImport } from "./dataset-import.js?v=stage20a-2";
+import { persistHfImport } from "./hf-import.js?v=stage20a-2";
 import { administrationAction, saveAdministration } from "./administration.js?v=stage20a-2";
 import { captureAnnotation, dataAction, saveAnnotation, saveDataWorkflow, syncProcessing } from "./data-actions.js?v=stage20a-2";
 import { assistantAction, saveAssistant } from "./assistant.js?v=stage20a-2";
@@ -163,6 +164,10 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
         const destination = await persistImport(api, syncImport(ctx, form));
         ctx.importDraft = null; ctx.annotationDrafts = null; ctx.dataChoices = null; toast("数据版本已导入"); navigate(destination); return;
       }
+      if (type === 'dataset-hf-import') {
+        const destination = await persistHfImport(api, ctx, data);
+        toast('外部数据集已导入'); navigate(destination); return;
+      }
       if (type === "reset-password") {
         await api.request("/auth/password-reset", { method: "POST", body: { account: data.get("account"), code: String(data.get("code") || "").trim(), password: data.get("password") }, quietAuth: true });
         toast("密码已重置，请使用新密码登录"); navigate("/login"); return;
@@ -221,7 +226,7 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
     } catch (error) {
       if (type === "training-wizard") ctx.wizard.error = errorMessage(error);
       if (type === "dataset-import") ctx.importDraft.error = errorMessage(error);
-      showError(type === "dialog" ? "[data-modal-error]" : type === "annotation-result" ? "[data-annotation-error]" : type === "training-wizard" ? "[data-wizard-error]" : type === "dataset-import" ? "[data-import-error]" : "[data-auth-error]", error);
+      showError(type === "dialog" ? "[data-modal-error]" : type === "annotation-result" ? "[data-annotation-error]" : type === "training-wizard" ? "[data-wizard-error]" : ['dataset-import', 'dataset-hf-import'].includes(type) ? "[data-import-error]" : "[data-auth-error]", error);
     }
     finally { busy = false; if (submit.isConnected) { submit.disabled = false; submit.textContent = caption; } }
   });

@@ -204,5 +204,12 @@ class DatasetCreate(Input):
     description: str = Field(default="", max_length=2000)
 
 
+class HfDatasetImport(DatasetCreate):
+    repo_id: str = Field(min_length=3, max_length=193)
+    file_path: str = Field(min_length=1, max_length=240)
+    revision: str = Field(default='main', min_length=1, max_length=100)
+    column_mapping: dict[str, str | None] | None = None
+
+
 class DatasetPatch(ModelPatch):
     pass
