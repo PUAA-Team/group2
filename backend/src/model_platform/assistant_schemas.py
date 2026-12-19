@@ -1,5 +1,5 @@
 import math
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, field_validator, model_validator
 
@@ -37,6 +37,9 @@ class AssistantPrepare(Input):
     sample_indices: list[int] = Field(default_factory=list, max_length=20)
     log_start: int | None = Field(default=None, ge=1)
     log_end: int | None = Field(default=None, ge=1)
+    execution_id: str | None = Field(default=None, min_length=1, max_length=40)
+    log_seqs: list[Annotated[int, Field(strict=True, ge=1, le=2147483647)]] | None = Field(
+        default=None, min_length=1, max_length=50)
 
     @model_validator(mode="after")
     def correct_source(self):
@@ -49,8 +52,12 @@ class AssistantPrepare(Input):
             raise ValueError("请选择不重复的非负样本序号")
         if self.purpose != "annotation" and self.sample_indices:
             raise ValueError("此用途不接收样本序号")
-        if self.purpose != "logs" and (self.log_start or self.log_end):
+        if self.purpose != "logs" and (self.log_start or self.log_end or self.execution_id or self.log_seqs):
             raise ValueError("此用途不接收日志范围")
+        if bool(self.execution_id) != bool(self.log_seqs):
+            raise ValueError("精确选行需要同时指定执行和日志序号")
+        if self.log_seqs and (self.log_start or self.log_end or len(set(self.log_seqs)) != len(self.log_seqs)):
+            raise ValueError("精确选行不能包含重复序号或混用日志范围")
         if self.log_start and self.log_end and self.log_start > self.log_end:
             raise ValueError("日志范围无效")
         return self

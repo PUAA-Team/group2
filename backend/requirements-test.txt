@@ -1,0 +1,3 @@
+-r requirements.lock.txt
+coverage==7.18.0
+pytest-cov==7.1.0

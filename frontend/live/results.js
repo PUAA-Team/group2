@@ -1,4 +1,4 @@
-import { badge, date, e, fieldsInfo, link, options, pageHeader, pager, raw, table, tag, TASKS } from "./components.js?v=stage20a-2";
+import { badge, breadcrumb, date, e, fieldsInfo, link, options, pageHeader, pager, raw, table, tag, TASKS } from "./components.js?v=stage22a-sample-scroll-2";
 
 const METRICS = { accuracy: "准确率", macro_f1: "Macro F1", loss: "Loss", validation_loss: "验证 Loss", perplexity: "困惑度", samples: "样本数", response_tokens: "响应 Token" };
 const PARAMETERS = { epochs: '训练轮次', batch_size: '批量大小', learning_rate: '学习率', validation_ratio: '验证比例', seed: '随机种子', max_length: '最大序列长度', lora_rank: 'LoRA 秩' };
@@ -29,7 +29,7 @@ export function renderResults(ctx) {
   }
   const items = data.items || [], metrics = Object.keys(METRICS).filter(key => items.some(item => key in item.metrics));
   const headers = ["指标", ...items.map(item => item.name)];
-  return `<div class="breadcrumb">${link("模型评估", "/evaluation")} / 结果对比</div>` + pageHeader("评估对比") +
+  return breadcrumb([["模型评估", "/evaluation"], ["结果对比"]]) + pageHeader("评估对比") +
     fieldsInfo([["任务", tag(TASKS[data.task_type])], ["数据版本", link(`${data.dataset.name} / v${data.dataset.number}`, `/datasets/${data.dataset.id}`)]]) +
     table(headers, [["模型", ...items.map(item => raw(link(`${item.model_name} / ${item.model_version}`, `/models/${item.model_id}`)))],
       ...metrics.map(key => [METRICS[key], ...items.map(item => format(key, item.metrics[key]))]),

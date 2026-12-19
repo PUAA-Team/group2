@@ -234,3 +234,48 @@ def test_assistant_daily_limit_is_scoped_per_user(app, admin, workspace):
         db.commit()
         assert assistant_requests.current_day_count(db, workspace, owner.id) == 1
         assert assistant_requests.current_day_count(db, workspace, other['id']) == 0
+
+
+def test_assistant_retries_busy_status_write_without_repeating_provider(app, admin, workspace, monkeypatch):
+    import sqlite3
+
+    from sqlalchemy.exc import OperationalError
+
+    from model_platform import operations_runner as runner
+
+    base, job = prepare(app, admin, workspace)
+    identifier = connection(admin)
+    authorize(admin, base, identifier)
+    first = preview(admin, base, identifier, job=job)
+    second = preview(admin, base, identifier, job=job)
+    queue(admin, base, first)
+    queue(admin, base, second)
+    calls, delays = [], []
+
+    async def complete(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise Problem(502, "PROVIDER_OUTPUT_LIMIT", "模型回复达到输出上限")
+        return json.dumps({"suggestions": [{"field": "batch_size", "value": 4, "reason": "控制内存占用"}]}), {}
+
+    real_commit = runner.commit
+
+    def initially_busy(db):
+        if len(calls) == 1 and not delays:
+            original = sqlite3.OperationalError("simulated temporary write contention")
+            original.sqlite_errorcode = sqlite3.SQLITE_BUSY
+            raise OperationalError(None, None, original)
+        real_commit(db)
+
+    monkeypatch.setattr(runner, "completion", complete)
+    monkeypatch.setattr(runner, "commit", initially_busy)
+    monkeypatch.setattr(runner.time, "sleep", delays.append)
+
+    assert runner.run_assistant(app.state.sessions, app.state.settings)
+    assert delays == [0.1] and calls == [1]
+    assert runner.run_assistant(app.state.sessions, app.state.settings)
+    assert calls == [1, 1]
+    with app.state.sessions() as db:
+        failed = db.get(AssistantRequest, first["id"])
+        assert failed.status == "failed" and failed.error["code"] == "PROVIDER_OUTPUT_LIMIT"
+        assert db.get(AssistantRequest, second["id"]).status == "succeeded"

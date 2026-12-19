@@ -1,0 +1,312 @@
+{
+  "$defs": {
+    "InferenceConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "default": "generate",
+          "enum": [
+            "generate",
+            "label"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "instruction": {
+          "default": "",
+          "maxLength": 2048,
+          "title": "Instruction",
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 32,
+          "title": "Labels",
+          "type": "array"
+        }
+      },
+      "title": "InferenceConfig",
+      "type": "object"
+    },
+    "JobInput": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "kind": {
+          "default": "train",
+          "enum": [
+            "train",
+            "evaluate",
+            "service"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project Id"
+        },
+        "model_version_id": {
+          "title": "Model Version Id",
+          "type": "string"
+        },
+        "dataset_version_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dataset Version Id"
+        },
+        "device_kind": {
+          "default": "cpu",
+          "enum": [
+            "cpu",
+            "cuda"
+          ],
+          "title": "Device Kind",
+          "type": "string"
+        },
+        "min_memory_mb": {
+          "default": 0,
+          "maximum": 1048576,
+          "minimum": 0,
+          "title": "Min Memory Mb",
+          "type": "integer"
+        },
+        "node_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Node Id"
+        },
+        "priority": {
+          "default": 0,
+          "maximum": 10,
+          "minimum": 0,
+          "title": "Priority",
+          "type": "integer"
+        },
+        "config": {
+          "$ref": "#/$defs/TrainConfig"
+        }
+      },
+      "required": [
+        "name",
+        "model_version_id"
+      ],
+      "title": "JobInput",
+      "type": "object"
+    },
+    "TrainConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "epochs": {
+          "default": 5,
+          "maximum": 100,
+          "minimum": 1,
+          "title": "Epochs",
+          "type": "integer"
+        },
+        "batch_size": {
+          "default": 8,
+          "maximum": 64,
+          "minimum": 1,
+          "title": "Batch Size",
+          "type": "integer"
+        },
+        "learning_rate": {
+          "default": 0.01,
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Learning Rate",
+          "type": "number"
+        },
+        "validation_ratio": {
+          "default": 0.2,
+          "maximum": 0.5,
+          "minimum": 0.1,
+          "title": "Validation Ratio",
+          "type": "number"
+        },
+        "seed": {
+          "default": 42,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Seed",
+          "type": "integer"
+        },
+        "max_length": {
+          "default": 128,
+          "maximum": 512,
+          "minimum": 32,
+          "title": "Max Length",
+          "type": "integer"
+        },
+        "lora_rank": {
+          "default": 4,
+          "enum": [
+            4,
+            8,
+            16
+          ],
+          "title": "Lora Rank",
+          "type": "integer"
+        },
+        "inference": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InferenceConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "TrainConfig",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "purpose": {
+      "enum": [
+        "annotation",
+        "parameters",
+        "logs"
+      ],
+      "title": "Purpose",
+      "type": "string"
+    },
+    "connection_id": {
+      "maxLength": 40,
+      "minLength": 1,
+      "title": "Connection Id",
+      "type": "string"
+    },
+    "source_id": {
+      "anyOf": [
+        {
+          "maxLength": 40,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Source Id"
+    },
+    "job": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/JobInput"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "sample_indices": {
+      "items": {
+        "type": "integer"
+      },
+      "maxItems": 20,
+      "title": "Sample Indices",
+      "type": "array"
+    },
+    "log_start": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Log Start"
+    },
+    "log_end": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Log End"
+    },
+    "execution_id": {
+      "anyOf": [
+        {
+          "maxLength": 40,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Execution Id"
+    },
+    "log_seqs": {
+      "anyOf": [
+        {
+          "items": {
+            "maximum": 2147483647,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Log Seqs"
+    }
+  },
+  "required": [
+    "purpose",
+    "connection_id"
+  ],
+  "title": "AssistantPrepare",
+  "type": "object"
+}

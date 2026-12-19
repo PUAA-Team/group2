@@ -164,6 +164,8 @@ def access(workspace_id: str, request: Request, actor: Actor, db: Db):
         denied = set(actor.deny_actions) | (set(group.deny_actions) if group else set())
         if "members.manage" not in denied:
             actions.add("members.manage")
+        if "resources.read" not in denied:
+            actions.add("resources.read")
     else:
         actions.discard("members.manage")
     return response(request, {"actions": sorted(actions), "quota": quota,

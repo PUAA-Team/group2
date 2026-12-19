@@ -1,12 +1,13 @@
+from datetime import timedelta
 import hashlib
 import json
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 
 from ..compute_models import ComputeNode
 from ..database import new_id, utcnow
 from ..errors import Problem
-from ..job_models import Execution, Job, Project
+from ..job_models import Execution, Job, JobSubmission, Project
 from ..job_schemas import JobInput
 from ..models import Dataset, DatasetVersion, ModelAsset, ModelVersion, User
 from ..permissions import effective_policy, workspace_access, workspace_effective_quota
@@ -14,8 +15,8 @@ from .common import audit, commit, find_asset, revision_update, serialize
 from .dataset_files import parse_samples
 from .file_storage import read_verified, resolve_key
 from .asset_lifecycle import ensure_active, lock_active
-from .budgets import allocation_allowed
-from .platform_settings import platform_config
+from .budgets import allocation_allowed, workspace_allocation_allowed
+from .platform_settings import lock_platform_settings, platform_config
 from .resource_policies import configured_devices, device_fits, node_accepts_tasks, purpose_matches, runtime_fits
 
 ACTIVE = {"preparing", "running", "ready", "stopping"}
@@ -35,6 +36,13 @@ def get_job(db, actor, workspace_id, job_id, write=False):
 
 
 def inputs(db, workspace_id, payload):
+    if payload.mock:
+        if payload.kind != "train":
+            raise Problem(422, "MOCK_TRAIN_ONLY", "Mock 调度仅支持训练任务")
+        if payload.device_kind != "cuda":
+            raise Problem(422, "MOCK_CUDA_ONLY", "Mock 八卡仅支持 CUDA 设备")
+    elif payload.gpu_count != 1:
+        raise Problem(422, "MULTI_GPU_UNSUPPORTED", "真实多卡训练尚未支持，请使用 Mock 模式")
     version = db.get(ModelVersion, payload.model_version_id)
     model = db.get(ModelAsset, version.model_id) if version else None
     if not model or model.workspace_id != workspace_id:
@@ -113,6 +121,23 @@ def submit_job(db, settings, actor, job, expected):
                 raise Problem(422, "INSUFFICIENT_SAMPLES", "分类数据需2～32类、每类至少两条，标签不超过100字")
         elif len(rows) < 2:
             raise Problem(422, "INSUFFICIENT_SAMPLES", "指令数据至少两条")
+    lock_platform_settings(db)
+    config = platform_config(db)
+    queued = db.scalar(select(func.count()).select_from(Job).where(Job.status == "queued"))
+    if queued >= config.max_queued_jobs:
+        raise Problem(429, "QUEUE_LIMIT", "平台排队任务已达上限，请稍后重试")
+    db.execute(update(User).where(User.id == actor.id).values(revision=User.revision)
+        .execution_options(synchronize_session=False))
+    submitter = db.get(User, actor.id)
+    db.refresh(submitter)
+    now = utcnow()
+    cutoff = now - timedelta(seconds=60)
+    db.execute(delete(JobSubmission).where(
+        JobSubmission.user_id == actor.id, JobSubmission.submitted_at < cutoff))
+    recent = db.scalar(select(func.count()).select_from(JobSubmission).where(
+        JobSubmission.user_id == actor.id, JobSubmission.submitted_at >= cutoff))
+    if recent >= config.user_submit_limit_per_minute:
+        raise Problem(429, "SUBMIT_RATE_LIMITED", "提交过于频繁，请稍后重试")
     snapshot = {"protocol_version": 1, "trainer_id": model.trainer_id, "task_type": model.task_type,
                 "source_ref": version.source_ref, "model_version_id": version.id, "dataset_version_id": data.id if data else None,
                 "dataset_sha256": data.sha256 if data else None, "dataset_format": data.format if data else None,
@@ -120,6 +145,7 @@ def submit_job(db, settings, actor, job, expected):
                 "qwen_revision": QWEN_REVISION if model.trainer_id == "qwen-lora-v1" else None}
     snapshot["sha256"] = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
     revision_update(db, job, {"snapshot": snapshot, "status": "queued"}, expected)
+    db.add(JobSubmission(id=new_id("jsub"), user_id=actor.id, job_id=job.id, submitted_at=now))
     audit(db, actor, "jobs.submit", job.id, job.workspace_id); commit(db)
     return job
 
@@ -150,7 +176,7 @@ def update_job_priority(db, actor, workspace_id, job_id, priority, expected):
 
 def personal_capacity_available(db, owner, device_kind, workspace_id=None):
     quota = workspace_effective_quota(db, owner, workspace_id) if workspace_id else effective_policy(db, owner)[1]
-    own = select(func.count()).select_from(Job).where(Job.status.in_(ACTIVE), Job.created_by == owner.id)
+    own = select(func.count()).select_from(Job).where(Job.status.in_(ACTIVE), Job.created_by == owner.id, Job.mock.is_(False))
     return (db.scalar(own) < quota["concurrent_jobs"]
             and (device_kind != "cuda" or db.scalar(own.where(Job.device_kind == "cuda")) < quota["gpu_count"]))
 
@@ -207,8 +233,9 @@ def queue_reason(db, job, settings):
         return "no_available_device", reason
     active = select(func.count()).select_from(Job).where(Job.status.in_(ACTIVE))
     if (db.scalar(active) >= platform_config(db).global_concurrent_jobs
-            or not personal_capacity_available(db, owner, job.device_kind)
-            or not allocation_allowed(db, owner, job.device_kind, lock=False)):
+            or not personal_capacity_available(db, owner, job.device_kind, job.workspace_id)
+            or not allocation_allowed(db, owner, job.device_kind, lock=False)
+            or not workspace_allocation_allowed(db, job.workspace_id, job.device_kind)):
         return "quota_full", "等待执行额度"
     return "waiting", "等待可用资源或执行额度"
 

@@ -1,6 +1,6 @@
-import { errorMessage } from "./api.js?v=stage20a-2";
-import { captureDraft, ensureDraft, updateTask } from "./training-wizard.js?v=stage20a-2";
-import { ensureImport, inspectImport, previewImport } from "./dataset-import.js?v=stage20a-2";
+import { errorMessage } from "./api.js?v=stage22a-sample-scroll-2";
+import { captureDraft, ensureDraft, updateTask } from "./training-wizard.js?v=stage22a-sample-scroll-2";
+import { ensureImport, previewImport } from "./dataset-import.js?v=stage22a-sample-scroll-2";
 
 export function syncImport(ctx, form) {
   const draft = ensureImport(ctx);
@@ -27,19 +27,19 @@ export function pageChanged(target, ctx, render) {
   }
   if (target.form?.dataset.form === "dataset-import") {
     const draft = syncImport(ctx, target.form);
-    if (target.matches("[data-import-task]")) { draft.task_type = target.value; draft.preview = null; draft.file = null; draft.inspection = null; draft.columnMapping = null; draft.error = ""; render(); }
-    if (target.matches("[data-import-file]")) { draft.file = target.files[0] || null; draft.preview = null; draft.inspection = null; draft.columnMapping = null; draft.error = ""; render(); }
+    if (target.matches("[data-import-task]")) { draft.task_type = target.value; draft.preview = null; draft.file = null; draft.inspection = null; draft.columnMapping = null; draft.inspecting = false; draft.inspectionToken = (draft.inspectionToken || 0) + 1; draft.error = ""; render(); }
+    if (target.matches("[data-import-file]")) { draft.file = target.files[0] || null; draft.preview = null; draft.inspection = null; draft.columnMapping = null; draft.inspecting = Boolean(draft.file); draft.inspectionToken = (draft.inspectionToken || 0) + 1; draft.error = ""; render(); }
     if (target.matches('[data-import-column]')) { draft.preview = null; draft.error = ''; render(); }
   }
 }
 
 export async function pageAction(action, ctx, api, render) {
-  if (!["wizard-next", "wizard-back", "wizard-preview", "import-preview", "import-inspect"].includes(action)) return false;
+  if (!["wizard-next", "wizard-back", "wizard-preview", "import-preview"].includes(action)) return false;
   if (ctx.pageBusy) return true;
-  if (["import-preview", "import-inspect"].includes(action)) {
+  if (action === "import-preview") {
     const form = document.querySelector('[data-form="dataset-import"]'), draft = syncImport(ctx, form);
     ctx.pageBusy = true;
-    try { draft.error = ""; if (action === 'import-inspect') await inspectImport(api, draft); else await previewImport(api, draft); }
+    try { draft.error = ""; await previewImport(api, draft); }
     catch (error) { draft.error = errorMessage(error); }
     finally { ctx.pageBusy = false; render(); }
     return true;

@@ -52,5 +52,6 @@ test("指令标注保留输入修订并使用真实字段提交", async () => {
     await saveAnnotation({ async request(path, options) { body = options.body; } }, ctx,
       { dataset: { sampleIndex: "0", revision: "1" }, elements: { namedItem(key) { return { value: key === "input" ? "" : "新指令" }; } } }, false);
     assert.deepEqual(body.edits, { instruction: "新指令", input: "" });
+    assert.equal(body.value, "新输出");
   } finally { globalThis.FormData = Original; }
 });

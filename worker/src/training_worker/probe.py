@@ -1,5 +1,4 @@
 import csv
-import ctypes
 import hashlib
 import json
 import os
@@ -8,6 +7,12 @@ import shutil
 import subprocess
 import sys
 import uuid
+from pathlib import Path
+
+from .system_metrics import (
+    effective_cpu_count, host_cpu_count, host_memory_mb, isolation_kind,
+    memory_limit_mb, metrics_source, sample,
+)
 
 RUNTIME_CODE = r'''
 import importlib.util, importlib.metadata, json, platform, sys
@@ -44,21 +49,22 @@ def machine_id():
     return hashlib.sha256(f"{platform.system()}|{platform.node()}|{uuid.getnode()}".encode()).hexdigest()
 
 
+def host_identity():
+    if os.name != "nt":
+        try:
+            boot_id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+            if boot_id:
+                return hashlib.sha256(("boot:" + boot_id).encode()).hexdigest()
+        except OSError:
+            pass
+    return machine_id()
+
+
 def memory_mb():
-    try:
-        if os.name == "nt":
-            class Memory(ctypes.Structure):
-                _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [(name, ctypes.c_ulonglong) for name in ("total", "available", "page_total", "page_available", "virtual_total", "virtual_available", "extended")]
-            value = Memory(); value.length = ctypes.sizeof(value)
-            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(value)):
-                return value.total // 1048576
-        return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // 1048576
-    except (ValueError, OSError, AttributeError):
-        return 0
+    return memory_limit_mb()
 
 
 def devices(fingerprint):
-    from .system_metrics import sample
     utilization, used = sample()
     result = [{"uuid": fingerprint, "kind": "cpu", "name": platform.processor() or "CPU", "memory_mb": memory_mb(), "utilization": utilization, "used_memory_mb": used, "driver": None}]
     errors = []
@@ -88,5 +94,7 @@ def full_probe(fingerprint, training_python, bundle):
         runtime = json.loads(process.stdout.strip().splitlines()[-1])
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         runtime = {"error": "training_python_unavailable"}
-    return {"hostname": platform.node() or "worker", "platform": platform.platform(), "cpu_count": os.cpu_count() or 1,
-            "memory_mb": memory_mb(), "runtime": runtime, "devices": hardware, "errors": errors}
+    return {"hostname": platform.node() or "worker", "platform": platform.platform(), "cpu_count": effective_cpu_count(),
+            "memory_mb": memory_mb(), "host_id": host_identity(), "isolation": isolation_kind(),
+            "metrics_source": metrics_source(), "host_cpu_count": host_cpu_count(), "host_memory_mb": host_memory_mb(),
+            "runtime": runtime, "devices": hardware, "errors": errors}

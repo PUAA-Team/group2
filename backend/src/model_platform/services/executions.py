@@ -132,6 +132,24 @@ def store_artifact(db, settings, node, execution_id, content):
     return {"sha256": sha}
 
 
+def _training_outcome(db, execution, status, result):
+    """仅在结案事务中写一次，涵盖子进程尚未启动和产物传输失败的情况。"""
+    level, message = "INFO", "模型产物已接收，训练完成"
+    if status == "stopped":
+        level, message = "WARN", "训练已停止"
+    elif status == "failed":
+        stage = {"preparing": "运行环境准备", "input_transfer": "输入传输", "model_loading": "模型加载",
+                 "training": "训练", "artifact_upload": "模型产物上传"}.get(str(result.get("failure_stage")), "任务执行")
+        reason = {"OUT_OF_MEMORY": "内存不足", "NON_FINITE_LOSS": "损失出现非有限值",
+                  "FILE_NOT_READY": "输入文件未就绪", "MODEL_NOT_READY": "模型未就绪",
+                  "EMPTY_DATASET": "数据集为空", "RUNTIME_ERROR": "运行时异常"}.get(str(result.get("failure_code")))
+        level, message = "ERROR", f"{stage}失败" + (f"：{reason}" if reason else "")
+    # 不把原始异常、路径或第三方库堆栈复制到可下载的日志。
+    execution.event_seq += 1
+    db.add(ExecutionEvent(id=f"{execution.id}:{execution.event_seq}", execution_id=execution.id,
+        seq=execution.event_seq, type="log", payload={"message": message, "level": level}))
+
+
 def finish(db, node, execution_id, payload, settings=None):
     execution, job = owned_execution(db, node, execution_id, lock=True)
     fingerprint = hashlib.sha256(json.dumps(payload.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
@@ -149,11 +167,13 @@ def finish(db, node, execution_id, payload, settings=None):
         raise Problem(409, "ARTIFACT_REQUIRED", "成功训练需要先回传模型产物")
     if status == "succeeded" and job.kind == "service":
         status = "stopped"
+    preempted = bool(job.preempted_by and status == "stopped")
+    error = "被高优先级任务抢占，已停止并重新排队" if preempted else payload.error
     # 原子校验源状态白名单，防止与取消/停止并发竞争或复活终态任务。
     res = db.execute(
         update(Job)
         .where(Job.id == job.id, Job.status.in_(("preparing", "running", "ready", "stopping")))
-        .values(status=status, result=payload.result, error=payload.error, revision=Job.revision + 1)
+        .values(status=status, result=payload.result, error=error, revision=Job.revision + 1)
         .execution_options(synchronize_session=False)
     )
     if res.rowcount != 1:
@@ -165,8 +185,24 @@ def finish(db, node, execution_id, payload, settings=None):
         output = ModelVersion(id=new_id("mvr"), model_id=version.model_id, version=f"run-{job.id[-12:]}",
                               source_ref=f"artifact://{job.id}", status="available", created_by=job.created_by)
         db.add(output); db.flush(); job.output_model_version_id = output.id
+    if preempted:
+        requeued = Job(
+            id=new_id("job"), workspace_id=job.workspace_id, created_by=job.created_by, project_id=job.project_id,
+            name=(job.name[:84] + " · 抢占重排")[:100], kind=job.kind, status="queued",
+            model_version_id=job.model_version_id, dataset_version_id=job.dataset_version_id,
+            device_kind=job.device_kind, min_memory_mb=job.min_memory_mb, node_id=job.node_id,
+            priority=job.priority, gpu_count=job.gpu_count, mock=job.mock,
+            config=dict(job.config or {}), snapshot=dict(job.snapshot or {}),
+        )
+        db.add(requeued); db.flush()
+        job.result = {**(job.result or {}), "preempted_by": job.preempted_by, "requeued_job_id": requeued.id}
+        actor = db.get(User, job.created_by)
+        audit(db, actor, "jobs.preempt.requeue", requeued.id, job.workspace_id)
     execution.status, execution.finished_at, execution.finish_digest = status, utcnow(), fingerprint
-    db.execute(update(ComputeDevice).where(ComputeDevice.id == execution.device_id, ComputeDevice.reserved_execution_id == execution.id).values(reserved_execution_id=None))
+    if job.kind == "train":
+        _training_outcome(db, execution, status, payload.result)
+    db.execute(update(ComputeDevice).where(
+        ComputeDevice.reserved_execution_id.startswith(execution.id, autoescape=True)).values(reserved_execution_id=None))
     if job.kind == "service":
         for call in db.scalars(select(ServiceCall).where(ServiceCall.job_id == job.id, ServiceCall.status == "pending")):
             finish_call(call, "failed", {"error": "服务已结束"})

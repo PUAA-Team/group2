@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Header, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy import select
 
 from ..database import new_id
@@ -18,6 +18,8 @@ from ..services.jobs import TERMINAL, action_for, create_job, get_job, inputs, j
 from ..services.presets import seed_presets
 from ..services.inference_contracts import inference_suggestion
 from ..services.console import job_summary
+from ..services.tensorboard_events import encode_events
+from ..services.assistant_sources import redact
 from .deps import Actor, Db, Expected, Page, PageSize, Search
 
 router = APIRouter(prefix="/api/v1/workspaces/{workspace_id}", tags=["训练与执行"])
@@ -148,7 +150,32 @@ def events(workspace_id: str, job_id: str, request: Request, actor: Actor, db: D
     job = get_job(db, actor, workspace_id, job_id)
     execution = db.scalar(select(Execution).where(Execution.job_id == job.id))
     rows = db.scalars(select(ExecutionEvent).where(ExecutionEvent.execution_id == execution.id, ExecutionEvent.seq > after).order_by(ExecutionEvent.seq).limit(200)).all() if execution else []
-    return response(request, [serialize(row) for row in rows])
+    events = [serialize(row) for row in rows]
+    for event in events:
+        if event["type"] == "log":
+            # 只处理返回副本，历史事件的幂等比对仍使用原始载荷。
+            event["payload"] = redact(event["payload"], {})
+    return response(request, events)
+
+
+@router.get("/jobs/{job_id}/tensorboard", response_class=Response, responses={
+    200: {"content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}},
+    409: {"description": "非训练任务或没有可导出的标量"},
+    413: {"description": "超出单次导出数量限制"},
+})
+def tensorboard(workspace_id: str, job_id: str, actor: Actor, db: Db):
+    job = get_job(db, actor, workspace_id, job_id)
+    if job.kind != "train":
+        raise Problem(409, "INVALID_JOB_KIND", "仅支持训练任务")
+    events = db.scalars(select(ExecutionEvent).join(Execution).where(
+        Execution.job_id == job.id, ExecutionEvent.type == "metric"
+    ).order_by(ExecutionEvent.seq).limit(2001)).all()
+    if len(events) > 2000:
+        raise Problem(413, "TOO_MANY_METRICS", "单次最多导出 2000 条指标")
+    content = encode_events(events, job.result or {})
+    return Response(content, media_type="application/octet-stream", headers={
+        "Content-Disposition": f'attachment; filename="events.out.tfevents.{job.id}"',
+    })
 
 
 @router.get("/jobs/{job_id}/artifact")
