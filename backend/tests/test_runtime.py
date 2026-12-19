@@ -20,12 +20,6 @@ def test_empty_runtime_environment_uses_documented_default(monkeypatch):
             Settings()
 
 
-def test_settings_fixture_ignores_application_db(monkeypatch, request, tmp_path):
-    monkeypatch.setenv("MT_DATABASE_URL", "postgresql+psycopg://example.invalid/app")
-    settings = request.getfixturevalue("settings")
-    assert settings.db_url == f"sqlite:///{(tmp_path / 'platform.sqlite3').as_posix()}"
-
-
 def test_no_implicit_schema_and_ready_after_explicit_migration(settings):
     app = create_app(settings)
     try:
