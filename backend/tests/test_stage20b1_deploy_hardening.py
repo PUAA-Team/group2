@@ -5,7 +5,10 @@
 restore.sh 校验函数、systemd 备份定时任务、旧 IP 清理。
 """
 import importlib.util
+import os
 import re
+import shlex
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -45,9 +48,19 @@ def top_block(text, name):
     return "\n".join(lines[start:end])
 
 
+def shell_path(path):
+    return shlex.quote(path.as_posix())
+
+
 def run_bash(script, timeout=30):
-    return subprocess.run(["bash", "-c", script], capture_output=True,
-                          text=True, timeout=timeout)
+    # Windows 的系统 bash 可能是 WSL 启动器，优先用 Git for Windows 自带的 Bash。
+    bash = "bash"
+    if os.name == "nt" and (git := shutil.which("git")):
+        git_bash = Path(git).parents[1] / "bin" / "bash.exe"
+        if git_bash.is_file():
+            bash = str(git_bash)
+    return subprocess.run([bash, "-c", script], cwd=DEPLOY, capture_output=True,
+                          encoding="utf-8", timeout=timeout)
 
 
 # ---------- compose.yaml ----------
@@ -206,38 +219,39 @@ def test_backup_script_dumps_application_database():
     assert 'pg_dump -U "${POSTGRES_USER' not in text
     assert "sh -c 'pg_dump" not in text
     assert "tables.txt" in text and "backup.json" in text
-    result = run_bash(f"bash -n {DEPLOY / 'backup.sh'}")
+    result = run_bash("bash -n ./backup.sh")
     assert result.returncode == 0, result.stderr
-    result = run_bash(f"bash {DEPLOY / 'backup.sh'} --help")
+    result = run_bash("bash ./backup.sh --help")
     assert result.returncode == 0 and "用法" in result.stdout
 
 
 def test_restore_script_argument_validation():
-    result = run_bash(f"bash -n {DEPLOY / 'restore.sh'}")
+    result = run_bash("bash -n ./restore.sh")
     assert result.returncode == 0, result.stderr
-    result = run_bash(f"bash {DEPLOY / 'restore.sh'} --help")
+    result = run_bash("bash ./restore.sh --help")
     assert result.returncode == 0 and "用法" in result.stdout
-    result = run_bash(f"bash {DEPLOY / 'restore.sh'}")
+    result = run_bash("bash ./restore.sh")
     assert result.returncode != 0
-    result = run_bash(f"bash {DEPLOY / 'restore.sh'} --backup-dir /definitely/not/here --yes")
+    result = run_bash("bash ./restore.sh --backup-dir /definitely/not/here --yes")
     assert result.returncode != 0
 
 
 def test_restore_verify_counts(tmp_path):
+    # 模拟 Linux 备份脚本写出的 LF 清单。
     manifest = tmp_path / "tables.txt"
-    manifest.write_text("users 3\njobs 0\n", encoding="utf-8")
+    manifest.write_text("users 3\njobs 0\n", encoding="utf-8", newline="\n")
     actual = tmp_path / "actual.txt"
-    actual.write_text("users 3\njobs 0\n", encoding="utf-8")
+    actual.write_text("users 3\njobs 0\n", encoding="utf-8", newline="\n")
     script = (
-        f"source {DEPLOY / 'restore.sh'}; "
-        f"if verify_counts {manifest} {actual}; then echo PASS; else echo FAIL; fi"
+        "source ./restore.sh; "
+        f"if verify_counts {shell_path(manifest)} {shell_path(actual)}; then echo PASS; else echo FAIL; fi"
     )
     assert run_bash(script).stdout.strip() == "PASS"
-    actual.write_text("users 2\njobs 0\n", encoding="utf-8")
+    actual.write_text("users 2\njobs 0\n", encoding="utf-8", newline="\n")
     assert run_bash(script).stdout.strip() == "FAIL"
-    actual.write_text("users 3\n", encoding="utf-8")
+    actual.write_text("users 3\n", encoding="utf-8", newline="\n")
     assert run_bash(script).stdout.strip() == "FAIL"
-    actual.write_text("users 3\njobs 0\nextra 1\n", encoding="utf-8")
+    actual.write_text("users 3\njobs 0\nextra 1\n", encoding="utf-8", newline="\n")
     assert run_bash(script).stdout.strip() == "FAIL"
 
 
@@ -245,13 +259,13 @@ def test_restore_verify_storage(tmp_path):
     manifest = tmp_path / "backup.json"
     manifest.write_text('{\n  "storage_files": 5\n}\n', encoding="utf-8")
     script = (
-        f"source {DEPLOY / 'restore.sh'}; "
-        f"if verify_storage {manifest} 5; then echo PASS; else echo FAIL; fi"
+        "source ./restore.sh; "
+        f"if verify_storage {shell_path(manifest)} 5; then echo PASS; else echo FAIL; fi"
     )
     assert run_bash(script).stdout.strip() == "PASS"
     script = (
-        f"source {DEPLOY / 'restore.sh'}; "
-        f"if verify_storage {manifest} 4; then echo PASS; else echo FAIL; fi"
+        "source ./restore.sh; "
+        f"if verify_storage {shell_path(manifest)} 4; then echo PASS; else echo FAIL; fi"
     )
     assert run_bash(script).stdout.strip() == "FAIL"
 
@@ -263,7 +277,7 @@ def test_restore_manifest_sha_extraction(tmp_path):
     sha = "f03e0d0bdb1db497ad29ed581efd1bdae6b93f61bc0e8ca499721771618ee187"
     manifest.write_text(f'{{\n  "dump_sha256": "{sha}"\n}}\n', encoding="utf-8")
     script = (
-        f"grep -oE '\"dump_sha256\": \"[0-9a-f]{{64}}\"' {manifest} "
+        f"grep -oE '\"dump_sha256\": \"[0-9a-f]{{64}}\"' {shell_path(manifest)} "
         f"| grep -oE '[0-9a-f]{{64}}'"
     )
     assert run_bash(script).stdout.strip() == sha
