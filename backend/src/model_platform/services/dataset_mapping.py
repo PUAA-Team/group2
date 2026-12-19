@@ -13,10 +13,11 @@ from .image_files import validate_archive
 
 TARGETS = {
     'text_classification': [('text', True), ('label', False)],
+    'text_multilabel': [('text', True), ('labels', False)],
     'llm_sft': [('instruction', True), ('input', False), ('output', True)],
     'image_classification': [('filename', True), ('label', False)],
 }
-SUFFIX = {'text_classification': '.csv', 'llm_sft': '.jsonl', 'image_classification': '.zip'}
+SUFFIX = {'text_classification': '.csv', 'text_multilabel': '.csv', 'llm_sft': '.jsonl', 'image_classification': '.zip'}
 
 
 def mapping_error():

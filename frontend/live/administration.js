@@ -1,4 +1,4 @@
-import { ACTIONS, badge, btn, can, card, date, e, fieldsInfo, input, link, options, pageHeader, pager, QUOTAS, raw, select, table, tag, TASKS, toolbar } from "./components.js?v=stage20a-2";
+import { ACTIONS, DATASET_TASKS, badge, btn, can, card, date, e, fieldsInfo, input, link, options, pageHeader, pager, QUOTAS, raw, select, table, tag, TASKS, toolbar } from "./components.js?v=stage20a-2";
 import { actionLabel } from "./labels.js?v=stage20a-2";
 import { extraJobView, jobTabs, renderExtraJobs } from './admin-workflows.js?v=stage20a-2';
 import { filterControls, auditExport } from './query-controls.js?v=stage20a-2';
@@ -65,9 +65,9 @@ export function renderManagement(ctx) {
           : "—";
       return [raw(link(item.name, href)), raw(tag(kinds[item.kind])), item.workspace_name, item.actor_name, raw(badge(states[item.status] || item.status)), raw(tag(item.device_kind === "cuda" ? "GPU" : "CPU")), date(item.created_at), raw(`<div class="live-row-actions">${op}</div>`)];
     }
-    return [raw(link(item.name, href)), raw(tag(TASKS[item.task_type])), item.workspace_name, item.actor_name, kind === "datasets" ? item.latest_version ? `v${item.latest_version.number}` : "—" : item.latest_version?.version || "—", kind === "datasets" ? item.latest_version?.sample_count ?? "—" : item.trainer_id, raw(badge(item.archived ? '已归档' : '正常')), `${((item.storage_bytes || 0) / 1024).toFixed(1)} KiB`, date(item.created_at)];
+    return [raw(link(item.name, href)), raw(tag(DATASET_TASKS[item.task_type])), item.workspace_name, item.actor_name, kind === "datasets" ? item.latest_version ? `v${item.latest_version.number}` : "—" : item.latest_version?.version || "—", kind === "datasets" ? item.latest_version?.sample_count ?? "—" : item.trainer_id, raw(badge(item.archived ? '已归档' : '正常')), `${((item.storage_bytes || 0) / 1024).toFixed(1)} KiB`, date(item.created_at)];
   });
-  const types = ['datasets', 'models'].includes(kind) ? `<select class="select filter-select" data-query-filter="task_type" aria-label="任务类型">${options([['', '全部任务'], ...Object.entries(TASKS)], ctx.params.get('task_type') || '')}</select>` : '';
+  const types = ['datasets', 'models'].includes(kind) ? `<select class="select filter-select" data-query-filter="task_type" aria-label="任务类型">${options([['', '全部任务'], ...Object.entries(kind === "datasets" ? DATASET_TASKS : TASKS)], ctx.params.get('task_type') || '')}</select>` : '';
   return pageHeader(titles[kind], '', kind === 'audit' ? auditExport(ctx) : '') + (kind === 'jobs' ? jobTabs(ctx) : '') + toolbar(ctx.q, spaceFilter(ctx) + jobFilters + types + filterControls(ctx), kind === "audit" ? "搜索操作" : "搜索名称") + table(heads, rows) + pager(ctx.data.pagination);
 }
 

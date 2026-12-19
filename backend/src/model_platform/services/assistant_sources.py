@@ -100,6 +100,8 @@ def collect_source(db, settings, actor, workspace_id, payload, policy):
     if len(payload.sample_indices) > policy["max_samples"] or set(payload.sample_indices) - set(batch.sample_indices):
         raise Problem(422, "INVALID_SAMPLES", "所选样本超出批次或空间单次上限")
     dataset, version = source(db, workspace_id, batch.version_id)
+    if dataset.task_type == "text_multilabel":
+        raise Problem(422, "UNSUPPORTED_OPERATION", "智能标注暂未支持文本多标签，请人工选择标签")
     rows, _ = read_source(settings, dataset, version)
     image = dataset.task_type == "image_classification"
     if image and len(payload.sample_indices) > 4:

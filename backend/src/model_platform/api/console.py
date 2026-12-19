@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from ..errors import Problem, response
 from ..job_models import Execution, ExecutionEvent
-from ..schemas import TaskType
+from ..schemas import DatasetTaskType, TaskType
 from ..permissions import workspace_access
 from ..services.dataset_files import parse_samples
 from ..services.console import dataset_catalog, model_catalog, my_jobs, overview, project_catalog
@@ -36,9 +36,9 @@ def models(workspace_id: str, request: Request, actor: Actor, db: Db, q: Search 
 
 
 @router.get("/dataset-catalog")
-def datasets(workspace_id: str, request: Request, actor: Actor, db: Db, q: Search = "", task_type: TaskType | None = None,
+def datasets(workspace_id: str, request: Request, actor: Actor, db: Db, q: Search = "", task_type: DatasetTaskType | None = None,
              page: Page = 1, page_size: PageSize = 20, status: Literal['all', 'active', 'archived'] = 'all',
-             version_status: Literal['available', 'needs_annotation', 'unversioned'] | None = None):
+             version_status: Literal['available', 'annotated', 'needs_annotation', 'unversioned'] | None = None):
     rows, pagination = dataset_catalog(db, actor, workspace_id, q, task_type, page, page_size, status, version_status)
     return response(request, rows, pagination=pagination)
 
@@ -64,7 +64,7 @@ def download_logs(workspace_id: str, job_id: str, actor: Actor, db: Db):
     return StreamingResponse(content(), media_type="text/plain; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{job.id}.log"'})
 @router.post("/dataset-previews")
 async def preview_upload(workspace_id: str, request: Request, actor: Actor, db: Db,
-                         task_type: TaskType = Form(), file: UploadFile = File(),
+                         task_type: DatasetTaskType = Form(), file: UploadFile = File(),
                          column_mapping: Annotated[str | None, Form(max_length=16384)] = None):
     workspace_access(db, actor, workspace_id, "datasets.write")
     settings = request.app.state.settings
@@ -83,7 +83,7 @@ async def preview_upload(workspace_id: str, request: Request, actor: Actor, db: 
 
 @router.post('/dataset-column-inspection')
 async def inspect_upload(workspace_id: str, request: Request, actor: Actor, db: Db,
-                         task_type: TaskType = Form(), file: UploadFile = File()):
+                         task_type: DatasetTaskType = Form(), file: UploadFile = File()):
     from ..services.dataset_mapping import inspect_columns
     from ..services.platform_settings import dataset_limits
     workspace_access(db, actor, workspace_id, 'datasets.write')

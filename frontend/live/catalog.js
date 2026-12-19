@@ -1,8 +1,8 @@
-import { badge, btn, can, card, date, e, link, options, pageHeader, pager, raw, select, STATUS, table, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage20a-2";
+import { badge, btn, can, card, DATASET_TASKS, date, e, link, options, pageHeader, pager, raw, select, STATUS, table, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage20a-2";
 
 export const CATEGORY = { all: "全部模型", prebuilt: "预置模型", network: "基础网络", trained: "训练产物" };
-export function taskFilter(ctx) {
-  return `<select class="select filter-select" data-query-filter="task_type" aria-label="任务类型">${options([["", "全部任务"], ...Object.entries(TASKS)], ctx.params?.get("task_type") || "")}</select>`;
+export function taskFilter(ctx, datasets = false) {
+  return `<select class="select filter-select" data-query-filter="task_type" aria-label="任务类型">${options([["", "全部任务"], ...Object.entries(datasets ? DATASET_TASKS : TASKS)], ctx.params?.get("task_type") || "")}</select>`;
 }
 
 export function archiveFilter(ctx) {
@@ -30,10 +30,10 @@ export function renderAssetCatalog(kind, ctx) {
   else body = table(models ? ["模型名称", "任务", "分类", "版本", "训练器", "模型来源", "操作"] : ["数据集名称", "任务", "版本", "样本数", "格式", "状态", "更新时间"], items.map(item => {
     const version = item.latest_version;
     return models ? [raw(link(item.name, `/models/${item.id}`)), raw(tag(TASKS[item.task_type])), raw(tag(CATEGORY[item.category] || "已登记")), version?.version || "—", ctx.templates.find(t => t.id === item.trainer_id)?.name || item.trainer_id, raw(`<span class="live-source">${e(version?.source_ref || item.source_ref)}</span>`), write ? raw(btn("编辑", "edit-asset", item.id)) : "—"]
-      : [raw(link(item.name, `/datasets/${item.id}`)), raw(tag(TASKS[item.task_type])), version ? raw(tag(`v${version.number}`)) : "—", version?.sample_count ?? "—", raw(tag(version?.format.toUpperCase() || "—")), raw(badge(STATUS[version?.status] || "已登记")), date(version?.created_at || item.created_at)];
+      : [raw(link(item.name, `/datasets/${item.id}`)), raw(tag(DATASET_TASKS[item.task_type])), version ? raw(tag(`v${version.number}`)) : "—", version?.sample_count ?? "—", raw(tag(version?.format.toUpperCase() || "—")), raw(badge(STATUS[version?.status] || "已登记")), date(version?.created_at || item.created_at)];
   }));
-  const versionFilter = models ? '' : `<select class="select filter-select" data-query-filter="version_status" aria-label="数据状态">${options([['', '全部数据'], ['available', '可训练'], ['needs_annotation', '待标注'], ['unversioned', '无版本']], ctx.params?.get('version_status') || '')}</select>`;
-  return pageHeader(title, "", add) + tabs + toolbar(ctx.q, taskFilter(ctx) + archiveFilter(ctx) + versionFilter + view, models ? "搜索模型" : "搜索数据集") + body + pager(ctx.data.pagination);
+  const versionFilter = models ? '' : `<select class="select filter-select" data-query-filter="version_status" aria-label="数据状态">${options([['', '全部数据'], ['available', '可训练'], ['annotated', '已标注'], ['needs_annotation', '待标注'], ['unversioned', '无版本']], ctx.params?.get('version_status') || '')}</select>`;
+  return pageHeader(title, "", add) + tabs + toolbar(ctx.q, taskFilter(ctx, !models) + archiveFilter(ctx) + versionFilter + view, models ? "搜索模型" : "搜索数据集") + body + pager(ctx.data.pagination);
 }
 
 export function renderProjectCatalog(ctx) {

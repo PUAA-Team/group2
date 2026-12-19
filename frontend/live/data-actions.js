@@ -6,7 +6,7 @@ export function syncProcessing(form, ctx) {
   const version = ctx.dataChoices?.versions.find(item => item.id === form.elements.namedItem("version_id").value);
   form.querySelectorAll("[data-processing-section]").forEach(section => { section.hidden = section.dataset.processingSection !== kind; });
   form.querySelectorAll("[data-augment-method]").forEach(label => {
-    const supported = version?.task_type === "image_classification" ? label.dataset.augmentMethod !== "punctuation" : version?.task_type === "text_classification" && label.dataset.augmentMethod === "punctuation";
+    const supported = version?.task_type === "image_classification" ? label.dataset.augmentMethod !== "punctuation" : ["text_classification", "text_multilabel"].includes(version?.task_type) && label.dataset.augmentMethod === "punctuation";
     label.hidden = !supported;
     label.querySelector("input").disabled = !supported;
     if (!supported) label.querySelector("input").checked = false;
@@ -67,10 +67,16 @@ export async function saveDataWorkflow(api, modal, form, ctx) {
   return null;
 }
 
+function annotationValue(form) {
+  return new FormData(form).getAll("value").join("|");
+}
+
 export async function saveAnnotation(api, ctx, form, submit) {
   const index = Number(form.dataset.sampleIndex);
+  const value = annotationValue(form);
+  if (!value && ctx.data.dataset.task_type === "text_multilabel") throw new Error("请至少选择一个标签");
   await api.request(`/workspaces/${ctx.workspace.id}/annotation-batches/${ctx.data.id}/results/${index}`, { method: "POST", body: {
-    edits: Object.fromEntries(["instruction", "input"].filter(key => form.elements.namedItem(key)).map(key => [key, form.elements.namedItem(key).value])), value: new FormData(form).get("value"), revision: Number(form.dataset.revision), submit } });
+    edits: Object.fromEntries(["instruction", "input"].filter(key => form.elements.namedItem(key)).map(key => [key, form.elements.namedItem(key).value])), value, revision: Number(form.dataset.revision), submit } });
   if (ctx.annotationDrafts) delete ctx.annotationDrafts[annotationKey(ctx, index)];
 }
 
@@ -78,5 +84,5 @@ export function captureAnnotation(target, ctx) {
   const form = target.closest('[data-form="annotation-result"]');
   if (!form) return;
   ctx.annotationDrafts ||= {};
-  ctx.annotationDrafts[annotationKey(ctx, Number(form.dataset.sampleIndex))] = { edits: Object.fromEntries(["instruction", "input"].filter(key => form.elements.namedItem(key)).map(key => [key, form.elements.namedItem(key).value])), value: form.elements.namedItem("value").value, revision: Number(form.dataset.revision) };
+  ctx.annotationDrafts[annotationKey(ctx, Number(form.dataset.sampleIndex))] = { edits: Object.fromEntries(["instruction", "input"].filter(key => form.elements.namedItem(key)).map(key => [key, form.elements.namedItem(key).value])), value: annotationValue(form), revision: Number(form.dataset.revision) };
 }

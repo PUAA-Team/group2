@@ -15,7 +15,7 @@ def validate_filename(filename):
 def parse_samples(content: bytes, task_type: str, filename: str, max_samples: int):
     validate_filename(filename)
     suffix = Path(filename).suffix.lower()
-    expected = {"text_classification": ".csv", "llm_sft": ".jsonl", "image_classification": ".zip"}.get(task_type)
+    expected = {"text_classification": ".csv", "text_multilabel": ".csv", "llm_sft": ".jsonl", "image_classification": ".zip"}.get(task_type)
     if expected is None or expected != suffix:
         raise Problem(415, "UNSUPPORTED_FORMAT", "当前任务不支持此文件格式")
     if suffix == ".zip":
@@ -28,12 +28,20 @@ def parse_samples(content: bytes, task_type: str, filename: str, max_samples: in
     except UnicodeDecodeError:
         raise Problem(422, "VALIDATION_ERROR", "文件必须使用 UTF-8 编码") from None
     try:
-        rows = _csv_rows(text, max_samples) if suffix == ".csv" else _jsonl_rows(text, max_samples)
+        if task_type == "text_multilabel":
+            rows = _multilabel_rows(text, max_samples)
+        elif suffix == ".csv":
+            rows = _csv_rows(text, max_samples)
+        else:
+            rows = _jsonl_rows(text, max_samples)
     except (csv.Error, json.JSONDecodeError, ValueError, RecursionError):
         raise Problem(422, "VALIDATION_ERROR", "文件内容或字段不符合模板") from None
     if not rows:
         raise Problem(422, "VALIDATION_ERROR", "文件没有有效样本")
-    status = "needs_annotation" if suffix == ".csv" and any(not row["label"] for row in rows) else "available"
+    if task_type == "text_multilabel":
+        status = "annotated" if all(row["labels"] for row in rows) else "needs_annotation"
+    else:
+        status = "needs_annotation" if suffix == ".csv" and any(not row["label"] for row in rows) else "available"
     return rows, {"format": suffix[1:], "size_bytes": len(content), "sample_count": len(rows),
                   "sha256": hashlib.sha256(content).hexdigest(), "status": status}
 
@@ -50,6 +58,22 @@ def _csv_rows(text, max_samples):
             raise ValueError("row")
         rows.append({"text": row["text"], "label": row["label"].strip()})
     return rows
+
+
+def _multilabel_rows(text, max_samples):
+    from .multilabel import validate_rows
+
+    reader = csv.DictReader(io.StringIO(text, newline=""), strict=True)
+    if not reader.fieldnames or len(reader.fieldnames) != 2 or set(reader.fieldnames) != {"text", "labels"}:
+        raise Problem(422, "INVALID_LABELS", "多标签 CSV 表头应为 text,labels；多个标签用 | 分隔，未标注时留空 labels")
+    rows = []
+    for row in reader:
+        if len(rows) >= max_samples:
+            raise ValueError("too many rows")
+        if None in row or any(value is None for value in row.values()) or not row["text"].strip():
+            raise Problem(422, "INVALID_LABELS", f"第 {reader.line_num} 行文本为空或列数不正确")
+        rows.append({"text": row["text"], "labels": row["labels"]})
+    return validate_rows(rows)
 
 
 def _jsonl_rows(text, max_samples):

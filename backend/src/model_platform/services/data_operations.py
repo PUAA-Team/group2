@@ -29,8 +29,14 @@ def operation_view(operation):
 def create_operation(db, actor, workspace_id, payload):
     dataset, version = source(db, workspace_id, payload.version_id)
     ensure_active(dataset)
+    if dataset.task_type == "text_multilabel" and payload.kind == "clean":
+        from .multilabel import valid_label
+        if any(not valid_label(label) or label != label.strip()
+               for pair in payload.options.label_map.items() for label in pair):
+            raise Problem(422, "INVALID_LABELS", "每组映射只填写一个原标签和一个新标签，不能使用 | 或保留名称“未标注”")
     if payload.kind == "augment":
-        allowed = {"image_classification": {"flip", "brightness", "noise"}, "text_classification": {"punctuation"}}
+        allowed = {"image_classification": {"flip", "brightness", "noise"}, "text_classification": {"punctuation"},
+                   "text_multilabel": {"punctuation"}}
         if not payload.options.methods or set(payload.options.methods) - allowed.get(dataset.task_type, set()):
             raise Problem(422, "UNSUPPORTED_OPERATION", "请选择当前数据类型支持的增强方法")
         if version.provenance.get("partition") in {"validation", "test"}:

@@ -94,7 +94,7 @@ export function renderDialog(modal, ctx) {
       ["文件大小", `${((Number(item.size_bytes) || 0) / 1024).toFixed(1)} KiB`],
       ["完整性", badge(item.integrity_ok ? "正常" : "异常")],
       ["SHA256", `<code>${e(item.sha256 || "—")}</code>`],
-    ]) + `<div class="section-heading"><h2>标签分布</h2></div>` + table(["标签", "样本数", "占比"], rows, "暂无标签样本");
+    ]) + `<div class="section-heading"><h2>标签分布</h2></div>` + (item.task_type === "text_multilabel" ? "<p>每个标签按包含它的样本数统计，一条样本可计入多个标签。</p>" : "") + table(["标签", "样本数", "占比"], rows, "暂无标签样本");
   }
   return `<div class="modal-layer" id="live-modal"><div class="modal-scrim" data-action="close-modal"></div><section class="modal-panel ${wide ? "modal-wide" : ""}" role="dialog" aria-modal="true" aria-labelledby="live-dialog-title"><form data-form="dialog">
     <div class="modal-header"><h2 id="live-dialog-title">${e(title)}</h2><button class="icon-button" type="button" data-action="close-modal" aria-label="关闭">×</button></div><div class="modal-body stack"><div class="notice notice-danger" data-modal-error role="alert" hidden></div>${fields}</div><div class="modal-footer">${btn(readOnly ? "关闭" : "取消", "close-modal")}${readOnly ? "" : `<button class="btn btn-primary" type="submit">${submit}</button>`}</div></form></section></div>`;

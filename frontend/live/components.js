@@ -3,6 +3,7 @@ export { badge, card, e, icon, pageHeader };
 export const pageTitle = path => [...NAV_GROUPS.flatMap(group => group.children), ...ADMIN_NAV].find(([, href]) => path === href || path.startsWith(`${href}/`))?.[0] || "工作空间";
 
 export const TASKS = { text_classification: "文本分类", image_classification: "图像分类", llm_sft: "指令微调" };
+export const DATASET_TASKS = { ...TASKS, text_multilabel: "文本多标签分类" };
 export const ACTIONS = [
   ["workspaces.create", "创建空间"], ["members.manage", "管理成员"], ["models.read", "查看模型"],
   ["models.write", "维护模型"], ["datasets.read", "查看数据"], ["datasets.write", "维护数据"],
@@ -12,7 +13,7 @@ export const ACTIONS = [
   ["settings.manage", "管理系统设置"], ["assistants.use", "使用智能辅助"],
 ];
 export const QUOTAS = [["gpu_count", "GPU 数量"], ["concurrent_jobs", "并发任务"], ["storage_gib", "存储 GiB"]];
-export const STATUS = { registered: "已登记", available: "可训练", needs_annotation: "待标注" };
+export const STATUS = { registered: "已登记", available: "可训练", annotated: "已标注", needs_annotation: "待标注" };
 export const date = value => value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "—";
 // 受信任的 HTML 片段标记：table() 只原样输出 raw() 包裹的内容，其余单元格一律转义。
 export function raw(html) { return { __rawHtml: true, html: String(html) }; }

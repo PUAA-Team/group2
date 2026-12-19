@@ -12,6 +12,7 @@ from ..permissions import require_action, workspace_access
 from ..schemas import DatasetCreate, DatasetPatch
 from ..services.common import audit, commit, find_asset, page_data, revision_update, search_query, serialize
 from ..services.dataset_files import parse_samples
+from ..services.multilabel import label_list
 from ..services.datasets import preview, store_version
 from ..services.file_storage import read_verified
 from ..services.workspace_lifecycle import delete_dataset
@@ -118,8 +119,10 @@ def version_report(workspace_id: str, dataset_id: str, version_id: str, request:
     empty_labels = 0
     distribution = []
     if dataset.task_type != "llm_sft":
-        counter = Counter(row.get("label") or "" for row in rows)
-        empty_labels = counter.pop("", 0)
+        counter = (Counter(label for row in rows for label in label_list(row["labels"]))
+                   if dataset.task_type == "text_multilabel" else
+                   Counter(row.get("label") or "" for row in rows))
+        empty_labels = sum(not row["labels"] for row in rows) if dataset.task_type == "text_multilabel" else counter.pop("", 0)
         distribution = [
             {"label": label, "count": count, "ratio": round(count / total, 4) if total else 0}
             for label, count in counter.most_common()

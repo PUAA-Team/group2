@@ -27,8 +27,9 @@ function policy(form) {
 function template(task) {
   if (task === "image_classification") { const anchor = document.createElement("a"); anchor.href = "/api/v1/dataset-templates/image-classification"; anchor.download = "image-template.zip"; anchor.click(); return; }
   const sft = task === "llm_sft";
-  const url = URL.createObjectURL(new Blob([sft ? JSONL_TEMPLATE : CSV_TEMPLATE], { type: "text/plain;charset=utf-8" }));
-  const anchor = document.createElement("a"); anchor.href = url; anchor.download = sft ? "instruction-template.jsonl" : "classification-template.csv"; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const multilabel = task === "text_multilabel";
+  const url = URL.createObjectURL(new Blob([sft ? JSONL_TEMPLATE : multilabel ? "text,labels\n示例文本,类别A|类别B\n待标注文本,\n" : CSV_TEMPLATE], { type: "text/plain;charset=utf-8" }));
+  const anchor = document.createElement("a"); anchor.href = url; anchor.download = sft ? "instruction-template.jsonl" : multilabel ? "text-multilabel-template.csv" : "classification-template.csv"; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function installEvents({ api, ctx, load, render, persist, navigate, toast, openModal, closeModal }) {
