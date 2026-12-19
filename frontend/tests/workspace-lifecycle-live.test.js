@@ -43,7 +43,7 @@ test("系统设置与用户空间弹窗支持开放注册、空间邀请与空�
 });
 
 test("用户空间页面渲染空间邀请码与待审批加入申请", () => {
-  const html = renderSpace({
+  const base = {
     workspaces: [{ id: "ws_1", name: "研发空间" }],
     workspace: { id: "ws_1", name: "研发空间", owner_id: "usr_1" },
     session: { access: { actions: ["workspaces.create"] } },
@@ -53,9 +53,12 @@ test("用户空间页面渲染空间邀请码与待审批加入申请", () => {
       invites: [{ id: "win_1", code_preview: "abcd1234…", role: "editor", require_approval: true, max_uses: 5, used_count: 1, expires_at: "2026-12-01T00:00:00Z", revoked_at: null }],
       joinRequests: [{ id: "wjr_1", display_name: "李四", account: "lisi", requested_role: "editor", status: "pending" }],
     },
-  });
+  };
+  const overview = renderSpace(base);
+  assert.match(overview, /删除空间/);
+  const html = renderSpace({ ...base, params: new URLSearchParams("tab=manage") });
   assert.match(html, /生成空间邀请/);
-  assert.match(html, /删除空间/);
   assert.match(html, /abcd1234…/);
   assert.match(html, /admin-approve-join/);
+  assert.match(html, /研发成员/);
 });

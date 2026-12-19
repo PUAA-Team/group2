@@ -1,6 +1,6 @@
 import { e, icon, input } from "../components.js?v=stage20a-2";
 
-export function renderAuth({ initialized = true, enabled = false, registration = false, reset = false, invitation = "", invitations_enabled = false, self_registration_enabled = false, platform_name = "模训平台" } = {}, error = "") {
+export function renderAuth({ initialized = true, enabled = false, registration = false, reset = false, invitation = "", invitations_enabled = false, self_registration_enabled = false, joining = false, platform_name = "模训平台" } = {}, error = "") {
   const setup = !initialized && enabled;
   const locked = !initialized && !enabled;
   const register = initialized && registration;
@@ -8,6 +8,7 @@ export function renderAuth({ initialized = true, enabled = false, registration =
   return `<div class="auth-layout"><section class="auth-aside"><div class="auth-brand"><span class="auth-brand-mark">模</span><span>${e(platform_name)}</span></div><div class="auth-aside-content"><h1>模型研发<br/>工作空间</h1></div><div></div></section>
     <main class="auth-main"><div class="auth-mobile-brand"><span class="auth-brand-mark">模</span>${e(platform_name)}</div><div class="auth-box"><div class="auth-intro"><h2>${setup ? "设置管理员" : register ? (self_registration_enabled ? "注册账号" : "邀请注册") : reset ? "重置密码" : "登录工作空间"}</h2></div>
     <div data-auth-error class="notice notice-danger" role="alert" ${error ? "" : "hidden"}>${e(error)}</div>
+    ${joining && initialized && !reset ? `<div class="notice">你正在通过邀请链接加入工作空间，${register ? "注册" : "登录"}后将继续。</div>` : ""}
     ${locked || register && !canRegister ? `<div class="notice">${locked ? "请联系管理员完成初始化" : "注册已关闭"}</div>` : reset ? `<form class="auth-form" data-form="reset-password">
       ${input("账号", "account", "", 'required maxlength="64" autocomplete="username" pattern="[a-zA-Z0-9][a-zA-Z0-9_.-]{2,63}"')}
       ${input("重置码（8 位，管理员签发，15 分钟内有效）", "code", "", 'required minlength="8" maxlength="8" autocomplete="off"')}

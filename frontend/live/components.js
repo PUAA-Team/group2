@@ -41,6 +41,9 @@ export function fieldsInfo(values) {
   return `<dl class="info-list live-info">${values.map(([key, value]) => `<div><dt>${e(key)}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
 }
 export const can = (ctx, action) => (ctx.access?.actions || []).includes(action);
+// 空间角色的统一中文名：成员表、邀请弹窗与邀请列表共用，避免同一角色出现多套叫法。
+export const ROLE_LABELS = { admin: "空间管理员", editor: "研发成员", annotator: "标注员", viewer: "查看者" };
 export function workspaceRequired(ctx) {
-  return `<div class="empty-state"><h3>请选择工作空间</h3>${ctx.session.access.actions.includes("workspaces.create") ? btn("创建工作空间", "modal", "workspace-new", "primary") : ""}</div>`;
+  const canCreate = (ctx.session?.access?.actions || []).includes("workspaces.create");
+  return `<div class="empty-state"><h3>尚未加入工作空间</h3><p>请使用空间管理员提供的邀请链接或邀请码加入工作空间；加入后如仍无权限，请联系平台管理员分配用户组。</p><div class="heading-actions">${btn("加入空间", "modal", "workspace-join", "primary")}${canCreate ? btn("创建工作空间", "modal", "workspace-new") : ""}</div></div>`;
 }

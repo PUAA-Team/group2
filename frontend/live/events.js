@@ -175,7 +175,8 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
           const result = await api.request("/workspaces", { method: "POST", body: { name: data.get("workspace_name") || "研发工作空间" } });
           ctx.ui.workspaceId = result.data.id; persist();
         }
-        history.replaceState(null, "", "#/home"); await load(); return;
+        // 通过邀请链接进入的用户登录/注册后直接回到空间页，继续弹出已填入邀请码的加入弹窗。
+        history.replaceState(null, "", ctx.pendingJoinCode ? "#/space" : "#/home"); await load(); return;
       }
       const modal = ctx.ui.modal;
       if (!modal) return;
@@ -217,7 +218,7 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
         case "toggle-user": await api.request(`/admin/users/${modal.item.id}`, { method: "PATCH", revision: modal.item.revision, body: { active: !modal.item.active } }); break;
         case "examples": if (!data.getAll("examples").length) throw new Error("请选择示例资产"); else await addExamples(api, modal.workspaceId, data.getAll("examples")); break;
       }
-      if (ctx.ui.modal === modal) { ctx.ui.modal = null; toast("已保存"); destination ? navigate(destination) : await load(); }
+      if (ctx.ui.modal === modal) { ctx.ui.modal = null; toast(feature?.message || "已保存"); destination ? navigate(destination) : await load(); }
     } catch (error) {
       if (type === "training-wizard") ctx.wizard.error = errorMessage(error);
       if (type === "dataset-import") ctx.importDraft.error = errorMessage(error);

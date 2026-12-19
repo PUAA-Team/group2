@@ -116,6 +116,7 @@ input[type=checkbox],input[type=radio] { accent-color: var(--blue); }
 .empty-icon { width: 40px; height: 40px; display: grid; place-items: center; margin: 0 auto 12px; color: #929ba5; }
 .empty-state h3 { color: var(--ink); margin-bottom: 6px; }
 .empty-state p { font-size: 14px; max-width: 370px; margin: 0 auto 16px; }
+.empty-state .heading-actions { justify-content: center; }
 .notice { padding: 12px 14px; border: 1px solid #dbe2e8; border-radius: 2px; background: #f4f7fa; color: #445b6e; font-size: 14px; line-height: 1.55; }
 .notice-warning { background: var(--amber-light); border-color: #f0dfb8; color: #805c20; }
 .notice-danger { background: var(--red-light); border-color: #efcbc8; color: var(--red); }

@@ -7,6 +7,7 @@ import { renderCompute } from "../live/compute.js";
 
 test("Stage 21A: 用户空间展示4级角色、子配额、所有权转让与空间预算账单", () => {
   const html = renderSpace({
+    params: new URLSearchParams("tab=manage"),
     workspace: { id: "ws1", name: "算法一队", owner_id: "u1", revision: 1 },
     workspaces: [{ id: "ws1", name: "算法一队" }],
     session: { user: { id: "u1", display_name: "张队", is_admin: false }, access: { actions: ["workspaces.create"] } },

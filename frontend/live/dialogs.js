@@ -1,4 +1,4 @@
-import { ACTIONS, badge, btn, description, e, fieldsInfo, input, options, QUOTAS, select, table, taskOptions } from "./components.js?v=stage20a-2";
+import { ACTIONS, badge, btn, description, e, fieldsInfo, input, options, QUOTAS, ROLE_LABELS, select, table, taskOptions } from "./components.js?v=stage20a-2";
 import { computeDialog } from "./compute.js?v=stage20a-2";
 import { workflowDialog } from "./workflows.js?v=stage20a-2";
 import { administrationDialog } from "./administration.js?v=stage20a-2";
@@ -59,7 +59,7 @@ export function renderDialog(modal, ctx) {
     title = item.user_id ? "配置空间成员" : "添加空间成员";
     const sub = item.quota || {};
     fields = input("已有用户账号", "account", item.account, `required maxlength="64" ${item.user_id ? "readonly" : ""}`) +
-      select("空间角色", "role", options([["admin", "空间管理员"], ["editor", "研发成员"], ["annotator", "标注员"], ["viewer", "查看者"]], item.role || "editor")) +
+      select("空间角色", "role", options(Object.entries(ROLE_LABELS), item.role || "editor")) +
       `<div class="live-field-grid">${QUOTAS.map(([key, label]) => input(`空间子配额：${label}`, `quota_${key}`, sub[key] ?? "", 'type="number" min="0" max="10000" placeholder="不另设上限"')).join("")}</div>`;
   }
   if (modal.kind === "transfer-owner") {

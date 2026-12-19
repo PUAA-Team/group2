@@ -58,7 +58,7 @@ test("新增和权限设置均通过弹窗，待接入页面没有模拟指标",
   assert.ok(renderPending("/runs").includes("训练执行待接入"));
   assert.ok(!renderPending("/runs").includes("accuracy"));
   assert.ok(renderHome({ ...ctx, data: {} }).includes("添加示例资产"));
-  assert.ok(renderSpace({ ...ctx, data: { members: { data: [] } } }).includes("空间成员"));
+  assert.ok(renderSpace({ ...ctx, params: new URLSearchParams("tab=manage"), data: { members: { data: [] } } }).includes("空间成员"));
 });
 
 test("浏览器偏好仅保存布局和选中空间，全部分组默认展开", () => {

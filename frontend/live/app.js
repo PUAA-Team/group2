@@ -89,9 +89,11 @@ async function load() {
     if (!session) {
       api.csrf = "";
       const [setup, branding] = await Promise.all([api.request("/setup", { signal }), api.request("/platform-info", { signal })]);
-      ctx.setup = { ...setup.data, ...branding.data, registration: current.path === "/register", reset: current.path === "/reset-password", invitation: current.params.get("invitation") || "" };
+      // 未登录打开空间邀请链接时保留 /join 地址与邀请码，登录或注册后自动继续加入。
+      if (current.path === "/join") ctx.pendingJoinCode = current.params.get("code") || "";
+      ctx.setup = { ...setup.data, ...branding.data, registration: current.path === "/register", reset: current.path === "/reset-password", invitation: current.params.get("invitation") || "", joining: Boolean(ctx.pendingJoinCode) };
       if (epoch !== ctx.epoch) return;
-      if (!["/register", "/reset-password"].includes(current.path)) { history.replaceState(null, "", "#/login"); ctx.path = "/login"; }
+      if (!["/register", "/reset-password", "/join"].includes(current.path)) { history.replaceState(null, "", "#/login"); ctx.path = "/login"; }
       ctx.loading = false; render(); return;
     }
     if (["/login", "/setup", "/register", "/reset-password"].includes(ctx.path)) { history.replaceState(null, "", "#/home"); ctx.path = "/home"; }

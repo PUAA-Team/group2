@@ -1,4 +1,4 @@
-import { ACTIONS, badge, btn, can, card, date, e, fieldsInfo, link, pageHeader, pager, QUOTAS, raw, table, tag, TASKS, workspaceRequired } from "../components.js?v=stage20a-2";
+import { ACTIONS, badge, btn, can, card, date, e, fieldsInfo, link, pageHeader, pager, QUOTAS, raw, ROLE_LABELS, table, tag, TASKS, workspaceRequired } from "../components.js?v=stage20a-2";
 
 const JOB_STATUS_LABELS = { draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中", stopping: "停止中", succeeded: "已完成", failed: "失败", stopped: "已停止", cancelled: "已取消" };
 
@@ -19,24 +19,60 @@ export function renderHome(ctx) {
 }
 
 export function renderSpace(ctx) {
+  const canManage = can(ctx, "members.manage");
   const create = ctx.session.access.actions.includes("workspaces.create") ? btn("创建空间", "modal", "workspace-new", "primary") : "";
   const joinBtn = btn("加入空间", "modal", "workspace-join");
   const spaces = `<div class="live-spaces">${ctx.workspaces.map(space => `<button class="live-space ${space.id === ctx.workspace?.id ? "selected" : ""}" data-action="select-workspace" data-id="${e(space.id)}"><strong>${e(space.name)}</strong>${space.id === ctx.workspace?.id ? tag("当前空间") : ""}</button>`).join("")}</div>`;
-  if (!ctx.workspace) return pageHeader("用户空间", "", joinBtn + create) + spaces + workspaceRequired(ctx);
+  if (!ctx.workspace) return pageHeader("用户空间") + spaces + workspaceRequired(ctx);
+  const tab = canManage && ctx.params?.get?.("tab") === "manage" ? "manage" : "overview";
+  const tabs = canManage ? `<div class="tabs"><a class="tab ${tab === "overview" ? "active" : ""}" href="#/space">概览</a><a class="tab ${tab === "manage" ? "active" : ""}" href="#/space?tab=manage">空间管理</a></div>` : "";
+  const header = pageHeader("用户空间", "", joinBtn + create) + tabs;
+  return header + (tab === "manage" ? spaces + spaceManageHtml(ctx) : spaceOverviewHtml(ctx, spaces));
+}
+
+// 概览页签：个人在当前空间内的角色、权限、额度、存储、任务与账户安全。
+function spaceOverviewHtml(ctx, spaces) {
+  const canManage = can(ctx, "members.manage");
+  const roleName = ctx.session?.user?.is_admin ? "平台管理员" : ROLE_LABELS[ctx.access.role];
+  const spaceActions = (canManage ? btn("修改空间", "modal", "workspace-edit") + btn("删除空间", "modal", "workspace-delete") : "") +
+    (can(ctx, "assistants.use") ? `<a class="btn btn-secondary" href="#/assistants">智能辅助</a>` : "") +
+    (canManage && can(ctx, "assistants.use") ? btn("智能辅助授权", "assistant-policy") : "");
+  return `<div class="section-heading"><h2>我的空间</h2>${spaceActions ? `<div class="heading-actions">${spaceActions}</div>` : ""}</div>` + spaces +
+    `<div class="section-heading"><h2>我的权限</h2>${roleName ? `<div class="heading-actions">${tag(`当前角色：${roleName}`)}</div>` : ""}</div>` +
+    `<div class="permission-grid live-permissions">${ACTIONS.filter(([key]) => ctx.access.actions.includes(key)).map(([, label]) => tag(label)).join("") || tag("暂无权限")}</div>` +
+    `<div class="section-heading"><h2>资源上限</h2></div>` + fieldsInfo(QUOTAS.map(([key, label]) => [label, e(ctx.access.quota[key] ?? 0)])) +
+    (ctx.data.storage ? `<div class="section-heading"><h2>文件存储</h2></div>` + fieldsInfo([
+      ['我的文件', `${(ctx.data.storage.personal_bytes / 1048576).toFixed(2)} MiB`],
+      ['当前空间', `${(ctx.data.storage.workspace_bytes / 1048576).toFixed(2)} MiB`],
+      ['数据版本', `${((ctx.data.storage.categories.dataset || 0) / 1048576).toFixed(2)} MiB`],
+      ['模型产物', `${((ctx.data.storage.categories.artifact || 0) / 1048576).toFixed(2)} MiB`],
+      ['处理候选', `${((ctx.data.storage.categories.candidate || 0) / 1048576).toFixed(2)} MiB`],
+      ['未归属文件', `${(ctx.data.storage.unattributed_bytes / 1048576).toFixed(2)} MiB`]]) : '') +
+    (ctx.data.myJobs ? `<div class="section-heading"><h2>我的近期任务</h2></div>` + table(["任务", "类型", "状态", "创建时间"], (ctx.data.myJobs || []).map(job => [
+      raw(link(job.name, `/runs/${job.id}`)), raw(tag(TASKS[job.task_type] || job.job_kind || "—")), raw(badge(JOB_STATUS_LABELS[job.status] || job.status)), date(job.created_at),
+    ]), "暂无个人任务") : "") +
+    `<div class="section-heading"><h2>账户与安全</h2><div class="heading-actions">${btn("个人资料", "modal", "profile")}${btn("修改密码", "modal", "password-own")}</div></div>` +
+    (ctx.data.sessions ? `<div class="section-heading"><h2>登录会话管理</h2>${ctx.data.sessions.length > 1 ? btn("踢出其他设备", "session-revoke-others") : ""}</div>` + table(["会话标识", "登录时间", "过期时间", "状态", "操作"], ctx.data.sessions.map(s => [
+      raw(`<code>${e(s.id)}</code>`), date(s.created_at), date(s.expires_at), raw(badge(s.current ? "当前设备" : "其他设备")),
+      s.current ? raw(tag("当前会话")) : raw(btn("退出该设备", "session-revoke", s.id)),
+    ]), "暂无活跃会话") : "");
+}
+
+// 空间管理页签：仅具备成员管理权限的空间管理员 / 平台管理员可见。
+function spaceManageHtml(ctx) {
   const members = ctx.data.members;
   const inviteBanner = ctx.generatedSpaceInvite ? `<div class="notice"><label for="space-invite-url">空间邀请链接（仅显示本次）</label><div class="heading-actions"><input id="space-invite-url" class="input" readonly value="${e(ctx.generatedSpaceInvite.url)}"/>${btn("复制链接", "admin-copy-space-invite")}${btn("关闭", "admin-hide-space-invite")}</div></div>` : "";
   const inviteRows = (ctx.data.invites || []).map(inv => [
-    inv.code_preview, raw(tag(inv.role === "viewer" ? "查看者" : "编辑者")), raw(tag(inv.require_approval ? "需审核" : "免审核")),
+    inv.code_preview, raw(tag(ROLE_LABELS[inv.role] || inv.role)), raw(tag(inv.require_approval ? "需审核" : "免审核")),
     inv.max_uses == null ? `${inv.used_count} / 不限` : `${inv.used_count} / ${inv.max_uses}`,
     date(inv.expires_at), raw(badge(inv.revoked_at ? "已撤销" : "有效")),
     inv.revoked_at ? "—" : raw(btn("撤销", "admin-revoke-space-invite", inv.id)),
   ]);
   const requestRows = (ctx.data.joinRequests || []).map(req => [
-    req.display_name, req.account, raw(tag(req.requested_role === "viewer" ? "查看者" : "编辑者")),
+    req.display_name, req.account, raw(tag(ROLE_LABELS[req.requested_role] || req.requested_role)),
     raw(badge(({ pending: "待审批", approved: "已通过", rejected: "已拒绝" })[req.status] || req.status)),
     req.status === "pending" ? raw(`<div class="live-row-actions">${btn("批准", "admin-approve-join", req.id, "primary")}${btn("拒绝", "admin-reject-join", req.id)}</div>`) : date(req.reviewed_at),
   ]);
-  const roleLabels = { admin: "空间管理员", editor: "研发成员", annotator: "标注员", viewer: "查看者" };
   const canTransfer = Boolean(ctx.session?.user?.is_admin || (ctx.session?.user?.id && ctx.workspace.owner_id === ctx.session.user.id));
   const formatQuota = q => {
     if (!q || !Object.keys(q).length) return "跟随平台";
@@ -50,34 +86,17 @@ export function renderSpace(ctx) {
       ["存储预算", `${(gov.budget.usage.storage_bytes / 1048576).toFixed(2)} MiB / ${gov.budget.storage_gib == null ? "不限" : `${gov.budget.storage_gib} GiB`}`],
     ]) +
     table(["成员", "角色", "空间子配额", "存储占用", "作业(总/运行/成功)", "GPU 时长", "智能 Token"], (gov.members || []).map(m => [
-      `${m.display_name} (${m.account})`, raw(tag(roleLabels[m.role] || m.role)), formatQuota(m.quota),
+      `${m.display_name} (${m.account})`, raw(tag(ROLE_LABELS[m.role] || m.role)), formatQuota(m.quota),
       `${(m.storage_bytes / 1048576).toFixed(2)} MiB`,
       `${m.jobs.total} / ${m.jobs.active} / ${m.jobs.succeeded}`,
       `${(m.gpu_seconds / 3600).toFixed(2)} 小时`, String(m.assistant_tokens),
     ]), "暂无成员账单") : "";
-  const memberSection = can(ctx, "members.manage") ? `<div class="section-heading"><h2>空间成员</h2><div class="heading-actions">${btn("生成空间邀请", "modal", "workspace-invite")}${btn("添加成员", "modal", "member", "primary")}</div></div>` + inviteBanner +
-    table(["成员", "账号", "空间角色", "空间子配额", "操作"], (members?.data || []).map(member => [member.display_name, member.account, raw(tag(roleLabels[member.role] || member.role)), formatQuota(member.quota),
+  return `<div class="section-heading"><h2>空间成员</h2><div class="heading-actions">${btn("生成空间邀请", "modal", "workspace-invite")}${btn("添加成员", "modal", "member", "primary")}</div></div>` + inviteBanner +
+    table(["成员", "账号", "空间角色", "空间子配额", "操作"], (members?.data || []).map(member => [member.display_name, member.account, raw(tag(ROLE_LABELS[member.role] || member.role)), formatQuota(member.quota),
       ctx.workspace.owner_id === member.user_id ? raw(tag("所有者")) : raw(`<div class="live-row-actions">${btn("配置成员", "edit-member", member.user_id)}${canTransfer ? btn("转让所有权", "transfer-owner", member.user_id) : ""}${btn("移除", "admin-remove-member", member.user_id)}</div>`) ])) + pager(members?.pagination) +
     govSection +
     `<div class="section-heading"><h2>空间邀请码</h2></div>` + table(["邀请码", "默认角色", "加入方式", "使用次数", "过期时间", "状态", "操作"], inviteRows, "暂无空间邀请") +
-    `<div class="section-heading"><h2>加入申请</h2></div>` + table(["姓名", "账号", "申请角色", "状态", "处理"], requestRows, "暂无加入申请") : "";
-  return pageHeader("用户空间", "", (can(ctx, "assistants.use") ? `<a class="btn btn-secondary" href="#/assistants">智能辅助</a>` : "") + (can(ctx, "members.manage") && can(ctx, "assistants.use") ? btn("智能辅助授权", "assistant-policy") : "") + btn("个人资料", "modal", "profile") + btn("修改密码", "modal", "password-own") + joinBtn + create + (can(ctx, "members.manage") ? btn("修改空间", "modal", "workspace-edit") + btn("删除空间", "modal", "workspace-delete") : "")) + spaces +
-    `<div class="section-heading"><h2>我的权限</h2></div><div class="permission-grid live-permissions">${ACTIONS.filter(([key]) => ctx.access.actions.includes(key)).map(([, label]) => tag(label)).join("") || tag("暂无权限")}</div>` +
-    `<div class="section-heading"><h2>资源上限</h2></div>` + fieldsInfo(QUOTAS.map(([key, label]) => [label, e(ctx.access.quota[key] ?? 0)])) +
-    (ctx.data.storage ? `<div class="section-heading"><h2>文件存储</h2></div>` + fieldsInfo([
-      ['我的文件', `${(ctx.data.storage.personal_bytes / 1048576).toFixed(2)} MiB`],
-      ['当前空间', `${(ctx.data.storage.workspace_bytes / 1048576).toFixed(2)} MiB`],
-      ['数据版本', `${((ctx.data.storage.categories.dataset || 0) / 1048576).toFixed(2)} MiB`],
-      ['模型产物', `${((ctx.data.storage.categories.artifact || 0) / 1048576).toFixed(2)} MiB`],
-      ['处理候选', `${((ctx.data.storage.categories.candidate || 0) / 1048576).toFixed(2)} MiB`],
-      ['未归属文件', `${(ctx.data.storage.unattributed_bytes / 1048576).toFixed(2)} MiB`]]) : '') +
-    (ctx.data.myJobs ? `<div class="section-heading"><h2>我的近期任务</h2></div>` + table(["任务", "类型", "状态", "创建时间"], (ctx.data.myJobs || []).map(job => [
-      raw(link(job.name, `/runs/${job.id}`)), raw(tag(TASKS[job.task_type] || job.job_kind || "—")), raw(badge(JOB_STATUS_LABELS[job.status] || job.status)), date(job.created_at),
-    ]), "暂无个人任务") : "") +
-    (ctx.data.sessions ? `<div class="section-heading"><h2>登录会话管理</h2>${ctx.data.sessions.length > 1 ? btn("踢出其他设备", "session-revoke-others") : ""}</div>` + table(["会话标识", "登录时间", "过期时间", "状态", "操作"], ctx.data.sessions.map(s => [
-      raw(`<code>${e(s.id)}</code>`), date(s.created_at), date(s.expires_at), raw(badge(s.current ? "当前设备" : "其他设备")),
-      s.current ? raw(tag("当前会话")) : raw(btn("退出该设备", "session-revoke", s.id)),
-    ]), "暂无活跃会话") : "") + memberSection;
+    `<div class="section-heading"><h2>加入申请</h2></div>` + table(["姓名", "账号", "申请角色", "状态", "处理"], requestRows, "暂无加入申请");
 }
 
 const pending = {
