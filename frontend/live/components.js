@@ -13,6 +13,10 @@ export const ACTIONS = [
 ];
 export const QUOTAS = [["gpu_count", "GPU 数量"], ["concurrent_jobs", "并发任务"], ["storage_gib", "存储 GiB"]];
 export const STATUS = { registered: "已登记", available: "可训练", needs_annotation: "待标注" };
+export function datasetStatus(version) {
+  if (version?.status === "available" && ["validation", "test"].includes(version.provenance?.partition)) return "仅评估";
+  return STATUS[version?.status] || version?.status || "已登记";
+}
 export const date = value => value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "—";
 // 受信任的 HTML 片段标记：table() 只原样输出 raw() 包裹的内容，其余单元格一律转义。
 export function raw(html) { return { __rawHtml: true, html: String(html) }; }

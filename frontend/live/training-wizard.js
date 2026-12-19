@@ -5,11 +5,22 @@ const steps = ["任务与模型", "数据集", "参数与资源", "核对提交"
 const numbers = ["epochs", "batch_size", "learning_rate", "validation_ratio", "seed", "max_length", "lora_rank"];
 const defaults = task => ({ epochs: task === "llm_sft" ? 1 : 5, batch_size: task === "llm_sft" ? 1 : 8, learning_rate: task === "llm_sft" ? 0.0002 : 0.01, validation_ratio: 0.2, seed: 42, max_length: 128, lora_rank: 4 });
 
+function draftKey(ctx) {
+  for (const field of ["edit", "copy", "dataset_version", "model_version", "project"]) {
+    const id = ctx.params?.get(field);
+    if (id) return field + ":" + id;
+  }
+  return "new";
+}
+
 export function initialDraft(ctx, source) {
   const models = ctx.data.options?.models || [];
-  const model = models.find(item => item.id === (source?.model_version_id || ctx.params?.get("model_version"))) || models[0];
-  const task = model?.task_type || "text_classification";
-  return { workspaceId: ctx.workspace.id, key: ctx.params?.get("edit") || ctx.params?.get("copy") || "new", step: 0,
+  const dataset = ctx.data.options?.datasets?.find(item => item.id === ctx.params?.get("dataset_version"));
+  const selected = source?.model_version_id || ctx.params?.get("model_version");
+  const model = models.find(item => item.id === selected) ||
+    (dataset ? models.find(item => item.task_type === dataset.task_type) : models[0]);
+  const task = model?.task_type || dataset?.task_type || "text_classification";
+  return { workspaceId: ctx.workspace.id, key: draftKey(ctx), step: 0,
     editId: ctx.params?.get("edit") ? source?.id : null, created: null, revision: source?.revision,
     values: { name: source ? source.name + (ctx.params?.get("edit") ? "" : " · 副本") : "", task_type: task,
       project_id: source?.project_id || ctx.params?.get("project") || "", model_version_id: model?.id || "",
@@ -18,7 +29,7 @@ export function initialDraft(ctx, source) {
 }
 
 export function ensureDraft(ctx) {
-  const key = ctx.params?.get("edit") || ctx.params?.get("copy") || "new";
+  const key = draftKey(ctx);
   if (!ctx.wizard || ctx.wizard.workspaceId !== ctx.workspace.id || ctx.wizard.key !== key) ctx.wizard = initialDraft(ctx, ctx.data.sourceJob);
   return ctx.wizard;
 }
@@ -34,7 +45,7 @@ export function updateTask(draft, choices, task, selected) {
   draft.templateId = '';
   const model = choices.models.find(item => item.id === selected && item.task_type === task) || choices.models.find(item => item.task_type === task);
   const changed = task !== draft.values.task_type;
-  Object.assign(draft.values, { task_type: task, model_version_id: model?.id || "", dataset_version_id: "" });
+  Object.assign(draft.values, { task_type: task, model_version_id: model?.id || "", dataset_version_id: changed ? "" : draft.values.dataset_version_id });
   if (changed) Object.assign(draft.values, defaults(task), { device_kind: task === "llm_sft" ? "cuda" : "cpu", node_id: "" });
 }
 

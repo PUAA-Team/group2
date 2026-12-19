@@ -11,6 +11,18 @@ function context(query = "") {
       datasets: [{ id: "d1", dataset_id: "data1", name: "文本数据", task_type: "text_classification", number: 1, sample_count: 20 }] }, projects: [], nodes: [] } };
 }
 
+test("从数据详情进入向导时选择匹配模型，切换数据入口刷新草稿", () => {
+  const ctx = context("dataset_version=d1");
+  ctx.data.options.models.reverse();
+  assert.equal(ensureDraft(ctx).values.model_version_id, "m1");
+  ctx.data.options.datasets.push({ id: "d2", task_type: "image_classification" });
+  ctx.params.set("dataset_version", "d2");
+  const draft = ensureDraft(ctx);
+  assert.equal(draft.values.task_type, "image_classification");
+  assert.equal(draft.values.model_version_id, "");
+  assert.equal(draft.values.dataset_version_id, "d2");
+});
+
 test("四步训练使用各自字段，切步和重绘保留配置", () => {
   const ctx = context();
   const draft = ensureDraft(ctx); draft.values.name = "真实任务"; draft.values.dataset_version_id = "d1";

@@ -58,6 +58,10 @@ test('数据版本操作按钮统一，训练入口选择最近可训练版本',
   const html = renderAssetDetail('datasets', { ...ctx, access: { actions: ['datasets.write', 'training.write'] }, data: { item, versions: { data: versions } } });
   assert.ok(html.includes('href="#/train/new?dataset_version=train"'));
   assert.ok(!html.includes('href="#/train/new?dataset_version=test"'));
+  assert.ok(html.includes("仅评估"));
+  const otherPage = renderAssetDetail("datasets", { ...ctx, access: { actions: ["training.write"] },
+    data: { item, versions: { data: [versions[1]] }, trainingVersions: versions } });
+  assert.ok(otherPage.includes('href="#/train/new?dataset_version=train"'));
   assert.equal((html.match(/class="btn btn-secondary"[^>]*>浏览样本/g) || []).length, 2);
   assert.equal((html.match(/class="btn btn-secondary"[^>]*\/download">下载/g) || []).length, 2);
 });
