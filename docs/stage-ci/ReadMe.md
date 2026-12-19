@@ -50,6 +50,6 @@ npm.cmd run build --prefix frontend/web
 
 先查看失败步骤的日志和对应提交的报告。测试失败时修复用例或业务后重跑，覆盖率不足时根据逐行报告补充业务场景。由仓库维护者决定是否在 main 规则中要求 `Backend tests and coverage` 和 `Frontend tests and Vue build` 两项检查通过。
 
-`Build and publish control image` 使用 `needs: [backend, frontend]`，任何一个测试 job 失败或跳过时均不会推送镜像。发布 job 只在 main 的 push 事件运行，使用完整提交 SHA、`main` 和 `latest` 标签。旧版独立发布工作流已删除，以免绕过测试。推送镜像不等于服务器部署，服务器更新仍由现有部署流程控制。PostgreSQL 带数据升级、备份恢复和真实训练仍需独立验收。
+`Build and validate control image` 使用 `needs: [backend, frontend]`，任何一个测试 job 失败或跳过时均不会构建或推送镜像。该 job 在 PR 和 main 推送时运行。它先构建本地镜像，使用临时 PostgreSQL 17 执行迁移并启动同一个镜像，检查 `/readyz` 和编译后的 Vue 首页。仅 main 推送检查通过后，将完整提交 SHA、`main` 和 `latest` 标签推送到 GHCR。旧版独立发布工作流已删除，以免绕过测试。推送镜像不等于服务器部署，服务器更新仍由现有部署流程控制。带数据升级、备份恢复和真实训练仍需独立验收。
 
 容器测试与 Dockerfile 共用基础镜像和依赖锁文件。后端测试额外安装覆盖率工具，前端测试容器额外安装 Python 以汇总报告。单元与接口用例继续使用临时 SQLite，故 PostgreSQL 的迁移、并发和上线验收尚未被本工作流覆盖。
