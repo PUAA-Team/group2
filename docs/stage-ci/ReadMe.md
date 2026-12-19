@@ -2,7 +2,7 @@
 
 ## 验收约定
 
-对推送和指向 main 的拉取请求运行独立的前后端检查。后端使用临时 SQLite 库，前端运行 Node 全量测试及 Vue 类型检查和构建。检查仅需读取仓库，不使用部署账号或真实训练节点，不推送镜像。
+对推送和指向 main 的拉取请求运行前后端检查。后端测试在 `python:3.12-slim-bookworm` 容器内使用临时 SQLite 库，前端测试、类型检查与构建在 `node:22-alpine` 容器内执行。这两种基础镜像与发布 Dockerfile 一致。
 
 后端按认证与权限、数据集导入、训练作业与调度三个业务模块分别统计可执行行的覆盖率，目标均为 80%。缺失文件不能默认为已覆盖。前端记录 Node 实际加载的 live 和 js 业务脚本覆盖率，Vue 单文件组件由构建验证。测试结果和覆盖率报告保存在 test-results，失败时也尽可能保留诊断材料。
 
@@ -39,7 +39,7 @@ npm.cmd run build --prefix frontend/web
 | 数据集导入 | `api/datasets.py`、`services/datasets.py`、`services/dataset_files.py`、`services/dataset_mapping.py` |
 | 训练作业与调度 | `api/jobs.py`、`services/jobs.py`、`services/scheduler.py` |
 
-在 GitHub 的 Actions 中选择 [Tests and coverage](../../.github/workflows/ci.yml)，按提交 SHA 查找运行。推送分支、向 main 发起或更新 PR 均会触发。工作流合入默认分支后也支持手动触发。检查摘要列出统计结果，Artifacts 保留 14 天。
+在 GitHub 的 Actions 中选择 [Test and release control image](../../.github/workflows/ci.yml)，按提交 SHA 查找运行。推送分支、向 main 发起或更新 PR 均会触发测试。只有 main 的推送会在前后端测试都成功后构建并推送镜像。手动触发只运行测试。检查摘要列出统计结果，Artifacts 保留 14 天。
 
 | 下载包 | 本地对应目录 | 查看内容 |
 | --- | --- | --- |
@@ -50,4 +50,6 @@ npm.cmd run build --prefix frontend/web
 
 先查看失败步骤的日志和对应提交的报告。测试失败时修复用例或业务后重跑，覆盖率不足时根据逐行报告补充业务场景。由仓库维护者决定是否在 main 规则中要求 `Backend tests and coverage` 和 `Frontend tests and Vue build` 两项检查通过。
 
-本工作流与原有 Build Control Image 独立。它不负责镜像发布或部署，也不会阻止另一条工作流自行触发。PostgreSQL 带数据升级、备份恢复和真实训练仍需独立验收。
+`Build and validate control image` 使用 `needs: [backend, frontend]`，任何一个测试 job 失败或跳过时均不会构建或推送镜像。该 job 在 PR 和 main 推送时运行。它先构建本地镜像，使用临时 PostgreSQL 17 执行迁移并启动同一个镜像，检查 `/readyz` 和编译后的 Vue 首页。仅 main 推送检查通过后，将完整提交 SHA、`main` 和 `latest` 标签推送到 GHCR。旧版独立发布工作流已删除，以免绕过测试。推送镜像不等于服务器部署，服务器更新仍由现有部署流程控制。带数据升级、备份恢复和真实训练仍需独立验收。
+
+容器测试与 Dockerfile 共用基础镜像和依赖锁文件。后端测试额外安装覆盖率工具，前端测试容器额外安装 Python 以汇总报告。单元与接口用例继续使用临时 SQLite，故 PostgreSQL 的迁移、并发和上线验收尚未被本工作流覆盖。
