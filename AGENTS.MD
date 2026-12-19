@@ -1,7 +1,5 @@
 # 真实版本当前入口
 
-- 本地和 GitHub Actions 回归见 [自动化测试与覆盖率](docs/stage-ci/ReadMe.md)。在仓库根目录用测试虚拟环境运行 `python scripts/ci_tests.py backend`、`python scripts/ci_tests.py frontend` 和 `npm run build --prefix frontend/web`。后端测试按用例创建临时 SQLite，历史交接中的 D 盘路径不适用于此入口。
-
 - 2026-11-11：旧云服务器已停止。当前在本机开发，测试使用 D 盘独立运行目录；不访问旧服务器，不默认启用本机 GPU、旧 Worker 或外部模型。下方云端地址和暂停记录属于历史交接。
 - 新批次使用独立开发分支。阶段测试成功后提交可复现源码和必要的开发文档，不合并到 `main`。软件工程 Word 文档（`.docx`、`.doc`）仅按文件审核并纳入每份最终版，草稿、副本和导出件保留在本地；开发过程的 Markdown、API 和运行索引照常维护。
 
