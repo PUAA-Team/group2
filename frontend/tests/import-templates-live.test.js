@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inspectImport, previewImport, persistImport } from '../live/dataset-import.js';
+import { ensureImport, inspectImport, previewImport, persistImport, renderDatasetImport } from '../live/dataset-import.js';
+
+test('图像导入文件选择支持 ZIP 和 TAR 系列格式', () => {
+  const ctx = { workspace: { id: 'w1' }, access: { actions: ['datasets.write'] }, params: new URLSearchParams(), data: {} };
+  ensureImport(ctx).task_type = 'image_classification';
+  const html = renderDatasetImport(ctx);
+  assert.ok(html.includes('accept=".zip,.tar,.tar.gz,.tgz"'));
+  assert.ok(html.includes('ZIP / TAR'));
+});
 import { applyTemplateValues, parameterTemplateDialog, saveParameterTemplate } from '../live/parameter-templates.js';
 import { ensureDraft, renderWizard } from '../live/training-wizard.js';
 
