@@ -34,6 +34,12 @@ jobs:
               python -m pip check
               python scripts/ci_tests.py backend
             '
+      - name: Show backend coverage in job summary
+        if: always()
+        run: |
+          if [ -f test-results/backend/summary.md ]; then
+            cat test-results/backend/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Upload backend reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -59,6 +65,12 @@ jobs:
               python3 scripts/ci_tests.py frontend
               npm run build --prefix frontend/web
             '
+      - name: Show frontend coverage in job summary
+        if: always()
+        run: |
+          if [ -f test-results/frontend/summary.md ]; then
+            cat test-results/frontend/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Upload frontend reports
         if: always()
         uses: actions/upload-artifact@v4
