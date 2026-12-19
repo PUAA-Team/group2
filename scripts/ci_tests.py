@@ -69,7 +69,7 @@ def frontend():
     out = REPORTS / "frontend"
     out.mkdir(parents=True, exist_ok=True)
     subprocess.run([
-        "node", "--test", "--experimental-test-coverage",
+        "node", "--test", "--test-isolation=none", "--experimental-test-coverage",
         "--test-coverage-include=live/**/*.js", "--test-coverage-include=js/**/*.js",
         "--test-reporter=spec", "--test-reporter-destination=stdout",
         "--test-reporter=junit", f"--test-reporter-destination={out / 'junit.xml'}",
