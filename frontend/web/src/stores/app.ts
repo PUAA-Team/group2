@@ -40,6 +40,7 @@ export interface AppContext {
 }
 
 export const ctx = reactive<AppContext>({
+  advancedTraining: true,
   ui: { ...loadPreferences(localStorage), modal: null, menuOpen: false },
   session: null,
   setup: {},
@@ -157,6 +158,7 @@ export async function load() {
   activeRequest = new AbortController();
   const signal = activeRequest.signal;
   const current = parseRoute();
+  ctx.trainingChecks = [];
   Object.assign(ctx, current, { loading: true, error: "", forbidden: false, data: {} });
   ctx.ui.modal = null;
   if (ctx.session) triggerRender();
@@ -444,8 +446,11 @@ export function bootstrapApp() {
         ctx.error = "";
         triggerRender();
       }
-    } catch {
-      // 后台轮询静默忽略网络抖动
+    } catch (error: any) {
+      if (epoch === ctx.epoch && [403,404].includes(error?.status) && (ctx.data.comparison || ctx.data.item?.kind === "train")) {
+        ctx.data = {};
+        ctx.error = errorMessage(error);
+      }
     } finally {
       refreshing = false;
     }

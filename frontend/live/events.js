@@ -104,6 +104,10 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
   });
 
   document.addEventListener("change", event => {
+    if (event.target.matches('#training-compare input[name="ids"]')) {
+      ctx.trainingChecks = new FormData(event.target.form).getAll("ids");
+      return;
+    }
     captureAnnotation(event.target, ctx);
     if (event.target.matches("[data-processing-kind],[data-processing-version]")) syncProcessing(event.target.form, ctx);
     pageChanged(event.target, ctx, render);
@@ -137,6 +141,13 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
     const data = new FormData(form), type = form.dataset.form;
     if (type === "search") { changedQuery({ q: data.get("q"), page: 1 }); return; }
     if (type === "logs-search") { changedQuery({ log_q: data.get("log_q") }); return; }
+    if (type === "training-compare") {
+      const ids = data.getAll("ids");
+      if (ids.length < 2 || ids.length > 6) { toast("请选择 2 至 6 个训练任务"); return; }
+      const query = new URLSearchParams();
+      ids.forEach(id => query.append("compare", id));
+      navigate(`/runs?${query}`); return;
+    }
     if (type === "evaluation-compare") {
       const ids = data.getAll("ids");
       if (ids.length < 2 || ids.length > 6) { toast("请选择2～6个已完成评估"); return; }

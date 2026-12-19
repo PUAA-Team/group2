@@ -9,6 +9,7 @@ from peft import LoraConfig, PeftModel, get_peft_model
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from .training_data import read_rows, split_rows
+from .epoch_metrics import EpochMetrics
 
 REPO = "Qwen/Qwen3-0.6B"
 REVISION = "c1899de289a04d12100db370d81485cdf75e47ca"
@@ -68,6 +69,7 @@ class Qwen:
         optimizer = torch.optim.AdamW((p for p in self.model.parameters() if p.requires_grad), lr=config["learning_rate"])
         self.runtime.log(f"LoRA 可训练参数 {sum(p.numel() for p in self.model.parameters() if p.requires_grad)}；梯度累积 {config['batch_size']}")
         step = 0
+        metrics = EpochMetrics(self.spec["device"])
         for epoch in range(1, config["epochs"] + 1):
             self.model.train(); total = 0; optimizer.zero_grad()
             for index, row in enumerate(train):
@@ -80,7 +82,8 @@ class Qwen:
                 if (index + 1) % config["batch_size"] == 0 or index + 1 == len(train):
                     torch.nn.utils.clip_grad_norm_(self.model.parameters(), 1.0); optimizer.step(); optimizer.zero_grad(); step += 1
             val_loss, tokens = self.validation(validation)
-            self.runtime.emit("metric", {"epoch": epoch, "step": step, "loss": total / len(train), "val_loss": val_loss})
+            self.runtime.emit("metric", metrics.record(epoch, step, optimizer, len(train), len(validation),
+                loss=total / len(train), val_loss=val_loss))
         self.runtime.check_stop()
         adapter = self.runtime.root / "output"; adapter.mkdir(exist_ok=True)
         self.model.save_pretrained(adapter, safe_serialization=True, save_embedding_layers=False)

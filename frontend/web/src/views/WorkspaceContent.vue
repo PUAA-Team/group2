@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, watch } from "vue";
+import { computed, watch, defineAsyncComponent } from "vue";
+const TrainingView = defineAsyncComponent(() => import("./TrainingView.vue"));
 import { btn, pageHeader, workspaceRequired } from "@live/components.js";
 import { renderAssets, renderAssetDetail } from "@live/pages/assets.js";
 import { renderAudit, renderUsers } from "@live/pages/admin.js";
@@ -45,4 +46,5 @@ watch(
 
 <template>
   <div class="page-surface" v-html="pageHtml" />
+  <TrainingView v-if="!ctx.loading && !ctx.error && !ctx.forbidden && (ctx.data.comparison || (ctx.data.item?.kind === 'train' && ['metrics','analysis'].includes(ctx.params.get('tab') || '')))" />
 </template>

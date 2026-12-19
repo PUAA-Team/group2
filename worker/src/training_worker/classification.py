@@ -10,6 +10,7 @@ from torch import nn
 
 from .training_data import image_input, read_rows, row_pixels, scores, split_rows
 from .result_limits import evaluation_result
+from .epoch_metrics import EpochMetrics
 
 
 def network(manifest):
@@ -77,6 +78,7 @@ class Classifier:
         criterion = nn.CrossEntropyLoss()
         step = 0
         val_loss, accuracy, output = 0.0, 0.0, None
+        metrics = EpochMetrics(self.spec["device"])
         for epoch in range(1, config["epochs"] + 1):
             self.model.train(); total = 0; correct = 0
             indices = torch.randperm(len(train))
@@ -92,7 +94,8 @@ class Classifier:
                 with torch.no_grad():
                     output = self.model(vx.to(self.device)); val_loss = criterion(output, vy.to(self.device)).item()
                     accuracy = (output.argmax(-1).cpu() == vy).float().mean().item()
-            self.runtime.emit("metric", {"epoch": epoch, "step": step, "loss": total / len(train), "accuracy": correct / len(train), "val_loss": val_loss, "val_accuracy": accuracy})
+            self.runtime.emit("metric", metrics.record(epoch, step, optimizer, len(train), len(validation),
+                loss=total / len(train), accuracy=correct / len(train), val_loss=val_loss, val_accuracy=accuracy))
         self.runtime.check_stop()
         with zipfile.ZipFile(self.runtime.root / "artifact.zip", "w", compression=zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("manifest.json", json.dumps(self.manifest, ensure_ascii=False))
