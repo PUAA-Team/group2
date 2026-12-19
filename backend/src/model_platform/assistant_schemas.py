@@ -1,12 +1,12 @@
 import math
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, StrictInt, field_validator, model_validator
 
 from .job_schemas import JobInput
 from .schemas import Input
 
-SCOPES = {"configuration", "logs", "text_samples", "image_samples"}
+SCOPES = {"configuration", "logs", "text_samples", "image_samples", "agent"}
 PARAMETERS = {"epochs", "batch_size", "learning_rate", "validation_ratio", "seed", "max_length", "lora_rank"}
 
 
@@ -14,7 +14,9 @@ class AIPolicyInput(Input):
     revision: int = Field(ge=0)
     enabled: bool = False
     connection_ids: list[str] = Field(default_factory=list, max_length=20)
-    scopes: list[Literal["configuration", "logs", "text_samples", "image_samples"]] = Field(default_factory=list, max_length=4)
+    agent_default_id: str | None = Field(default=None, min_length=1, max_length=40)
+    allow_personal_agent: bool = False
+    scopes: list[Literal["configuration", "logs", "text_samples", "image_samples", "agent"]] = Field(default_factory=list, max_length=5)
     daily_requests: int = Field(default=30, ge=1, le=1000)
     max_samples: int = Field(default=5, ge=1, le=20)
     max_characters: int = Field(default=12000, ge=1000, le=30000)
@@ -22,16 +24,37 @@ class AIPolicyInput(Input):
 
     @model_validator(mode="after")
     def enabled_options(self):
-        if self.enabled and (not self.connection_ids or not self.scopes):
+        if self.agent_default_id and self.agent_default_id not in self.connection_ids:
+            raise ValueError("请同时勾选默认模型对应的允许连接")
+        if self.enabled and (not self.scopes or (not self.connection_ids and not (
+                self.allow_personal_agent and "agent" in self.scopes))):
             raise ValueError("启用时请选择连接与外发类别")
         if len(set(self.connection_ids)) != len(self.connection_ids) or len(set(self.scopes)) != len(self.scopes):
             raise ValueError("连接与类别不能重复")
         return self
 
 
+class AgentQuery(Input):
+    tool: Literal["recent", "active", "queued", "failed", "succeeded", "resources", "detail"]
+    limit: StrictInt = Field(default=5, ge=1, le=10)
+    job_id: str | None = Field(default=None, min_length=1, max_length=40)
+
+    @model_validator(mode="after")
+    def target(self):
+        if (self.tool == "detail") != bool(self.job_id):
+            raise ValueError("仅单条诊断需要指定任务")
+        return self
+
+
+class AgentOutput(Input):
+    answer: str = Field(min_length=1, max_length=2400)
+    tool: Literal["none", "recent", "active", "queued", "failed", "succeeded", "resources", "configure"]
+
+
 class AssistantPrepare(Input):
-    purpose: Literal["annotation", "parameters", "logs"]
-    connection_id: str = Field(min_length=1, max_length=40)
+    purpose: Literal["annotation", "parameters", "logs", "agent"]
+    question: str | None = Field(default=None, min_length=1, max_length=1200)
+    connection_id: str | None = Field(default=None, min_length=1, max_length=40)
     source_id: str | None = Field(default=None, max_length=40)
     job: JobInput | None = None
     sample_indices: list[int] = Field(default_factory=list, max_length=20)
@@ -40,7 +63,14 @@ class AssistantPrepare(Input):
 
     @model_validator(mode="after")
     def correct_source(self):
-        if self.purpose == "parameters":
+        if self.purpose == "agent":
+            if not self.question or self.source_id or self.job:
+                raise ValueError("对话只接收本轮问题")
+        elif not self.connection_id:
+            raise ValueError("请选择模型连接")
+        elif self.question is not None:
+            raise ValueError("只有对话支持问题字段")
+        elif self.purpose == "parameters":
             if not self.job or self.job.kind != "train" or self.source_id:
                 raise ValueError("参数推荐需要训练配置")
         elif not self.source_id or self.job:
@@ -74,7 +104,7 @@ class AssistantApply(Input):
 
 
 class AnnotationSuggestion(Input):
-    index: int = Field(ge=0)
+    index: StrictInt = Field(ge=0)
     value: str = Field(min_length=1, max_length=16000)
     reason: str = Field(default="", max_length=1000)
 
@@ -108,7 +138,7 @@ class ParameterOutput(Input):
 
 class LogCause(Input):
     reason: str = Field(min_length=1, max_length=1000)
-    evidence: list[int] = Field(default_factory=list, max_length=20)
+    evidence: list[StrictInt] = Field(default_factory=list, max_length=20)
     steps: list[str] = Field(min_length=1, max_length=6)
 
     @field_validator("steps")

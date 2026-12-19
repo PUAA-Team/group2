@@ -47,6 +47,10 @@ def redact(value, counts):
 
 def permission(db, actor, workspace_id, purpose, *, write=False):
     workspace_access(db, actor, workspace_id, "assistants.use")
+    if purpose == "agent":
+        if write:
+            raise Problem(422, "INVALID_SOURCE", "对话不能直接采纳或提交任务")
+        return
     workspace_access(db, actor, workspace_id, ("datasets" if purpose == "annotation" else "training") + (".write" if write else ".read"))
 
 
@@ -67,6 +71,8 @@ def job_context(db, workspace_id, payload):
 def collect_source(db, settings, actor, workspace_id, payload, policy):
     permission(db, actor, workspace_id, payload.purpose)
     images = []
+    if payload.purpose == "agent":
+        return {"scopes": ["agent"]}, {"question": payload.question}, images
     if payload.purpose == "parameters":
         context = job_context(db, workspace_id, payload.job)
         return {"job": payload.job.model_dump(mode="json"), "scopes": ["configuration"]}, context, images
@@ -88,8 +94,16 @@ def collect_source(db, settings, actor, workspace_id, payload, policy):
             raise Problem(409, "NO_LOGS", "此任务暂无可分析的日志或错误")
         job_input = JobInput(**{key: getattr(job, key) for key in JobInput.model_fields})
         # 历史日志分析允许保留当时配置；训练兼容性仍在采纳新草稿时复核。
-        context = {"job_status": job.status, "device": job.device_kind, "config": job.config,
+        context = {"job_status": job.status, "device": job.device_kind,
+            "config": job_input.config.model_dump(exclude={"inference"}),
             "error": job.error or "", "logs": [{"seq": event.seq, "text": str(event.payload.get("message", ""))} for event in events]}
+        # 仅传递执行协议中已知的失败信号，避免把任意产物或推理内容带进预览。
+        if job.status == "failed":
+            result = job.result or {}
+            if result.get("failure_stage") in ("preparing", "input_transfer", "model_loading", "training", "artifact_upload"):
+                context["failure_stage"] = result["failure_stage"]
+            if result.get("failure_code") in ("INPUT_ERROR", "OUT_OF_MEMORY", "RUNTIME_ERROR"):
+                context["failure_code"] = result["failure_code"]
         return {"job": job_input.model_dump(mode="json"), "job_id": job.id,
             "evidence": [event.seq for event in events], "scopes": ["configuration", "logs"]}, context, images
     batch = find_batch(db, workspace_id, payload.source_id)
@@ -134,10 +148,15 @@ def build_messages(purpose, context, images, policy):
     cleaned = redact(context, counts)
     text = json.dumps(cleaned, ensure_ascii=False, allow_nan=False, indent=2)
     schemas = {
+        "agent": '仅返回JSON：{"answer":"中文答复","tool":"none"}。回答平台使用问题。'
+            '需要实时信息时只说明查询目的，不编造状态或结果。tool仅可选none、recent（最近训练）、'
+            'active（进行中）、queued（排队）、failed（失败诊断）、succeeded（已完成）、'
+            'resources（资源）、configure（配置建议）。不输出其他字段，不要求用户提供凭据。',
         "annotation": '返回JSON：{"samples":[{"index":0,"value":"L0","reason":"理由"}]}。分类value只使用label_choices的code；指令任务value填写建议输出。',
         "parameters": '返回JSON：{"suggestions":[{"field":"batch_size","value":8,"reason":"理由"}]}。仅支持epochs、batch_size、learning_rate、validation_ratio、seed、max_length、lora_rank。保守建议，遵守现有训练器。',
         "logs": '返回JSON：{"summary":"摘要","causes":[{"reason":"可能原因","evidence":[1],"steps":["排查建议"]}],"suggestions":[]}。'
-            'causes为1至6个对象，每个steps为1至6个排查步骤字符串。evidence序号只能来自logs，无对应日志时填[]。'
+            '优先核对失败阶段和错误码，区分事实和推测。causes为1至6个对象，每个steps为1至6个排查步骤字符串。'
+            'evidence只填logs中不重复的整数序号，无对应日志时填[]。'
             'suggestions只表示训练参数调整，元素必须为{"field":"batch_size","value":4,"reason":"调整理由"}这种对象；'
             'field仅限epochs、batch_size、learning_rate、validation_ratio、seed、max_length、lora_rank，value必须为数值。'
             '所有排查步骤只写入causes.steps；suggestions中禁止放字符串、路径、命令或其他配置字段，没有训练参数调整时必须填[]。不确定时明确说明。',

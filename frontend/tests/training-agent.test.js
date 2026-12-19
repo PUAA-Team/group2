@@ -1,0 +1,87 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { applyConfig, describeQuery, planQuestion, proposeConfig, sendAgentQuestion } from "../live/agent-tools.js";
+
+test("默认与个人模型均一次发送，只提交当前问题并使用本次摘要", async () => {
+  for (const id of ["shared", "personal"]) {
+    const selected = { id, model: "chat", endpoint: "https://example.org/v1" };
+    const turn = { question: "给我一份短训练配置建议" };
+    const calls = [];
+    const api = { async request(path, options) {
+      calls.push([path, options.method, options.body]);
+      return { data: { id: "new", input_digest: "digest", preview: { connection: selected } } };
+    } };
+    await sendAgentQuestion(api, "/requests", selected, turn, new AbortController().signal);
+    assert.equal(turn.requestId, "new");
+    assert.deepEqual(calls, [
+      ["/requests", "POST", { purpose: "agent", question: turn.question, connection_id: id }],
+      ["/requests/new/confirm", "POST", { input_digest: "digest" }],
+    ]);
+  }
+});
+
+test("发送途中停止或目标模型变更时不入队", async () => {
+  const selected = { id: "personal", model: "chat", endpoint: "https://example.org/v1" };
+  for (const reason of ["abort", "endpoint", "model", "id"]) {
+    const controller = new AbortController();
+    let calls = 0;
+    const api = { async request() {
+      calls++;
+      if (reason === "abort") controller.abort();
+      return { data: { id: "new", preview: { connection: { ...selected, [reason]: "changed" } } } };
+    } };
+    const send = sendAgentQuestion(api, "/requests", selected, { question: "最近的任务" }, controller.signal);
+    if (reason === "abort") await send;
+    else await assert.rejects(send, /未发送/);
+    assert.equal(calls, 1);
+  }
+});
+
+test("工具按问题取数，追问使用原顺序，限制最多十项", () => {
+  assert.deepEqual(planQuestion("分析最近五次失败任务"), { tool: "failed", limit: 5 });
+  assert.equal(planQuestion("最近 100 项训练").limit, 10);
+  assert.equal(planQuestion("我的训练为什么在排队？").tool, "queued");
+  assert.equal(planQuestion("还有多少空闲 GPU？").tool, "resources");
+  assert.equal(planQuestion("显存不足").tool, "failed");
+  assert.equal(planQuestion("试跑").tool, "configure");
+  assert.equal(planQuestion("停止这个任务").tool, "blocked");
+  assert.equal(planQuestion("诊断当前任务", [], "j").job_id, "j");
+  assert.equal(planQuestion("第二个为什么失败", [{ id: "j" }, { id: "k" }]).job_id, "k");
+  assert.equal(planQuestion("第九条").tool, "unknownJob");
+});
+
+test("批量诊断逐条保留证据和截断范围，加载失败不推荐改批量", () => {
+  const row = { name: "训练", status: "failed", kind: "train", device_kind: "cuda", config: { batch_size: 8 } };
+  const answer = describeQuery({ tool: "failed", total: 8, rows: ["training", "model_loading"].map(failure_stage =>
+    ({ ...row, result: { failure_stage, failure_code: "OUT_OF_MEMORY" } })) });
+  assert.match(answer.text, /找到 8 项，列出最近 2 项/);
+  assert.equal(answer.trace.count, 2);
+  assert.equal(answer.rows[0].diagnosis.batch, 4);
+  assert.equal(answer.rows[1].diagnosis.batch, null);
+  assert.match(answer.rows[0].diagnosis.advice, /显存/);
+  assert.match(describeQuery({ tool: "active", rows: [], total: 0 }).text, /没有/);
+});
+
+test("确认前保持原值，确认后仅变更允许的字段，防止旧建议覆盖新表单", () => {
+  const draft = { values: { epochs: 5, batch_size: 8, learning_rate: 0.01, node_id: "node" } };
+  const plan = proposeConfig("批量设为 4，学习率 0.001，轮数改为 2", draft);
+  assert.equal(plan.changes.length, 3);
+  assert.equal(draft.values.batch_size, 8);
+  assert.throws(() => applyConfig(plan, draft, structuredClone(draft)), /已变化/);
+  draft.values.epochs = 9;
+  assert.throws(() => applyConfig(plan, draft, draft), /已变化/);
+  draft.values.epochs = 5;
+  applyConfig(plan, draft, draft);
+  assert.deepEqual(draft.values, { epochs: 2, batch_size: 4, learning_rate: 0.001, node_id: "node" });
+  assert.equal(draft.dirty, true);
+  assert.throws(() => applyConfig(plan, draft, draft), /已变化/);
+});
+
+test("无效或未知配置不写入，短训练只建议一轮", () => {
+  const draft = { values: { epochs: 2, batch_size: 1 } };
+  for (const q of ["批量 80", "学习率 -1", "批量 1.5", "更改节点配置", "降低批量", "降低学习率"]) {
+    assert.throws(() => proposeConfig(q, draft));
+  }
+  assert.equal(proposeConfig("短训练配置建议", draft).changes[0].value, 1);
+  assert.deepEqual(draft.values, { epochs: 2, batch_size: 1 });
+});

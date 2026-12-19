@@ -22,12 +22,34 @@ test("智能辅助展示实际外发图像、转义文本；仅创建人可确�
 
 test("配置连接严格使用空间白名单，图像单次最多四张", () => {
   const ctx = context();
-  ctx.assistantOptions = { policy: { enabled: true, connection_ids: ["allowed"], max_samples: 20 },
+  ctx.assistantOptions = { policy: { enabled: true, connection_ids: ["allowed"], scopes: ["image_samples"], max_samples: 20 },
     connections: [{ id: "allowed", name: "已授权", capabilities: ["vision"] }, { id: "other", name: "未授权", capabilities: ["vision"] }] };
   ctx.data = { dataset: { task_type: "image_classification" }, samples: Array.from({ length: 10 }, (_, index) => ({ index })) };
   const dialog = assistantDialog({ kind: "assistant-annotation-new" }, ctx);
   assert.ok(!dialog.fields.includes('value="other"'));
   assert.equal((dialog.fields.match(/name="sample_indices"/g) || []).length, 4);
+});
+
+test("空间授权可指定默认文本模型并单独开放个人模型", async () => {
+  const ctx = context();
+  ctx.assistantOptions = { policy: { revision: 3, enabled: true, connection_ids: ["text"],
+    scopes: ["agent"], agent_default_id: "text", allow_personal_agent: true },
+    connections: [{ id: "text", name: "文本", model: "t", capabilities: ["text"] },
+      { id: "image", name: "图像", model: "v", capabilities: ["vision"] }] };
+  const modal = { kind: "assistant-policy", workspaceId: "w1" };
+  const html = assistantDialog(modal, ctx).fields;
+  const select = html.match(/<select[^>]*name="agent_default_id"[^>]*>(.*?)<\/select>/)[1];
+  assert.match(select, /value="text"[^>]*selected/);
+  assert.doesNotMatch(select, /value="image"/);
+  assert.match(html, /name="allow_personal_agent" checked/);
+  const form = new FormData();
+  for (const [field, value] of Object.entries({ agent_default_id: "text", allow_personal_agent: "on",
+    enabled: "on", connection_ids: "text", scopes: "agent" })) form.set(field, value);
+  let payload;
+  await saveAssistant({ request(_url, opts) { payload = opts.body; } }, modal, form, ctx);
+  assert.equal(payload.agent_default_id, "text");
+  assert.equal(payload.allow_personal_agent, true);
+  assert.deepEqual(payload.scopes, ["agent"]);
 });
 
 test("取消所有候选勾选时阻断采纳请求", async () => {

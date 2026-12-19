@@ -1,5 +1,6 @@
 import { badge, btn, can, card, date, e, fieldsInfo, pageHeader, table, tag, TASKS } from "./components.js?v=stage20a-2";
 import { reviewButton } from './governance.js?v=stage20a-2';
+import { diagnosisPanel } from "./training-diagnosis.js?v=stage20a-2";
 
 const statusNames = { draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中", stopping: "停止中", stopped: "已停止", cancelled: "已取消", succeeded: "已完成", failed: "失败" };
 const parameterNames = { epochs: "Epochs", batch_size: "Batch size", learning_rate: "Learning rate", validation_ratio: "验证比例", seed: "Seed", max_length: "最大长度", lora_rank: "LoRA rank" };
@@ -22,8 +23,11 @@ export function renderTrainingDetail(ctx, metricChart) {
     (events.some(event => event.type === "metric") ? table(["Epoch", "Loss", "验证 Loss", ...(llm ? [] : ["准确率", "验证准确率"])], events.filter(event => event.type === "metric").map(({ payload: row }) => [row.epoch, ...["loss", "val_loss", ...(llm ? [] : ["accuracy", "val_accuracy"])].map(key => row[key] == null ? "—" : Number(row[key]).toFixed(4))])) : "");
   else if (tab === "logs") {
     const search = ctx.params?.get("log_q") || "";
-    const logs = events.filter(event => event.type === "log").map(event => event.payload.message || "").filter(message => !search || message.toLowerCase().includes(search.toLowerCase()));
+    const logs = events.filter(event => event.type === "log" && (!search || (event.payload.message || "").toLowerCase().includes(search.toLowerCase())))
+      .map(event => (event.seq ? "#" + event.seq + " " : "") + (event.payload.message || ""));
     panel = `<div class="toolbar"><form class="toolbar-left" data-form="logs-search"><input class="input" type="search" name="log_q" aria-label="搜索日志" placeholder="搜索日志" value="${e(search)}"/><button class="btn btn-secondary" type="submit">搜索</button></form><div class="heading-actions"><a class="btn btn-secondary" href="/api/v1/workspaces/${e(ctx.workspace.id)}/jobs/${e(job.id)}/logs">下载完整日志</a>${can(ctx, "assistants.use") ? btn("智能解释", "assistant-logs-new", job.id) : ""}${btn("刷新", "refresh")}</div></div><pre class="execution-log console-log">${e(logs.join("\n") || "暂无匹配日志")}</pre>`;
+    const diagnosis = diagnosisPanel(ctx, job);
+    if (diagnosis) panel = `<div class="stack">${diagnosis}<div>${panel}</div></div>`;
   } else if (tab === "outputs") {
     const controls = (job.status === "succeeded" && job.artifact_sha256 ? `<a class="btn btn-secondary" href="/api/v1/workspaces/${e(ctx.workspace.id)}/jobs/${e(job.id)}/artifact">下载产物</a>` : "") +
       (job.output_model_version_id && write ? btn("创建评估", "workflow-evaluate", job.output_model_version_id) : "") +

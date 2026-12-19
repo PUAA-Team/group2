@@ -1,24 +1,35 @@
 import { btn, can, card, e, fieldsInfo, input, options, pageHeader, select, tag, TASKS, workspaceRequired } from "./components.js?v=stage20a-2";
 import { nodeOptions } from "./resource-options.js?v=stage20a-2";
+import { repairBatch } from "./training-diagnosis.js?v=stage20a-2";
 
 const steps = ["任务与模型", "数据集", "参数与资源", "核对提交"];
 const numbers = ["epochs", "batch_size", "learning_rate", "validation_ratio", "seed", "max_length", "lora_rank"];
 const defaults = task => ({ epochs: task === "llm_sft" ? 1 : 5, batch_size: task === "llm_sft" ? 1 : 8, learning_rate: task === "llm_sft" ? 0.0002 : 0.01, validation_ratio: 0.2, seed: 42, max_length: 128, lora_rank: 4 });
 
+function draftKey(ctx) {
+  const edit = ctx.params?.get("edit"), copy = ctx.params?.get("copy");
+  if (!edit && copy && ctx.params.get("repair") === "oom") return "repair:" + copy;
+  return edit || copy || "new";
+}
+
 export function initialDraft(ctx, source) {
   const models = ctx.data.options?.models || [];
   const model = models.find(item => item.id === (source?.model_version_id || ctx.params?.get("model_version"))) || models[0];
   const task = model?.task_type || "text_classification";
-  return { workspaceId: ctx.workspace.id, key: ctx.params?.get("edit") || ctx.params?.get("copy") || "new", step: 0,
+  const key = draftKey(ctx);
+  const batch = source && key === "repair:" + source.id ? repairBatch(ctx, source) : null;
+  return { workspaceId: ctx.workspace.id, key, step: 0,
+    repair: batch ? { original: source.config.batch_size, batch } : null,
     editId: ctx.params?.get("edit") ? source?.id : null, created: null, revision: source?.revision,
     values: { name: source ? source.name + (ctx.params?.get("edit") ? "" : " · 副本") : "", task_type: task,
       project_id: source?.project_id || ctx.params?.get("project") || "", model_version_id: model?.id || "",
       dataset_version_id: source?.dataset_version_id || ctx.params?.get("dataset_version") || "", device_kind: source?.device_kind || (task === "llm_sft" ? "cuda" : "cpu"),
-      node_id: source?.node_id || "", min_memory_mb: source?.min_memory_mb || 0, priority: source?.priority || 0, ...defaults(task), ...(source?.config || {}) } };
+      node_id: source?.node_id || "", min_memory_mb: source?.min_memory_mb || 0, priority: source?.priority || 0,
+      ...defaults(task), ...(source?.config || {}), ...(batch ? { batch_size: batch } : {}) } };
 }
 
 export function ensureDraft(ctx) {
-  const key = ctx.params?.get("edit") || ctx.params?.get("copy") || "new";
+  const key = draftKey(ctx);
   if (!ctx.wizard || ctx.wizard.workspaceId !== ctx.workspace.id || ctx.wizard.key !== key) ctx.wizard = initialDraft(ctx, ctx.data.sourceJob);
   return ctx.wizard;
 }
@@ -46,6 +57,9 @@ export function renderWizard(ctx) {
   if (!ctx.workspace) return pageHeader("新建训练") + workspaceRequired(ctx);
   if (!can(ctx, "training.write")) return pageHeader("无权创建训练");
   const draft = ensureDraft(ctx), v = draft.values, choices = ctx.data.options || { models: [], datasets: [] };
+  if (draft.key.startsWith("repair:") && (!draft.repair || repairBatch(ctx, ctx.data.sourceJob) !== draft.repair.batch)) {
+    return pageHeader("新建训练") + '<div class="notice">无法应用诊断建议，请核对原任务、版本可用性及权限。</div>';
+  }
   const model = choices.models.find(item => item.id === v.model_version_id);
   const compatible = choices.datasets.filter(item => item.task_type === v.task_type && !["validation", "test"].includes(item.provenance?.partition));
   let fields;
@@ -64,6 +78,7 @@ export function renderWizard(ctx) {
   }
   const archivedProject = (ctx.data.projects || []).find(item => item.id === v.project_id)?.archived;
   return `<div class="breadcrumb"><a href="#/runs">训练任务</a><span>/</span><span>${draft.editId ? "编辑草稿" : "新建训练"}</span></div>` + pageHeader(draft.editId ? "编辑训练草稿" : "新建训练") + (archivedProject ? '<div class="notice">项目已归档，请先恢复项目或选择其他项目。</div>' : '') +
+    (draft.repair ? `<div class="notice">诊断建议 · Batch size ${draft.repair.original} → ${draft.repair.batch}，当前值 ${e(v.batch_size)}。请核对副本后再保存或提交。</div>` : "") +
     `<ol class="console-stepper">${steps.map((name, index) => `<li class="${index === draft.step ? "active" : index < draft.step ? "complete" : ""}" ${index === draft.step ? 'aria-current="step"' : ""}><span>${index + 1}</span><strong>${name}</strong></li>`).join("")}</ol>` +
     `<form data-form="training-wizard" class="console-wizard-form"><div class="notice notice-danger" data-wizard-error role="alert" ${draft.error ? "" : "hidden"}>${e(draft.error || "")}</div>${card(`<div class="card-header"><h2>${steps[draft.step]}</h2>${draft.step === 2 && can(ctx, "assistants.use") ? btn("智能参数", "assistant-parameters-new") : ""}</div><div class="stack">${fields}</div>`, "console-form-panel")}<div class="console-wizard-footer"><a class="btn btn-secondary" href="#/runs">返回列表</a><div class="heading-actions">${draft.step ? btn("上一步", "wizard-back") : ""}${draft.step < 3 ? btn("下一步", "wizard-next", "", "primary") : '<button class="btn btn-secondary" type="submit" name="intent" value="draft">保存草稿</button><button class="btn btn-primary" type="submit" name="intent" value="submit">提交训练</button>'}</div></div></form>`;
 }

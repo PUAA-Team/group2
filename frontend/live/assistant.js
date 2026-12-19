@@ -2,8 +2,8 @@ import { badge, btn, can, date, e, fieldsInfo, input, link, options, pageHeader,
 import { captureDraft, jobPayload } from "./training-wizard.js?v=stage20a-2";
 
 const STATES = { preview: "预览待确认", queued: "排队中", running: "进行中", succeeded: "已完成", applied: "已采纳", failed: "失败", cancelled: "已取消" };
-const PURPOSES = { annotation: "智能标注", parameters: "智能参数", logs: "智能解释" };
-const SCOPES = [["configuration", "训练配置"], ["logs", "运行日志"], ["text_samples", "文本样本"], ["image_samples", "图像样本"]];
+const PURPOSES = { annotation: "智能标注", parameters: "智能参数", logs: "智能解释", agent: "训练助手" };
+const SCOPES = [["configuration", "训练配置"], ["logs", "运行日志"], ["text_samples", "文本样本"], ["image_samples", "图像样本"], ["agent", "训练助手提问"]];
 const PARAMETERS = { epochs: "Epochs", batch_size: "Batch size", learning_rate: "Learning rate", validation_ratio: "验证比例", seed: "Seed", max_length: "最大长度", lora_rank: "LoRA rank" };
 const NEW_REQUESTS = ["assistant-annotation-new", "assistant-parameters-new", "assistant-logs-new"];
 
@@ -12,6 +12,7 @@ const requestId = path => path.match(/^\/assistants\/([^/]+)$/)?.[1] || "";
 const clip = (value, size = 36) => { const text = String(value ?? "").replace(/\s+/g, " ").trim(); return text.length > size ? `${text.slice(0, size)}…` : text; };
 
 function objectText(item) {
+  if (item.purpose === "agent") return "训练助手提问";
   const source = item.source || {};
   if (item.purpose === "annotation") return `${TASKS[source.task_type] || "标注批次"} · ${(source.sample_indices || []).length} 个样本`;
   return source.job?.name || "训练任务";
@@ -52,27 +53,47 @@ function requestList(ctx) {
     table(["对象", "用途", "状态", "模型连接", "创建时间", "操作"], rows) + pager(ctx.data.pagination);
 }
 
+const changes = item => (item.result?.suggestions || []).filter(row => item.source?.job?.config?.[row.field] !== row.value);
+
+function logEvidence(item) {
+  // 只引用当时确认的脱敏预览，历史请求无法解析时仍展示序号。
+  try {
+    const { logs } = JSON.parse(item.preview?.text);
+    return new Map(logs.map(row => [row.seq, clip(row.text, 160)]));
+  } catch { return new Map(); }
+}
+
 function resultPanel(item) {
   const result = item.result || {};
-  const suggestions = rows => table(["参数", "建议值", "理由"], rows.map(value => [PARAMETERS[value.field] || value.field, value.value, value.reason]));
+  if (item.purpose === "agent") return fieldsInfo([["模型回复", e(result.answer)], ["建议工具", e(result.tool)]]);
+  const config = item.source?.job?.config || {};
+  const suggestions = rows => table(["参数", "原值", "建议值", "理由"], rows.map(value => [
+    PARAMETERS[value.field] || value.field, config[value.field] ?? "—",
+    config[value.field] === value.value ? "保持不变" : value.value, value.reason]));
   if (item.purpose === "annotation") {
-    return table(["样本", "建议值", "理由"], (result.samples || []).map(value => [raw(tag(value.index + 1)), value.value, value.reason]));
+    const samples = result.samples || [];
+    const missing = (item.source?.sample_indices || []).filter(index => !samples.some(row => row.index === index));
+    return (missing.length ? `<div class="notice">未返回建议的样本：${e(missing.map(i => i + 1).join("、"))}</div>` : "") +
+      table(["样本", "建议值", "理由"], samples.map(value => [raw(tag(value.index + 1)), value.value, value.reason]));
   }
   if (item.purpose === "parameters") return suggestions(result.suggestions || []);
+  const logs = logEvidence(item);
   return fieldsInfo([["摘要", e(result.summary || "—")]]) +
     (result.causes || []).map(cause => fieldsInfo([["可能原因", e(cause.reason)],
-      ["日志序号", cause.evidence.length ? cause.evidence.map(value => tag(value)).join("") : "—"],
-      ["排查步骤", cause.steps.map(step => `<div>${e(step)}</div>`).join("")]])) +
+      ["日志证据", cause.evidence.length ? cause.evidence.map(seq =>
+        `<div class="live-break">#${e(seq)}${logs.has(seq) ? " · " + e(logs.get(seq)) : ""}</div>`).join("") : "未引用日志，请核实原因"],
+      ["排查步骤", cause.steps.map(step => `<div>${e(step)}</div>`).join("")]])).join("") +
     (result.suggestions?.length ? suggestions(result.suggestions) : "");
 }
 
 function requestDetail(ctx) {
   const item = ctx.data, preview = item.preview || {}, mine = item.created_by === ctx.session.user.id;
   const write = item.purpose === "annotation" ? can(ctx, "datasets.write") : can(ctx, "training.write");
+  const applicable = item.purpose === "annotation" ? item.result?.samples?.length : changes(item).length;
   const actions = btn("刷新", "refresh") +
     (mine && item.status === "preview" && !item.expired ? btn("确认发送", "assistant-confirm", item.id, "primary") : "") +
     (mine && ["preview", "queued", "running", "succeeded"].includes(item.status) ? btn("取消", "assistant-cancel", item.id) : "") +
-    (mine && item.status === "succeeded" && write ? btn("采纳结果", "assistant-apply", item.id, "primary") : "");
+    (mine && item.status === "succeeded" && write && applicable ? btn("采纳结果", "assistant-apply", item.id, "primary") : "");
   const marks = [tag(PURPOSES[item.purpose] || item.purpose), badge(STATES[item.status] || item.status)];
   if (item.expired) marks.push(tag("预览已过期"));
   if (preview.image_count) marks.push(tag(`图像 ${preview.image_count} 张 · 序号 ${(preview.image_indices || []).join(", ")}`));
@@ -81,6 +102,7 @@ function requestDetail(ctx) {
   return `<div class="breadcrumb">${link("智能辅助", "/assistants")} / ${e(objectText(item))}</div>` + pageHeader(objectText(item), "", actions) +
     `<div class="live-detail-meta">${marks.join("")}</div>` +
     fieldsInfo([["对象", objectLink(item)], ["模型连接", e(preview.connection ? `${preview.connection.name} · ${preview.connection.model}` : item.connection_id)],
+      ...(preview.connection?.endpoint ? [["服务地址", e(preview.connection.endpoint)]] : []),
       ["创建时间", date(item.created_at)], ["确认时间", date(item.confirmed_at)],
       ...(usage.length ? [["Token 用量", e(usage.map(([key, value]) => `${key} ${value}`).join(" / "))]] : [])]) +
     (item.expired ? '<div class="notice">预览已过期，请从对应业务页面重新生成。</div>' : "") +
@@ -104,14 +126,22 @@ function policyDialog(ctx) {
       (connections.length ? checks("connection_ids", "允许的模型连接", connections.map(value => [value.id, `${value.name} · ${value.model}`]))
         : '<div class="notice">平台尚未配置可用的模型连接，请先在系统设置中新增连接。</div>') +
       checks("scopes", "允许外发的内容", SCOPES) +
+      select("训练助手默认模型", "agent_default_id", options([["", "自动选择首个已授权的文本连接"],
+        ...connections.filter(c => c.capabilities.includes("text")).map(c => [c.id, `${c.name} · ${c.model}`])], policy.agent_default_id || "")) +
+      `<label class="check-item"><input type="checkbox" name="allow_personal_agent" ${policy.allow_personal_agent ? "checked" : ""}/>允许成员为训练助手配置个人云端 API</label>` +
+      '<p class="muted">默认模型需在上方勾选对应连接。助手会直接发送脱敏后的本轮提问，两种方式都需授权「训练助手提问」。</p>' +
       `<div class="live-field-grid">${input("每日请求上限", "daily_requests", policy.daily_requests ?? 30, 'required type="number" min="1" max="1000"')}${input("单次样本数", "max_samples", policy.max_samples ?? 5, 'required type="number" min="1" max="20"')}${input("单次文字上限", "max_characters", policy.max_characters ?? 12000, 'required type="number" min="1000" max="30000"')}${input("输出上限 Token", "max_tokens", policy.max_tokens ?? 1024, 'required type="number" min="128" max="4096"')}</div>` };
 }
 
 function requestDialog(modal, ctx) {
   const purpose = modal.kind.split("-")[1], title = PURPOSES[purpose] || "智能辅助";
   const policy = ctx.assistantOptions?.policy || {}, item = modal.item || {};
-  const blocked = policy.enabled ? "" : "空间尚未启用智能辅助，请先完成智能辅助授权";
   const image = purpose === "annotation" && ctx.data.dataset?.task_type === "image_classification";
+  const required = purpose === "annotation" ? [image ? "image_samples" : "text_samples"]
+    : purpose === "logs" ? ["configuration", "logs"] : ["configuration"];
+  const missing = SCOPES.filter(([key]) => required.includes(key) && !policy.scopes?.includes(key));
+  const blocked = !policy.enabled ? "空间尚未启用智能辅助，请先完成智能辅助授权"
+    : missing.length ? "空间尚未授权外发" + missing.map(([, label]) => label).join("、") : "";
   const connections = blocked ? [] : connectionChoices(ctx, image ? "vision" : "text").filter(value => policy.connection_ids?.includes(value.id));
   if (!connections.length) return { title, submit: "生成预览", readOnly: true,
     fields: `<div class="notice">${e(blocked || (image ? "没有支持图像输入的模型连接" : "空间没有可用的模型连接"))}</div>` };
@@ -136,7 +166,7 @@ function applyDialog(item) {
     return { title: "采纳智能标注", submit: "确认采纳",
       fields: `<fieldset class="live-check-field"><legend>写入标注草稿</legend><div class="live-checks live-checks-stacked">${checks}</div></fieldset><div class="notice">采纳的样本转为标注草稿，需人工审核通过后才能发布。</div>` };
   }
-  const checks = (result.suggestions || []).map(value => `<label><input type="checkbox" name="fields" value="${e(value.field)}" checked/>${e(PARAMETERS[value.field] || value.field)} = ${e(value.value)}</label>`).join("");
+  const checks = changes(item).map(value => `<label><input type="checkbox" name="fields" value="${e(value.field)}" checked/>${e(PARAMETERS[value.field] || value.field)} · ${e(item.source?.job?.config?.[value.field] ?? "—")} → ${e(value.value)}</label>`).join("");
   return { title: "采纳参数建议", submit: "确认采纳", readOnly: !checks,
     fields: (checks ? `<fieldset class="live-check-field"><legend>写入新草稿</legend><div class="live-checks live-checks-stacked">${checks}</div></fieldset>` : '<div class="notice">本次结果没有可采纳的参数。</div>') +
       input("草稿名称", "name", "", 'maxlength="100" placeholder="留空按原名称生成"') + '<div class="notice">采纳后创建新的训练草稿，不修改原任务。</div>' };
@@ -155,6 +185,7 @@ export async function saveAssistant(api, modal, form, ctx) {
   if (modal.kind === "assistant-policy") {
     await api.request(`${base}/assistant-policy`, { method: "POST", body: { revision: ctx.assistantOptions?.policy?.revision || 0,
       enabled: form.has("enabled"), connection_ids: form.getAll("connection_ids"), scopes: form.getAll("scopes"),
+      agent_default_id: form.get("agent_default_id") || null, allow_personal_agent: form.has("allow_personal_agent"),
       daily_requests: count("daily_requests"), max_samples: count("max_samples"),
       max_characters: count("max_characters"), max_tokens: count("max_tokens") } });
     return {};

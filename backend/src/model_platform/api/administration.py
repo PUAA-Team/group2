@@ -49,7 +49,7 @@ def update_settings(payload: PlatformConfig, request: Request, actor: Actor, db:
 @router.get("/admin/model-connections")
 def connections(request: Request, actor: Actor, db: Db, page: Page = 1, page_size: PageSize = 20):
     require_admin(db, actor, "settings.manage")
-    rows, pagination = page_data(db, select(ModelConnection), page, page_size)
+    rows, pagination = page_data(db, select(ModelConnection).where(ModelConnection.personal_workspace_id.is_(None)), page, page_size)
     return response(request, [connection_view(db.get(ModelConnection, row["id"])) for row in rows], pagination=pagination)
 
 

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, String, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .database import Base
@@ -15,6 +15,8 @@ class PlatformSetting(Timestamp, Revision, Base):
 
 class ModelConnection(Timestamp, Revision, Base):
     __tablename__ = "model_connections"
+    __table_args__ = (Index("uq_personal_agent", "personal_workspace_id", "created_by", unique=True),)
+    personal_workspace_id: Mapped[str | None] = mapped_column(String(40))
     id: Mapped[str] = mapped_column(String(40), primary_key=True)
     name: Mapped[str] = mapped_column(String(100))
     endpoint: Mapped[str] = mapped_column(String(1000))

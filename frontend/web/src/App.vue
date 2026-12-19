@@ -7,6 +7,7 @@ import AuthView from "@/components/AuthView.vue";
 import ModalHost from "@/components/ModalHost.vue";
 import ToastHost from "@/components/ToastHost.vue";
 import WorkspaceContent from "@/views/WorkspaceContent.vue";
+import TrainingAgent from "@/components/TrainingAgent.vue";
 
 const hasCustomBreadcrumb = ref(false);
 const title = computed(() => pageTitle(ctx.path || "/home"));
@@ -33,6 +34,8 @@ onMounted(() => {
   <AuthView v-if="!ctx.session" />
   <AppShell v-else :title="title" :has-custom-breadcrumb="hasCustomBreadcrumb">
     <WorkspaceContent @breadcrumb="hasCustomBreadcrumb = $event" />
+    <TrainingAgent v-if="ctx.session && ctx.workspace && ctx.access.actions.includes('assistants.use')"
+      :key="[ctx.session.user.id, ctx.workspace.id, ...ctx.access.actions.slice().sort()].join(':')" />
   </AppShell>
   <ModalHost />
   <ToastHost />
