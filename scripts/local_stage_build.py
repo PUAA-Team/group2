@@ -1,4 +1,4 @@
-"""Build two local images from tracked snapshots without switching branches."""
+"""Build the historical and current images without switching branches."""
 import os
 from pathlib import Path
 import subprocess
@@ -7,8 +7,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCKER = ["docker", "--context", "desktop-linux" if os.name == "nt" else "default"]
-VERSIONS = ("a678db8bd5c77f8416a7b034b651e90dccf42cd4",
-            "79978d00a8c907631ecb00af36326bdc7433427e")
+VERSIONS = ("a678db8bd5c77f8416a7b034b651e90dccf42cd4", "HEAD")
 
 
 def build(rev):

@@ -7,6 +7,7 @@ import { renderHome, renderPending, renderSpace } from "@live/pages/overview.js"
 import { isComputePage, renderCompute } from "@live/compute.js";
 import { isWorkflowPage, renderWorkflow } from "@live/workflows.js";
 import { renderDatasetImport } from "@live/dataset-import.js";
+import { renderHfImport } from "@live/hf-import.js";
 import { isManagementPage, renderManagement } from "@live/administration.js";
 import { isDataPage, renderDataWorkflow } from "@live/data-workflows.js";
 import { isAssistantPage, renderAssistant } from "@live/assistant.js";
@@ -26,7 +27,7 @@ const pageHtml = computed(() => {
   if (isManagementPage(ctx.path)) return renderManagement(ctx);
   if (ctx.path === "/home") return renderHome(ctx);
   if (ctx.path === "/space") return renderSpace(ctx);
-  if (ctx.path === "/datasets/new") return renderDatasetImport(ctx);
+  if (ctx.path === "/datasets/new") return ctx.params.get("source") === "hf" ? renderHfImport(ctx) : renderDatasetImport(ctx);
   if (isDataPage(ctx.path)) return renderDataWorkflow(ctx);
   if (ctx.path === "/admin/users") return renderUsers(ctx);
   if (isComputePage(ctx.path)) return renderCompute(ctx);

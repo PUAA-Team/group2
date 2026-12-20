@@ -4,20 +4,22 @@ from pathlib import Path
 import secrets
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from time import monotonic
 
 import httpx
 import pytest
 import sqlalchemy as sa
+from alembic.script import ScriptDirectory
 
 from conftest import PASSWORD
+from model_platform.cli import alembic_config
 from model_platform.database import make_engine
 from test_database_migrations import seed_history
 from test_pg_backup_drill import SERVER, snapshot
 
-OLD, NEW = "a678db8", "79978d0"
-HEAD = {OLD: "0016_password_reset", NEW: "0017_workspace_governance"}
+OLD = "a678db8"
 COMPOSE = """
 x-app: &app
   image: local/mt-stage:${STAGE_REV:?}
@@ -79,6 +81,13 @@ def test_release_rollback(tmp_path, monkeypatch):
 
 
 def drill(root, monkeypatch):
+    new = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=SERVER, text=True,
+    ).strip()[:7]
+    expected_schema = {
+        OLD: "0016_password_reset",
+        new: ScriptDirectory.from_config(alembic_config(None)).get_current_head(),
+    }
     for key in list(os.environ):
         if key.startswith(("MT_", "COMPOSE_", "DOCKER_", "PG")):
             monkeypatch.delenv(key)
@@ -93,6 +102,7 @@ def drill(root, monkeypatch):
     monkeypatch.setenv("POSTGRES_PASSWORD", secrets.token_hex(24))
     monkeypatch.setenv("MT_DATABASE_PASSWORD", password)
     monkeypatch.setenv("STAGE_REV", OLD)
+    monkeypatch.setenv("MODEL_PLATFORM_PYTHON", Path(sys.executable).as_posix())
     deploy = root / "current/deploy/server"
     deploy.mkdir(parents=True)
     storage = root / "runtime/app/storage"
@@ -124,14 +134,14 @@ def drill(root, monkeypatch):
         addr = compose("port", "gateway", "8080")
         with httpx.Client(base_url="http://" + addr, trust_env=False, timeout=10) as client:
             assert client.get("/healthz").status_code == 200
-            assert client.get("/readyz").json()["data"]["schema"] == HEAD[rev]
+            assert client.get("/readyz").json()["data"]["schema"] == expected_schema[rev]
             page = client.get("/")
             assert page.status_code == 200 and "<html" in page.text.lower()
             assert client.post("/api/v1/auth/login", json={
                 "account": "owner", "password": PASSWORD}).status_code == 200
             job = client.get("/api/v1/workspaces/w/jobs/j")
             assert job.status_code == 200 and job.json()["data"]["config"]["epochs"] == 2
-        print(rev, HEAD[rev], "gateway, health, login, job, operations OK")
+        print(rev, expected_schema[rev], "gateway, health, login, job, operations OK")
         return page.content
 
     def structure():
@@ -159,11 +169,13 @@ def drill(root, monkeypatch):
         files = {p.relative_to(storage): p.read_bytes() for p in storage.rglob("*") if p.is_file()}
         script("backup.sh")
         backup, = (root / "backups").iterdir()
-        monkeypatch.setenv("STAGE_REV", NEW)
+        monkeypatch.setenv("STAGE_REV", new)
         compose("run", "--rm", "migrate")
-        assert "workspace_budgets" in structure()
+        migrated = structure()
+        assert "workspace_budgets" in migrated
+        assert {"preempted_by", "gpu_count", "mock"} <= set(migrated["jobs"])
         start("api", "operations", "gateway")
-        assert smoke(NEW) != original
+        assert smoke(new) != original
         with engine.begin() as conn:
             conn.exec_driver_sql("UPDATE workspaces SET name='post-upgrade'")
         sample.write_bytes(b"post-upgrade")
@@ -172,7 +184,7 @@ def drill(root, monkeypatch):
         compose("stop", "gateway", "operations", "api")
         engine.dispose()
         compose("exec", "-T", "db", "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1",
-                "-c", "ALTER DATABASE model_platform RENAME TO retained_0017")
+                "-c", "ALTER DATABASE model_platform RENAME TO retained_current")
         monkeypatch.setenv("STAGE_REV", OLD)
         script("restore.sh", "--backup-dir", backup.relative_to(root).as_posix(), "--yes")
         assert structure() == schema

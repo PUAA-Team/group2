@@ -6,6 +6,8 @@
 # 旧格式备份（无 tables.txt）只能加 --skip-verify 恢复，不做行数校验。
 set -euo pipefail
 
+source "$(dirname -- "${BASH_SOURCE[0]}")/runtime-storage.sh"
+
 APP_DATABASE="model_platform"
 APP_USER="postgres"
 
@@ -114,13 +116,11 @@ main() {
     [ -f "$backup_dir/tables.txt" ] || die "备份目录里没有 tables.txt（旧格式备份请加 --skip-verify）"
   fi
   ROOT="$root"
-  local app_runtime="$ROOT/runtime/app"
-  if [ ! -d "$app_runtime" ] && [ -d "$ROOT/runtime/storage" ]; then
-    app_runtime="$ROOT/runtime"
-  fi
   DEPLOY_DIR="${ROOT}/current/deploy/server"
   [ -f "${DEPLOY_DIR}/compose.yaml" ] || die "找不到 ${DEPLOY_DIR}/compose.yaml，请确认 --root"
   [ -f "${DEPLOY_DIR}/.env" ] || die "找不到 ${DEPLOY_DIR}/.env"
+  local app_runtime
+  app_runtime="$(resolve_app_runtime "$ROOT")" || return 1
 
   # 先校验 dump 摘要，损坏的备份不等停服务才发现。
   expected_sha="$(grep -oE '"dump_sha256": "[0-9a-f]{64}"' "$backup_dir/backup.json" | grep -oE '[0-9a-f]{64}')"

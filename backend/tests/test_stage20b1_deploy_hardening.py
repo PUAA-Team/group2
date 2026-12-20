@@ -5,11 +5,13 @@
 restore.sh 校验函数、systemd 备份定时任务、旧 IP 清理。
 """
 import importlib.util
+import json
 import os
 import re
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -281,6 +283,31 @@ def test_restore_manifest_sha_extraction(tmp_path):
         f"| grep -oE '[0-9a-f]{{64}}'"
     )
     assert run_bash(script).stdout.strip() == sha
+
+
+def test_runtime_storage_uses_compose_bind_mount_and_legacy_fallback(tmp_path):
+    mount = tmp_path / "custom application dir"
+    mount.mkdir()
+    legacy = tmp_path / "runtime/storage"
+    legacy.mkdir(parents=True)
+    config = tmp_path / "compose.json"
+    scripts = (
+        "set -euo pipefail; source ./runtime-storage.sh; "
+        f"export MODEL_PLATFORM_PYTHON={shell_path(Path(sys.executable))}; "
+        f"compose() {{ test \"$*\" = 'config --format json' && cat {shell_path(config)}; }}; "
+        f"selected=$(resolve_app_runtime {shell_path(tmp_path)}); "
+    )
+    for volumes, expected in (
+        ([{"type": "bind", "source": mount.as_posix(), "target": "/runtime"}], mount),
+        ([], legacy.parent),
+    ):
+        config.write_text(json.dumps({"services": {"api": {"volumes": volumes}}}), encoding="utf-8")
+        result = run_bash(scripts + f'test "$selected" -ef {shell_path(expected)}')
+        assert result.returncode == 0, result.stderr
+    config.write_text(json.dumps({"services": {"api": {"volumes": [
+        {"type": "volume", "source": "data", "target": "/runtime"},
+    ]}}}), encoding="utf-8")
+    assert run_bash(scripts).returncode != 0
 
 
 def test_no_old_ip_in_live_deploy_files():

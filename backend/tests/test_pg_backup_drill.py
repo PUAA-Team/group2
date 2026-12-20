@@ -6,6 +6,7 @@ from pathlib import Path
 import secrets
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 import pytest
@@ -38,6 +39,10 @@ services:
     image: postgres:17-bookworm
     entrypoint: ["sleep", "infinity"]
     stop_grace_period: 1s
+    volumes:
+      - type: bind
+        source: ${DRILL_APP_RUNTIME:?}
+        target: /runtime
   operations: *observer
 """
 
@@ -71,6 +76,13 @@ def test_pg_backup_restore(drill_root, monkeypatch):
     bash = git.parents[1] / "bin/bash.exe" if os.name == "nt" else "bash"
     deploy = drill_root / "current/deploy/server"
     deploy.mkdir(parents=True)
+    runtime = drill_root / "custom runtime" / "app"
+    runtime.mkdir(parents=True)
+    legacy = drill_root / "runtime/app/storage"
+    legacy.mkdir(parents=True)
+    (legacy / "do-not-touch.txt").write_text("legacy", encoding="utf-8")
+    monkeypatch.setenv("DRILL_APP_RUNTIME", runtime.as_posix())
+    monkeypatch.setenv("MODEL_PLATFORM_PYTHON", Path(sys.executable).as_posix())
     (deploy / ".env").touch()
     (deploy / "compose.yaml").write_text(COMPOSE, encoding="utf-8")
 
@@ -85,7 +97,7 @@ def test_pg_backup_restore(drill_root, monkeypatch):
 
     def app_settings():
         port = compose("port", "db", "5432").split(":")[-1]
-        return Settings(runtime_dir=drill_root / "runtime/app", database_url=(
+        return Settings(runtime_dir=runtime, database_url=(
             f"postgresql+psycopg://model_platform:{password}@127.0.0.1:{port}/model_platform"))
 
     try:
@@ -131,6 +143,7 @@ def test_pg_backup_restore(drill_root, monkeypatch):
         assert snapshot(engine) == before
         assert {p.relative_to(storage).as_posix(): p.read_bytes()
                 for p in storage.rglob("*") if p.is_file()} == files
+        assert (legacy / "do-not-touch.txt").read_text(encoding="utf-8") == "legacy"
         assert set(compose("ps", "--services", "--status", "running").split()) == {"api", "db", "operations"}
         app = create_app(settings)
         try:

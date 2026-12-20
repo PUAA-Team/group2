@@ -45,7 +45,7 @@ jobs:
           python -m pip install -r backend/requirements.lock.txt
           python -m pip check
 
-      - name: Build the two historical application images locally
+      - name: Build the historical and checked-out application images locally
         if: matrix.suite == 'rollback'
         run: python -B scripts/local_stage_build.py
 
@@ -86,7 +86,7 @@ jobs:
               if suite == "migration":
                   print("\n普通模式允许 0017 的 12 个已知索引差异，实际警告见测试日志。", file=out)
               if suite == "rollback":
-                  print("\n固定历史版本演练：a678db8 / 0016 → 79978d0 / 0017 → a678db8 / 0016。", file=out)
+                  print("\n联合回滚：a678db8 / 0016 → 当前提交 / 当前迁移 head → 还原 a678db8 / 0016 的备份。", file=out)
               if not cases or passed != len(cases):
                   raise SystemExit(1)
           PY

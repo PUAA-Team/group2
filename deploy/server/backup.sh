@@ -8,6 +8,8 @@
 # -U postgres -d model_platform（容器内本地连接为 trust 认证）。
 set -euo pipefail
 
+source "$(dirname -- "${BASH_SOURCE[0]}")/runtime-storage.sh"
+
 APP_DATABASE="model_platform"
 APP_USER="postgres"
 
@@ -54,7 +56,7 @@ write_manifest() {
 }
 
 main() {
-  local root="/srv/model-platform"
+  local root="/srv/model-platform" app_runtime
   while [ $# -gt 0 ]; do
     case "$1" in
       --root) root="${2:-}"; shift 2 ;;
@@ -65,13 +67,11 @@ main() {
     esac
   done
   ROOT="$root"
-  # Compose 将 runtime/app 挂载到 /runtime；兼容旧版平铺目录。
-  app_runtime="$ROOT/runtime/app"
-  if [ ! -d "$app_runtime" ]; then app_runtime="$ROOT/runtime"; fi
   DEPLOY_DIR="${ROOT}/current/deploy/server"
   BACKUP_DIR="${ROOT}/backups/$(date -u +%Y%m%dT%H%M%SZ)"
   [ -f "${DEPLOY_DIR}/compose.yaml" ] || { echo "找不到 ${DEPLOY_DIR}/compose.yaml" >&2; return 1; }
   [ -f "${DEPLOY_DIR}/.env" ] || { echo "找不到 ${DEPLOY_DIR}/.env" >&2; return 1; }
+  app_runtime="$(resolve_app_runtime "$ROOT")" || return 1
 
   mkdir -p "${BACKUP_DIR}"
   compose exec -T db pg_dump -U "${APP_USER}" -Fc -d "${APP_DATABASE}" \
