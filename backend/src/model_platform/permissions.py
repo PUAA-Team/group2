@@ -5,7 +5,7 @@ from .models import Membership, UserGroup, Workspace
 
 ACTIONS = frozenset({
     "users.manage", "groups.manage", "workspaces.create", "members.manage",
-    "models.read", "models.write", "datasets.read", "datasets.write", "audit.read",
+    "models.read", "models.write", "models.download", "datasets.read", "datasets.write", "audit.read",
     "resources.read", "resources.manage",
     "training.read", "training.write", "services.read", "services.write", "services.invoke",
     "settings.manage", "assistants.use",

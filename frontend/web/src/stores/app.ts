@@ -4,7 +4,7 @@ import type { AccessPolicy, ModalState, SessionData, SetupState, UiPreferences, 
 import { loadPreferences, savePreferences } from "@live/preferences.js";
 import { installStatusTooltip } from "@live/ui/status-tooltip.js";
 import { isComputePage, loadCompute } from "@live/compute.js";
-import { isWorkflowPage, loadWorkflow } from "@live/workflows.js";
+import { clearInactiveServiceData, refreshPendingCall, isWorkflowPage, loadWorkflow } from "@live/workflows.js";
 import { isManagementPage, loadManagement } from "@live/administration.js";
 import { isDataPage, loadDataWorkflow } from "@live/data-workflows.js";
 import { isAssistantPage, loadAssistant } from "@live/assistant.js";
@@ -219,6 +219,7 @@ export async function load() {
       workspaces.find(space => space.id === (current.params.get("workspace") || ctx.ui.workspaceId)) ||
       workspaces[0] ||
       null;
+    clearInactiveServiceData(ctx);
     ctx.ui.workspaceId = ctx.workspace?.id || "";
     persist();
 
@@ -311,7 +312,7 @@ export async function load() {
       if (ctx.assetId) {
         const [item, versions] = await Promise.all([
           api.request(`${base}/${ctx.kind}/${ctx.assetId}`, { signal }),
-          api.request(`${base}/${ctx.kind}/${ctx.assetId}/versions?page=${ctx.page}&page_size=20`, { signal }),
+          api.request(`${base}/${ctx.kind}/${ctx.assetId}/versions?${query}`, { signal }),
         ]);
         data = { item: item.data, versions };
       } else {
@@ -424,12 +425,8 @@ export function bootstrapApp() {
         await load();
         return;
       }
-      if (ctx.pendingCall) {
-        const pending = ctx.pendingCall;
-        const call = (await api.request(`/workspaces/${pending.workspaceId}/calls/${pending.id}`)).data;
-        ctx.callResult = call.status === "pending" ? { ...call, result: { 状态: "等待推理" } } : call;
-        if (call.status !== "pending") ctx.pendingCall = null;
-      }
+      await refreshPendingCall(api, ctx);
+      if (epoch !== ctx.epoch || ctx.ui.modal) return;
       const data = isAssistantPage(ctx.path)
         ? await loadAssistant(api, ctx)
         : isDataPage(ctx.path)

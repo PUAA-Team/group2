@@ -1,7 +1,11 @@
+import { weightUpload } from "./pages/assets.js?v=stage20a-2";
+import { updateVersionChoice } from "./version-comparison.js?v=stage20a-2";
+import { selectEvaluation, selectedEvaluations } from "./results.js?v=stage20a-2";
 import { errorMessage } from "./api.js?v=stage20a-2";
 import { QUOTAS, options } from "./components.js?v=stage20a-2";
 import { addExamples, CSV_TEMPLATE, JSONL_TEMPLATE } from "./examples.js?v=stage20a-2";
 import { computeAction, saveCompute } from "./compute.js?v=stage20a-2";
+import { versionAction, finderInput } from "./version-finder.js?v=stage20a-2";
 import { workflowAction, saveWorkflow, workflowModelChanged, workflowOutputModeChanged } from "./workflows.js?v=stage20a-2";
 import { pageAction, pageChanged, syncImport } from "./page-events.js?v=stage20a-2";
 import { captureDraft, ensureDraft, persistTraining } from "./training-wizard.js?v=stage20a-2";
@@ -42,6 +46,7 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
   // 点击动作分发表：先按顺序试各功能模块的动作处理器，命中即停；
   // 再查单动作路由表。新增动作只需在表里加一行，不改分发逻辑。
   const clickPipeline = [
+    versionAction,
     deps => pageAction(deps.action, deps.ctx, deps.api, deps.render),
     deps => projectAction(deps.action, { ctx: deps.ctx, openModal: deps.openModal }),
     deps => keyAction(deps.action, deps.id, { ctx: deps.ctx, openModal: deps.openModal, toast: deps.toast }),
@@ -104,6 +109,18 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
   });
 
   document.addEventListener("change", event => {
+    if (event.target.matches("[data-version-choice]") && ctx.ui.modal?.kind === "version-compare") {
+      updateVersionChoice(event.target, ctx, render); return;
+    }
+    if (event.target.form?.dataset.form === "evaluation-compare" && event.target.name === "ids") {
+      const message = selectEvaluation(ctx, event.target.value, event.target.checked);
+      if (message) { event.target.checked = false; toast(message); }
+      else {
+        render();
+        document.querySelector(`[data-form="evaluation-compare"] [value="${CSS.escape(event.target.value)}"]`)?.focus({ preventScroll: true });
+      }
+      return;
+    }
     captureAnnotation(event.target, ctx);
     if (event.target.matches("[data-processing-kind],[data-processing-version]")) syncProcessing(event.target.form, ctx);
     pageChanged(event.target, ctx, render);
@@ -127,7 +144,16 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
     }
   });
 
-  document.addEventListener("input", event => captureAnnotation(event.target, ctx));
+  document.addEventListener("input", event => {
+    if (event.target.matches(".version-finder input")) finderInput(event.target);
+    else captureAnnotation(event.target, ctx);
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.isComposing && event.target.matches?.(".version-finder input")) {
+      event.preventDefault();
+      event.target.closest(".version-finder").querySelector('[data-action="find-version"]').click();
+    }
+  });
 
   document.addEventListener("submit", async event => {
     const form = event.target.closest("[data-form]");
@@ -138,9 +164,13 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
     if (type === "search") { changedQuery({ q: data.get("q"), page: 1 }); return; }
     if (type === "logs-search") { changedQuery({ log_q: data.get("log_q") }); return; }
     if (type === "evaluation-compare") {
-      const ids = data.getAll("ids");
+      const selected = selectedEvaluations(ctx);
+      const ids = selected.map(item => item.id);
       if (ids.length < 2 || ids.length > 6) { toast("请选择2～6个已完成评估"); return; }
       const query = new URLSearchParams(); ids.forEach(id => query.append("ids", id));
+      const versions = ctx.params.getAll("model_version_id");
+      const baseline = versions.length === 2 && selected.find(item => item.model_version_id === versions[0]);
+      if (baseline) query.set("baseline", baseline.id);
       navigate(`/evaluation/compare?${query}`); return;
     }
     if (type === "training-wizard") {
@@ -197,8 +227,23 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
           destination = `/${model ? "models" : "datasets"}/${result.data.id}`; break;
         }
         case "asset-edit": await api.request(`${base}/${kind}/${modal.item.id}`, { method: "PATCH", revision: modal.item.revision, body: { name: data.get("name"), description: data.get("description") } }); break;
-        case "model-version": await api.request(`${base}/models/${modal.item.id}/versions`, { method: "POST", body: { version: data.get("version"), source_ref: data.get("source_ref") } }); break;
-        case "model-upload": { const file = new FormData(); file.append("version", data.get("version")); file.append("file", data.get("file")); await api.request(`${base}/models/${modal.item.id}/versions/upload`, { method: "POST", body: file }); break; }
+        case "model-version": {
+          const created = await api.request(`${base}/models/${modal.item.id}/versions`, { method: "POST", body: { version: data.get("version"), source_ref: data.get("source_ref") } });
+          if (ctx.q || ctx.data.versions?.pagination?.total >= 20) destination = ctx.path + "?q=" + encodeURIComponent(created.data.id);
+          break;
+        }
+        case "model-upload": {
+          const file = weightUpload(data, ctx.data.versions?.data);
+          const created = await api.request(`${base}/models/${modal.item.id}/versions/upload`, { method: "POST", body: file });
+          // 版本列表按登记时间升序排列，跳到新增版本所在页。
+          const pagination = ctx.data.versions?.pagination;
+          if (ctx.q) destination = ctx.path + "?q=" + encodeURIComponent(created.data.id);
+          else if (pagination) {
+            const last = Math.ceil((pagination.total + 1) / pagination.page_size);
+            if (last > 1 && last !== ctx.page) destination = `${ctx.path}?page=${last}`;
+          }
+          break;
+        }
         case "dataset-version": { const file = new FormData(); file.append("file", data.get("file")); await api.request(`${base}/datasets/${modal.item.id}/versions`, { method: "POST", body: file }); break; }
         case "member": {
           const quota = Object.fromEntries(QUOTAS.filter(([k]) => String(data.get(`quota_${k}`) || "").trim() !== "").map(([k]) => [k, Number(data.get(`quota_${k}`))]));

@@ -11,7 +11,7 @@ import { renderHome, renderPending, renderSpace } from "./pages/overview.js?v=st
 import { installEvents } from "./events.js?v=stage20a-2";
 import { cloneModalItem } from "./modal-clone.js?v=stage20a-2";
 import { isComputePage, loadCompute, renderCompute } from "./compute.js?v=stage20a-2";
-import { isWorkflowPage, loadWorkflow, renderWorkflow } from "./workflows.js?v=stage20a-2";
+import { clearInactiveServiceData, refreshPendingCall, isWorkflowPage, loadWorkflow, renderWorkflow, workflowNavPath } from "./workflows.js?v=stage20a-2";
 import { renderDatasetImport } from "./dataset-import.js?v=stage20a-2";
 import { isManagementPage, loadManagement, renderManagement } from "./administration.js?v=stage20a-2";
 import { isDataPage, loadDataWorkflow, renderDataWorkflow } from "./data-workflows.js?v=stage20a-2";
@@ -60,7 +60,7 @@ function render() {
   else if (ctx.kind) content = ctx.assetId ? renderAssetDetail(ctx.kind, ctx) : renderAssets(ctx.kind, ctx);
   else content = renderPending(ctx.path);
   const workspaceControl = `<select class="select live-workspace-select" data-workspace-select aria-label="当前工作空间">${options(ctx.workspaces.length ? ctx.workspaces.map(space => [space.id, space.name]) : [["", "暂无工作空间"]], ctx.ui.workspaceId)}</select>`;
-  const html = shell(ctx.path || "/home", content, pageTitle(ctx.path || "/home"), { name: ctx.session.user.display_name, role: ctx.session.user.is_admin ? "管理员" : "成员" },
+  const html = shell(workflowNavPath(ctx), content, pageTitle(workflowNavPath(ctx)), { name: ctx.session.user.display_name, role: ctx.session.user.is_admin ? "管理员" : "成员" },
     { ...ctx.ui, platformName: ctx.platform?.platform_name, environmentLabel: ["localhost", "127.0.0.1", "::1", "[::1]"].includes(location.hostname) ? "本机环境" : "服务器环境", workspaceControl });
   root.innerHTML = (ctx.ui.modal ? html.replace('id="shell"', 'id="shell" inert') : html) + renderDialog(ctx.ui.modal, ctx);
   const nav = root.querySelector(".sidebar-nav");
@@ -104,6 +104,7 @@ async function load() {
     if (epoch !== ctx.epoch) return;
     ctx.workspaces = workspaces; ctx.templates = templates.data; ctx.platform = platform.data;
     ctx.workspace = workspaces.find(space => space.id === (current.params.get("workspace") || ctx.ui.workspaceId)) || workspaces[0] || null;
+    clearInactiveServiceData(ctx);
     ctx.ui.workspaceId = ctx.workspace?.id || ""; persist();
     ctx.access = ctx.workspace ? (await api.request(`/workspaces/${ctx.workspace.id}/access`, { signal })).data : { ...session.access, role: "member" };
     if (epoch !== ctx.epoch) return;
@@ -137,7 +138,7 @@ async function load() {
       data = await api.request(`/admin/${ctx.tab === "groups" ? "groups" : "users"}?${query}&${filters}`, { signal });
     } else if (!ctx.forbidden && ctx.workspace && ctx.kind) {
       if (ctx.assetId) {
-        const [item, versions] = await Promise.all([api.request(`${base}/${ctx.kind}/${ctx.assetId}`, { signal }), api.request(`${base}/${ctx.kind}/${ctx.assetId}/versions?page=${ctx.page}&page_size=20`, { signal })]);
+        const [item, versions] = await Promise.all([api.request(`${base}/${ctx.kind}/${ctx.assetId}`, { signal }), api.request(`${base}/${ctx.kind}/${ctx.assetId}/versions?${query}`, { signal })]);
         data = { item: item.data, versions };
       } else {
         const catalog = !ctx.path.startsWith("/admin/");
@@ -203,12 +204,8 @@ setInterval(async () => {
     const session = (await api.request("/auth/session")).data;
     if (epoch !== ctx.epoch || ctx.ui.modal) return;
     if (session.user.id !== ctx.session?.user.id || JSON.stringify(session.access) !== JSON.stringify(ctx.session.access)) { await load(); return; }
-    if (ctx.pendingCall) {
-      const pending = ctx.pendingCall;
-      const call = (await api.request(`/workspaces/${pending.workspaceId}/calls/${pending.id}`)).data;
-      ctx.callResult = call.status === "pending" ? { ...call, result: { 状态: "等待推理" } } : call;
-      if (call.status !== "pending") ctx.pendingCall = null;
-    }
+    await refreshPendingCall(api, ctx);
+    if (epoch !== ctx.epoch || ctx.ui.modal) return;
     const data = isAssistantPage(ctx.path) ? await loadAssistant(api, ctx) : isDataPage(ctx.path) ? await loadDataWorkflow(api, ctx) : isComputePage(ctx.path) ? await loadCompute(api, ctx) : await loadWorkflow(api, ctx);
     const access = ctx.workspace ? (await api.request(`/workspaces/${ctx.workspace.id}/access`)).data : ctx.access;
     if (epoch === ctx.epoch && !ctx.ui.modal && !["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) { ctx.data = data; ctx.access = access; ctx.error = ""; render(); }

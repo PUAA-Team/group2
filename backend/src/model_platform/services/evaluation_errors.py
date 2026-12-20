@@ -1,8 +1,11 @@
+from collections import Counter
+
 from ..errors import Problem
 from ..models import Dataset, DatasetVersion
 from ..permissions import workspace_access
 from .data_samples import read_source
 from .jobs import get_job
+from .reports import classification_metrics
 
 
 def evaluation_source(db, job):
@@ -38,7 +41,21 @@ def validate_errors(db, settings, job, result):
         raise Problem(422, "INVALID_ERRORS", "错误样本总数无效")
 
 
-def error_samples(db, settings, actor, workspace_id, job_id, page, page_size):
+def _error_pairs(result, errors):
+    reported = Counter((row["actual"], row["predicted"]) for row in errors)
+    labels, matrix = result.get("labels"), result.get("confusion_matrix")
+    totals = reported
+    if classification_metrics(labels, matrix) and len(set(labels)) == len(labels):
+        pairs = Counter({(labels[i], labels[j]): count for i, row in enumerate(matrix)
+                         for j, count in enumerate(row) if i != j and count})
+        if pairs.total() == result.get("error_sample_count") and reported <= pairs:
+            totals = pairs
+    full = totals.total() == result.get("error_sample_count")
+    return [{"actual": a, "predicted": b, "total": count if full else None, "reported": reported[a, b]}
+            for (a, b), count in totals.most_common()]
+
+
+def error_samples(db, settings, actor, workspace_id, job_id, page, page_size, actual="", predicted=""):
     job = get_job(db, actor, workspace_id, job_id)
     workspace_access(db, actor, workspace_id, "datasets.read")
     if job.kind != "evaluate" or job.status != "succeeded":
@@ -48,8 +65,11 @@ def error_samples(db, settings, actor, workspace_id, job_id, page, page_size):
         return {"supported": False, "job_id": job.id, "samples": []}
     dataset, version = evaluation_source(db, job)
     rows, _ = read_source(settings, dataset, version)
-    selected = errors[(page - 1) * page_size:page * page_size]
+    filtered = [item for item in errors if (not actual or item["actual"] == actual)
+                and (not predicted or item["predicted"] == predicted)]
+    selected = filtered[(page - 1) * page_size:page * page_size]
     return {"supported": True, "job_id": job.id, "version_id": version.id, "task_type": dataset.task_type,
             "dataset_id": dataset.id, "error_sample_count": job.result.get("error_sample_count"),
-            "reported_count": len(errors), "truncated": bool(job.result.get("errors_truncated")),
+            "reported_count": len(errors), "truncated": len(errors) < job.result.get("error_sample_count", len(errors)),
+            "filtered_count": len(filtered), "pair_counts": _error_pairs(job.result, errors),
             "samples": [{**item, "source": rows[item["index"]]} for item in selected]}

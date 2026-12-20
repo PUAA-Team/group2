@@ -1,0 +1,132 @@
+{
+  "task_type": "text_classification",
+  "dataset": {
+    "id": "dat_14461035e38341f8bace7688e85911da",
+    "name": "独立评估集",
+    "version_id": "dvr_44a4610068fa450385d6347749e98b91",
+    "number": 1,
+    "sha256": "d6a71c1dc16e9045c406f960c1c9d8e69f87ce62bce10a8a48fd1e113a51d8a8"
+  },
+  "config": {
+    "epochs": 5,
+    "batch_size": 8,
+    "learning_rate": 0.01,
+    "validation_ratio": 0.2,
+    "seed": 42,
+    "max_length": 128,
+    "lora_rank": 4,
+    "inference": null
+  },
+  "items": [
+    {
+      "id": "job_207cb228e62941f0b3de6f49eb208ecc",
+      "name": "独立评估 · 文本分类",
+      "model_id": "mdl_2a68839da619444cbc15a52c705de8ff",
+      "model_name": "文本线性分类器",
+      "model_version_id": "mvr_0d32955b7aa54297a60fff29803e709e",
+      "model_version": "run-dbc940ef2750",
+      "created_at": "2026-12-17T09:18:56.820271+00:00",
+      "metrics": {
+        "accuracy": 0.5,
+        "macro_f1": 0.3333333333333333,
+        "samples": 4,
+        "error_sample_count": 2
+      },
+      "version_created_at": "2026-12-17T09:18:55.327098+00:00",
+      "labels": [
+        "正向",
+        "负向"
+      ],
+      "confusion_matrix": [
+        [
+          2,
+          0
+        ],
+        [
+          2,
+          0
+        ]
+      ],
+      "errors_available": true,
+      "deltas": {
+        "accuracy": 0,
+        "macro_f1": 0,
+        "error_sample_count": 0
+      }
+    },
+    {
+      "id": "job_0d44626585674cb9903e7d6e00055b7d",
+      "name": "重导入权重 · 复验",
+      "model_id": "mdl_2a68839da619444cbc15a52c705de8ff",
+      "model_name": "文本线性分类器",
+      "model_version_id": "mvr_324a5acb6aa1423dbba81ec956f9feb9",
+      "model_version": "复验版本",
+      "created_at": "2026-12-17T09:20:48.486825+00:00",
+      "metrics": {
+        "accuracy": 0.5,
+        "macro_f1": 0.3333333333333333,
+        "samples": 4,
+        "error_sample_count": 2
+      },
+      "version_created_at": "2026-12-17T09:19:10.382575+00:00",
+      "labels": [
+        "正向",
+        "负向"
+      ],
+      "confusion_matrix": [
+        [
+          2,
+          0
+        ],
+        [
+          2,
+          0
+        ]
+      ],
+      "errors_available": true,
+      "deltas": {
+        "accuracy": 0,
+        "macro_f1": 0,
+        "error_sample_count": 0
+      }
+    },
+    {
+      "id": "job_c4295408e7d14e50b25b757ff3c39951",
+      "name": "8 轮模型 · 独立评估",
+      "model_id": "mdl_2a68839da619444cbc15a52c705de8ff",
+      "model_name": "文本线性分类器",
+      "model_version_id": "mvr_5ed367f70d9446c2bf31a2d81649c1b6",
+      "model_version": "run-3e0301dcf9f2",
+      "created_at": "2026-12-17T10:27:53.655942+00:00",
+      "metrics": {
+        "accuracy": 0.75,
+        "macro_f1": 0.7333333333333334,
+        "samples": 4,
+        "error_sample_count": 1
+      },
+      "version_created_at": "2026-12-17T10:27:52.217468+00:00",
+      "labels": [
+        "正向",
+        "负向"
+      ],
+      "confusion_matrix": [
+        [
+          2,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "errors_available": true,
+      "deltas": {
+        "accuracy": 25,
+        "macro_f1": 0.4,
+        "error_sample_count": -1
+      }
+    }
+  ],
+  "baseline_id": "job_207cb228e62941f0b3de6f49eb208ecc",
+  "accuracy_delta_unit": "percentage_points"
+}

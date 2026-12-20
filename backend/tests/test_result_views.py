@@ -40,11 +40,17 @@ def fixtures(app, admin, workspace):
 
 def test_compare_fixed_data_missing_metrics_and_zero(app, admin, workspace):
     base, jobs, _ = fixtures(app, admin, workspace)
+    with app.state.sessions() as db:
+        job = db.get(Job, jobs[0])
+        job.result = {**job.result, 'error_sample_count': 0, 'error_samples': []}
+        db.commit()
     result = admin.get(base + '/evaluation-comparison', params=[('ids', value) for value in jobs])
     assert result.status_code == 200, result.text
     items = result.json()['data']['items']
     assert items[0]['metrics']['accuracy'] == 0
     assert 'loss' not in items[0]['metrics']
+    assert items[0]['metrics']['error_sample_count'] == 0
+    assert not items[0]['errors_available']
     assert admin.get(base + '/evaluation-comparison', params=[('ids', jobs[0])] * 2).status_code == 422
     assert admin.get(base + '/evaluation-comparison', params={'ids': jobs[0]}).status_code == 422
     with app.state.sessions() as db:
@@ -78,7 +84,26 @@ def test_call_history_never_exposes_payload_and_statistics_keep_unknown(app, adm
     counts = admin.get(path + '/call-statistics').json()['data']
     assert counts['total'] == 2 and counts['failed'] == 1 and counts['measured_calls'] == 1
     assert counts['mean_ms'] >= 1000
+    assert len(counts['latency_samples']) == 1
     assert admin.get(path + '/call-history?status=failed').json()['pagination']['total'] == 1
+
+
+def test_history_marks_own_results_without_exposing_other_members_calls(app, admin, workspace):
+    base, _, service_id = fixtures(app, admin, workspace)
+    member = create_user(admin)
+    with app.state.sessions() as db:
+        row = ServiceCall(id=new_id("cal"), job_id=service_id, created_by=member["id"],
+                          input={"text": "private-input"}, status="succeeded", result={"text": "private-output"})
+        other_id = row.id
+        db.add(row)
+        db.commit()
+    path = base + "/jobs/" + service_id
+    mine = admin.post(path + "/calls", json={"text": "private-input"}).json()["data"]
+    response = admin.get(path + "/call-history")
+    assert "private-" not in response.text
+    assert {item["id"]: item["is_mine"] for item in response.json()["data"]} == {mine["id"]: True, other_id: False}
+    assert admin.get(base + "/calls/" + other_id).status_code == 404
+    assert admin.get(base + "/calls/" + mine["id"]).status_code == 200
 
 
 def test_rotation_revokes_old_value_without_extending_expiry(app, admin, workspace):
@@ -120,6 +145,7 @@ def test_error_samples_are_bound_to_actual_source(app, admin, workspace):
         with pytest.raises(Problem): validate_errors(db, app.state.settings, job, invalid)
     result = admin.get(base + '/jobs/' + jobs[0] + '/error-samples').json()['data']
     assert result['supported'] and result['samples'][0]['source']['label'] == '正向'
+    assert result['pair_counts'] == [{'actual': '正向', 'predicted': '负向', 'total': 1, 'reported': 1}]
     assert not admin.get(base + '/jobs/' + jobs[1] + '/error-samples').json()['data']['supported']
 
 
@@ -143,3 +169,73 @@ def test_call_creation_rechecks_current_service_status(app, admin, workspace):
             service = other.get(Job, service_id); service.status = 'stopped'; other.commit()
         with pytest.raises(Problem):
             service_calls.create_call(db, actor, cached, CallInput(text='合成请求'))
+
+
+def test_errors_group_before_paging_and_distinguish_unreported_samples(app, admin, workspace):
+    base, jobs, _ = fixtures(app, admin, workspace)
+    with app.state.sessions() as db:
+        job = db.get(Job, jobs[0])
+        job.result = {**job.result, "labels": ["正向", "负向"], "error_sample_count": 6,
+                      "confusion_matrix": [[4, 4], [2, 6]], "errors_truncated": True,
+                      "error_samples": [{"index": i, "actual": a, "predicted": b}
+                                        for i, a, b in [(0, "正向", "负向"), (8, "负向", "正向"), (9, "负向", "正向")]]}
+        validate_errors(db, app.state.settings, job, job.result)
+        db.commit()
+    url = base + "/jobs/" + jobs[0] + "/error-samples"
+    result = admin.get(url, params={"page": 2, "page_size": 1, "actual": "负向", "predicted": "正向"}).json()["data"]
+    assert result["truncated"] and result["filtered_count"] == 2 and result["reported_count"] == 3
+    assert result["samples"][0]["index"] == 9
+    assert result["pair_counts"] == [
+        {"actual": "正向", "predicted": "负向", "total": 4, "reported": 1},
+        {"actual": "负向", "predicted": "正向", "total": 2, "reported": 2}]
+    assert admin.get(url, params={"actual": "正向", "predicted": "正向"}).json()["data"]["filtered_count"] == 0
+    assert admin.get(url, params={"predicted": "负向"}).json()["data"]["filtered_count"] == 1
+    with app.state.sessions() as db:
+        job = db.get(Job, jobs[0])
+        job.result = {**job.result, "confusion_matrix": None}
+        db.commit()
+    fallback = admin.get(url).json()["data"]["pair_counts"]
+    assert all(item["total"] is None for item in fallback)
+    assert sum(item["reported"] for item in fallback) == 3
+
+
+def test_latency_has_bounded_ordered_samples_and_no_private_payload(app, admin, workspace):
+    base, _, service_id = fixtures(app, admin, workspace)
+    now = utcnow()
+    with app.state.sessions() as db:
+        job = db.get(Job, service_id)
+        for i in range(52):
+            db.add(ServiceCall(id=new_id("cal"), job_id=service_id, created_by=job.created_by,
+                status="succeeded" if i else "failed", completed_at=now - timedelta(seconds=i),
+                elapsed_ms=i, input={"text": "private-value"}, result={"text": "private-value"}))
+        db.add(ServiceCall(id=new_id("cal"), job_id=service_id, created_by=job.created_by,
+                           status="pending", input={"text": "private-value"}))
+        db.commit()
+    response = admin.get(base + "/jobs/" + service_id + "/call-statistics")
+    assert "private-value" not in response.text
+    data = response.json()["data"]
+    assert data["measured_calls"] == 52 and data["pending"] == 1
+    assert [x["elapsed_ms"] for x in data["latency_samples"]] == list(range(49, -1, -1))
+    latest = data["latency_samples"][-1]
+    assert set(latest) == {"elapsed_ms", "status", "completed_at"} and latest["status"] == "failed"
+
+
+def test_multiple_versions_filter_and_performance_comparison(app, admin, workspace):
+    from model_platform.models import ModelVersion
+    base, jobs, _ = fixtures(app, admin, workspace)
+    with app.state.sessions() as db:
+        first, second = (db.get(Job, identifier) for identifier in jobs)
+        v1 = db.get(ModelVersion, first.model_version_id)
+        v2 = ModelVersion(id=new_id("mvr"), model_id=v1.model_id, version="复验", source_ref="upload://v2",
+                          status="available", created_by=first.created_by)
+        db.add(v2)
+        db.flush()
+        second.model_version_id = v2.id
+        ids = [v1.id, v2.id]
+        db.commit()
+    url = base + "/jobs"
+    assert len(admin.get(url, params={"kind": "evaluate", "model_version_id": ids[0]}).json()["data"]) == 1
+    assert len(admin.get(url, params={"kind": "evaluate", "model_version_id": ids}).json()["data"]) == 2
+    results = admin.get(base + "/evaluation-comparison", params={"ids": jobs}).json()["data"]["items"]
+    assert [x["model_version_id"] for x in results] == ids
+    assert results[1]["model_version"] == "复验"

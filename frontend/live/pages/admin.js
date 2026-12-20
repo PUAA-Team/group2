@@ -14,7 +14,7 @@ export function renderUsers(ctx) {
 }
 
 const actions = {
-  "workspaces.create": "创建空间", "members.update": "调整空间成员", "models.create": "登记模型", "models.update": "修改模型",
+  "workspaces.create": "创建空间", "members.update": "调整空间成员", "models.create": "登记模型", "models.download": "下载权重", "models.update": "修改模型",
   "model_versions.create": "登记模型版本", "datasets.create": "登记数据集", "datasets.update": "修改数据集", "dataset_versions.create": "导入数据版本",
 };
 export function renderAudit(ctx) {

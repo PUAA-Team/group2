@@ -4,8 +4,8 @@ from ..compute_models import ComputeDevice, ComputeNode
 from ..database import aware, new_id, utcnow
 from ..errors import Problem
 from ..governance_models import ExecutionReview
-from ..job_models import Execution, Job, ServiceCall
-from .call_lifecycle import finish_call
+from ..job_models import Execution, Job
+from .call_lifecycle import fail_pending_calls
 from .common import audit, commit, serialize
 from .compute import lock_node
 
@@ -50,8 +50,7 @@ def reconcile(db, actor, identifier, payload, settings):
     execution.status, execution.finished_at, execution.finish_digest = payload.outcome, utcnow(), 'manual:' + new_id('rev')
     db.execute(update(ComputeDevice).where(ComputeDevice.id == execution.device_id,
         ComputeDevice.reserved_execution_id == identifier).values(reserved_execution_id=None))
-    for call in db.scalars(select(ServiceCall).where(ServiceCall.job_id == job.id, ServiceCall.status == 'pending')):
-        finish_call(call, 'failed', {'error': '服务执行已人工结案'})
+    fail_pending_calls(db, job.id, "服务执行已人工结案")
     audit(db, actor, 'resources.execution.reconcile', identifier, job.workspace_id)
     commit(db)
     db.refresh(job)

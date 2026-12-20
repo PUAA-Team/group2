@@ -15,6 +15,7 @@ from ..services.dataset_files import parse_samples
 from ..services.datasets import preview, store_version
 from ..services.file_storage import read_verified
 from ..services.workspace_lifecycle import delete_dataset
+from ..services.version_options import dataset_search
 from .deps import Actor, Db, Expected, Page, PageSize, Search
 
 router = APIRouter(tags=["数据资产"])
@@ -75,10 +76,11 @@ def remove_dataset(workspace_id: str, dataset_id: str, request: Request, actor: 
 
 @router.get(base + "/{dataset_id}/versions", response_model=PageEnvelope[DatasetVersionOut])
 def list_versions(workspace_id: str, dataset_id: str, request: Request, actor: Actor, db: Db,
-                  page: Page = 1, page_size: PageSize = 20):
+                  page: Page = 1, page_size: PageSize = 20, q: Search = ""):
     workspace_access(db, actor, workspace_id, "datasets.read")
     find_asset(db, Dataset, workspace_id, dataset_id)
-    data, pagination = page_data(db, select(DatasetVersion).where(DatasetVersion.dataset_id == dataset_id), page, page_size)
+    query = dataset_search(select(DatasetVersion).where(DatasetVersion.dataset_id == dataset_id), q)
+    data, pagination = page_data(db, query, page, page_size)
     return response(request, data, pagination=pagination)
 
 

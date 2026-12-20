@@ -7,10 +7,10 @@ from ..administration_models import PlatformSetting
 from ..database import new_id, utcnow
 from ..errors import Problem
 from ..governance_models import DevicePolicy
-from ..job_models import Execution, Job, Project, ServiceCall
+from ..job_models import Execution, Job, Project
 from ..models import User
 from ..permissions import workspace_access
-from .call_lifecycle import finish_call
+from .call_lifecycle import fail_pending_calls
 from .common import commit
 from .compute import lock_node
 from .jobs import ACTIVE, action_for, personal_capacity_available
@@ -73,7 +73,7 @@ def reclaim_expired_leases(db, node_id=None):
     for execution in expired:
         res = db.execute(
             update(Execution)
-            .where(Execution.id == execution.id, Execution.finished_at.is_(None))
+            .where(Execution.id == execution.id, Execution.finished_at.is_(None), Execution.lease_until < now)
             .values(status="failed", finished_at=now)
             .execution_options(synchronize_session=False)
         )
@@ -98,8 +98,7 @@ def reclaim_expired_leases(db, node_id=None):
         )
         job = db.get(Job, execution.job_id)
         if job and job.kind == "service":
-            for call in db.scalars(select(ServiceCall).where(ServiceCall.job_id == job.id, ServiceCall.status == "pending")):
-                finish_call(call, "failed", {"error": "执行租约超时"})
+            fail_pending_calls(db, job.id, "执行租约超时")
     if reclaimed:
         commit(db)
     return reclaimed

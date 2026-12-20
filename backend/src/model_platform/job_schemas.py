@@ -50,6 +50,10 @@ class TrainConfig(Input):
     max_length: int = Field(default=128, ge=32, le=512)
     lora_rank: Literal[4, 8, 16] = 4
     inference: InferenceConfig | None = None
+    idle_timeout_minutes: int | None = Field(
+        default=None, ge=1, le=240, strict=True, exclude_if=lambda value: value is None,
+        description="在线服务就绪后或最近一次调用完成后的空闲分钟数，留空关闭。",
+    )
 
 
 class JobInput(Input):
@@ -66,6 +70,8 @@ class JobInput(Input):
 
     @model_validator(mode="after")
     def needs_data(self):
+        if self.kind != "service" and self.config.idle_timeout_minutes is not None:
+            raise ValueError("只有在线服务可设置空闲停止时间")
         if self.kind != "service" and not self.dataset_version_id:
             raise ValueError("训练和评估需要数据版本")
         return self

@@ -13,7 +13,8 @@ export function syncImport(ctx, form) {
 }
 
 export function pageChanged(target, ctx, render) {
-  if (target.form?.dataset.form === "training-wizard") {
+  // 普通输入由下一步或提交统一读取。失焦时重绘整张表单会移除刚按下的按钮。
+  if (target.form?.dataset.form === "training-wizard" && !target.matches("input")) {
     const draft = ensureDraft(ctx), previousTask = draft.values.task_type;
     captureDraft(draft, new FormData(target.form));
     if (target.matches('[data-parameter-template]')) { draft.templateId = target.value; render(); }

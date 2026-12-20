@@ -1,4 +1,5 @@
 import logging
+import re
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
@@ -12,6 +13,8 @@ from pathlib import Path
 
 from .api import accounts, admin, administration, auth, console, datasets, models, resources, setup, worker, workspaces, jobs, executions, inference
 from .config import Settings
+from .services.call_lifecycle import call_timeout_lifespan
+from .services.artifact_files import MAX_ARTIFACT
 from .database import make_engine, make_session_factory
 from .errors import Problem, install_handlers, response
 from .outputs import Envelope, ErrorEnvelope
@@ -67,8 +70,9 @@ class RequestBoundary:
             if origin and origin not in self.settings.allowed_origins:
                 return await reject(403, "FORBIDDEN", "请求来源未获允许")
             limit = self.settings.max_upload_bytes + 65536
-            if scope["path"].startswith("/api/worker/v1/executions/") and scope["path"].endswith("/artifact"):
-                limit = 64 * 1024 * 1024 + 65536
+            if (re.fullmatch(r"/api/worker/v1/executions/[^/]+/artifact", scope["path"])
+                    or re.fullmatch(r"/api/v1/workspaces/[^/]+/models/[^/]+/versions/upload", scope["path"])):
+                limit = MAX_ARTIFACT + 65536
             chunks, size = [], 0
             while True:
                 part = await receive()
@@ -96,7 +100,7 @@ class RequestBoundary:
 def create_app(settings: Settings | None = None):
     settings = settings or Settings()
     expected_schema = ScriptDirectory.from_config(Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))).get_current_head()
-    app = FastAPI(title="模型训练平台控制平面", version="0.1.0", responses={
+    app = FastAPI(lifespan=call_timeout_lifespan, title="模型训练平台控制平面", version="0.1.0", responses={
         "default": {"model": ErrorEnvelope, "description": "统一业务或服务错误"},
         422: {"model": ErrorEnvelope, "description": "输入校验失败"},
     })
@@ -108,7 +112,7 @@ def create_app(settings: Settings | None = None):
     app.add_middleware(CORSMiddleware, allow_origins=list(settings.allowed_origins),
                        allow_credentials=True, allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
                        allow_headers=["Content-Type", "X-CSRF-Token", "If-Match"],
-                       expose_headers=["X-Request-ID", "ETag"])
+                       expose_headers=["X-Request-ID", "ETag", "Retry-After"])
     for router in (setup.router, auth.router, admin.router, workspaces.router, models.router, datasets.router, resources.router, worker.router, jobs.router, executions.router, inference.router, console.router, administration.router, accounts.router):
         app.include_router(router)
     app.include_router(data_workflows.router)

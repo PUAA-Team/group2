@@ -11,7 +11,7 @@ from .common import audit, commit
 from .jobs import get_job
 
 MAX_AUDIT_ROWS = 10000
-METRICS = ('accuracy', 'macro_f1', 'loss', 'validation_loss', 'perplexity', 'samples', 'response_tokens')
+METRICS = ('accuracy', 'macro_f1', 'loss', 'validation_loss', 'perplexity', 'samples', 'response_tokens', 'error_sample_count')
 
 
 def safe_cell(value):
@@ -51,7 +51,7 @@ def classification_metrics(labels, matrix):
         actual, predicted, tp = sum(matrix[index]), sum(row[index] for row in matrix), matrix[index][index]
         values.append({'label': label, 'precision': tp / predicted if predicted else None,
             'recall': tp / actual if actual else None, 'f1': 2 * tp / (actual + predicted) if actual + predicted else None,
-            'support': actual})
+            'support': actual, 'correct': tp, 'incorrect': actual - tp})
     return values
 
 
@@ -82,10 +82,48 @@ def evaluation_csv(report):
     rows = [['类型', '名称', '指标', '值'], ['版本', '模型', '名称', report['model']['name']],
         ['版本', '模型', '版本', report['model']['version']], ['版本', '数据', '名称', report['dataset']['name']],
         ['版本', '数据', '版本', report['dataset']['number']], ['版本', '数据', 'SHA256', report['dataset']['sha256']]]
+    rows += [['标识', '评估', '任务 ID', report['job_id']], ['标识', '评估', '名称', report['name']],
+             ['标识', '评估', '创建时间', report['created_at']], ['标识', '模型', '版本 ID', report['model']['version_id']],
+             ['标识', '数据', '版本 ID', report['dataset']['version_id']]]
     rows += [['总体', '评估', name, value] for name, value in report['metrics'].items()]
-    rows += [['配置', '训练', name, value] for name, value in report['config'].items() if value is not None and not isinstance(value, (dict, list))]
+    rows += [['配置', '作业快照', name, value] for name, value in report['config'].items() if value is not None and not isinstance(value, (dict, list))]
     for item in report['per_class'] or []:
-        rows += [['类别', item['label'], key, item[key]] for key in ('precision', 'recall', 'f1', 'support')]
+        rows += [['类别', item['label'], key, item[key]] for key in ('precision', 'recall', 'f1', 'support', 'correct', 'incorrect')]
     for index, line in enumerate(report['confusion_matrix'] or []):
         rows += [['混淆矩阵', report['labels'][index] + ' / ' + report['labels'][column], '数量', value] for column, value in enumerate(line)]
+    return csv_bytes(rows)
+
+
+COMPARISON_METRICS = {"accuracy": "准确率", "macro_f1": "Macro F1", "loss": "Loss",
+                      "validation_loss": "验证 Loss", "perplexity": "困惑度", "samples": "样本数",
+                      "response_tokens": "响应 Token", "error_sample_count": "错分样本"}
+
+
+def comparison_report(data, baseline):
+    reference = next((row for row in data["items"] if row["id"] == baseline), None)
+    if not reference:
+        raise Problem(422, "INVALID_BASELINE", "基准必须是本次参与对比的评估")
+    rows = []
+    for item in sorted(data["items"], key=lambda row: (row["version_created_at"], row["created_at"], row["id"])):
+        delta = {}
+        for key, value in item["metrics"].items():
+            if key in reference["metrics"] and key not in ("samples", "response_tokens"):
+                delta[key] = round((value - reference["metrics"][key]) * (100 if key == "accuracy" else 1), 10)
+        rows.append({**item, "deltas": delta})
+    return {**data, "items": rows, "baseline_id": baseline, "accuracy_delta_unit": "percentage_points"}
+
+
+def comparison_csv(report):
+    dataset = report["dataset"]
+    metrics = [key for key in COMPARISON_METRICS if any(key in row["metrics"] for row in report["items"])]
+    deltas = [key for key in metrics if key not in ("samples", "response_tokens")]
+    names = [COMPARISON_METRICS[key] for key in metrics]
+    changes = ["准确率变化（百分点）" if key == "accuracy" else COMPARISON_METRICS[key] + "变化" for key in deltas]
+    rows = [["评估 ID", "评估名称", "基准评估 ID", "任务类型", "模型", "模型版本", "模型版本 ID", "版本登记时间",
+             "评估创建时间", "数据集", "数据版本", "数据版本 ID", "数据 SHA256", *names, *changes]]
+    for item in report["items"]:
+        rows.append([item["id"], item["name"], report["baseline_id"], report["task_type"], item["model_name"],
+                     item["model_version"], item["model_version_id"], item["version_created_at"], item["created_at"],
+                     dataset["name"], dataset["number"], dataset["version_id"], dataset["sha256"],
+                     *(item["metrics"].get(key) for key in metrics), *(item["deltas"].get(key) for key in deltas)])
     return csv_bytes(rows)

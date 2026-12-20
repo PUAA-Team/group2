@@ -8,10 +8,11 @@ from conftest import model_payload
 from test_device_purposes import attach, claim, data
 
 
-def make_weights_zip(trainer_id="text-classifier-v1", *, corrupt_header=False):
+def make_weights_zip(trainer_id="text-classifier-v1", *, corrupt_header=False, padding=0):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("manifest.json", json.dumps({"trainer_id": trainer_id, "format_version": 1}))
+        zf.writestr("manifest.json", json.dumps({"trainer_id": trainer_id, "format_version": 1}) + " " * padding,
+                    compress_type=zipfile.ZIP_STORED)
         if corrupt_header:
             zf.writestr("weights.safetensors", b"not-safetensors")
         elif trainer_id == "qwen-lora-v1":
@@ -74,3 +75,35 @@ def test_delete_uploaded_model_cleans_storage(app, admin, workspace):
     assert admin.delete(f"/api/v1/workspaces/{workspace}/models/{mdl['id']}").status_code == 200
     storage_dir = app.state.settings.storage_dir / workspace / "imported-models" / f"{ver['id']}.zip"
     assert not storage_dir.exists()
+
+
+def test_imported_version_download_is_scoped_and_verified(app, admin, workspace):
+    from fastapi.testclient import TestClient
+    from conftest import create_user, login
+    from model_platform.models import ModelVersion
+    from model_platform.services.file_storage import resolve_key
+
+    base = f"/api/v1/workspaces/{workspace}/models"
+    model = data(admin.post(base, json=model_payload(name="下载验证")), 201)
+    versions = f"{base}/{model['id']}/versions"
+    # 超过夹具的普通上传限制及 multipart 余量，仍属于合法权重大小。
+    raw = make_weights_zip(padding=70000)
+    item = data(admin.post(versions + "/upload", data={"version": "v1"},
+                           files={"file": ("weights.zip", raw)}), 201)
+    url = f"{versions}/{item['id']}/download"
+    result = admin.get(url)
+    assert result.status_code == 200 and result.content == raw
+    assert result.headers["X-Content-SHA256"] == item["sha256"]
+    user = create_user(admin, deny_actions=["models.read"])
+    data(admin.post(f"/api/v1/workspaces/{workspace}/members", json={"user_id": user["id"], "role": "viewer"}))
+    with TestClient(app) as viewer:
+        login(viewer, "member")
+        assert viewer.get(url).status_code == 403
+    other = data(admin.post("/api/v1/workspaces", json={"name": "隔离空间"}), 201)
+    assert admin.get(url.replace(workspace, other['id'])).status_code == 404
+    second = data(admin.post(base, json=model_payload(name="另一模型")), 201)
+    assert admin.get(url.replace(model["id"], second["id"])).status_code == 404
+    with app.state.sessions() as db:
+        key = db.get(ModelVersion, item["id"]).storage_key
+        resolve_key(app.state.settings, key).write_bytes(b"corrupt")
+    assert admin.get(url).status_code == 409

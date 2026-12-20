@@ -2,13 +2,14 @@
 import { computed } from "vue";
 import { ADMIN_NAV, escapeHtml, icon, NAV_GROUPS } from "@live/ui/ui.js";
 import { ctx } from "@/stores/app";
+import { workflowNavPath } from "@live/workflows.js";
 
 const props = defineProps<{
   title: string;
   hasCustomBreadcrumb?: boolean;
 }>();
 
-const activePath = computed(() => (ctx.path === "/train/new" ? "/projects" : ctx.path || "/home"));
+const activePath = computed(() => workflowNavPath(ctx));
 const isAdmin = computed(() => Boolean(ctx.session?.user?.is_admin));
 const userName = computed(() => ctx.session?.user?.display_name || "用户");
 const userInitial = computed(() => userName.value.slice(0, 1) || "用");

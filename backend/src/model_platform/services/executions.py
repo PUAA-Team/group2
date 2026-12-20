@@ -14,7 +14,7 @@ from .artifact_files import validate_artifact
 from .common import audit, commit
 from .file_storage import delete_object, resolve_key, write_atomic
 from .jobs import source_job
-from .call_lifecycle import finish_call
+from .call_lifecycle import expire_calls, fail_pending_calls, idle_deadline
 
 
 def owned_execution(db, node, execution_id, *, lock=False):
@@ -62,7 +62,21 @@ def control(db, node, execution_id):
     execution.lease_until = utcnow() + timedelta(seconds=30)
     pending = []
     if job.kind == "service" and job.status == "ready":
-        pending = [{"id": call.id, "input": call.input} for call in db.scalars(select(ServiceCall).where(ServiceCall.job_id == job.id, ServiceCall.status == "pending").order_by(ServiceCall.created_at).limit(16))]
+        minutes = job.config.get("idle_timeout_minutes")
+        if minutes:
+            # 与 create_call 的作业行锁串行。SQLite 已由 owned_execution 取得写锁。
+            db.refresh(job, with_for_update=True)
+        if job.status == "ready":
+            expire_calls(db, job_id=job.id)
+            calls = select(ServiceCall).where(
+                ServiceCall.job_id == job.id, ServiceCall.status == "pending"
+            ).order_by(ServiceCall.created_at, ServiceCall.id).limit(16)
+            pending = [{"id": call.id, "input": call.input} for call in db.scalars(calls)]
+            deadline = idle_deadline(db, job, pending)
+            if deadline is not None and utcnow() >= deadline:
+                job.status = "stopping"
+                job.revision += 1
+                audit(db, db.get(User, job.created_by), "services.idle_stop", job.id, job.workspace_id)
     commit(db)
     return {"stop": job.status == "stopping", "finished": execution.finished_at is not None, "calls": pending}
 
@@ -163,12 +177,12 @@ def finish(db, node, execution_id, payload, settings=None):
     if status == "succeeded" and job.kind == "train":
         version = db.get(ModelVersion, job.model_version_id)
         output = ModelVersion(id=new_id("mvr"), model_id=version.model_id, version=f"run-{job.id[-12:]}",
-                              source_ref=f"artifact://{job.id}", status="available", created_by=job.created_by)
+                              source_ref=f"artifact://{job.id}", status="available", created_by=job.created_by,
+                              sha256=job.artifact_sha256, size_bytes=job.artifact_bytes)
         db.add(output); db.flush(); job.output_model_version_id = output.id
     execution.status, execution.finished_at, execution.finish_digest = status, utcnow(), fingerprint
     db.execute(update(ComputeDevice).where(ComputeDevice.id == execution.device_id, ComputeDevice.reserved_execution_id == execution.id).values(reserved_execution_id=None))
     if job.kind == "service":
-        for call in db.scalars(select(ServiceCall).where(ServiceCall.job_id == job.id, ServiceCall.status == "pending")):
-            finish_call(call, "failed", {"error": "服务已结束"})
+        fail_pending_calls(db, job.id, "服务已结束")
     commit(db)
     return {"accepted": True, "status": job.status}

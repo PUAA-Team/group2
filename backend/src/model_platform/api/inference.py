@@ -6,9 +6,10 @@ from ..job_models import Job, ServiceCall
 from ..job_schemas import CallInput, KeyInput, KeyExpiry
 from ..permissions import workspace_access
 from ..services.common import serialize
+from ..services.call_lifecycle import refresh_timeout
 from ..services.jobs import get_job
 from ..services.service_calls import create_call, create_key, key_actor, list_keys, revoke, change_expiry
-from .deps import Actor, Db, Expected, Search
+from .deps import Actor, Db, Expected, Page, PageSize, Search
 
 router = APIRouter(tags=["内部推理与 API KEY"])
 base = "/api/v1/workspaces/{workspace_id}"
@@ -26,13 +27,16 @@ def browser_call(workspace_id: str, call_id: str, request: Request, actor: Actor
     job = db.get(Job, call.job_id) if call else None
     if not job or job.workspace_id != workspace_id or call.created_by != actor.id:
         raise Problem(404, "NOT_FOUND", "调用不存在")
+    refresh_timeout(db, call)
     return response(request, serialize(call))
 
 
 @router.get(base + "/service-keys")
 def keys(workspace_id: str, request: Request, actor: Actor, db: Db, job_id: Search = '',
-         status: Literal['all', 'active', 'expired', 'revoked'] = 'all'):
-    return response(request, list_keys(db, actor, workspace_id, job_id, status))
+         status: Literal['all', 'active', 'expired', 'revoked'] = 'all',
+         q: Search = "", page: Page = 1, page_size: PageSize = 100):
+    rows, pagination = list_keys(db, actor, workspace_id, job_id, status, q, page, page_size)
+    return response(request, rows, pagination=pagination)
 
 
 @router.post(base + "/service-keys", status_code=201)
@@ -65,6 +69,9 @@ def external_invoke(job_id: str, payload: CallInput, request: Request, db: Db, a
 def external_result(job_id: str, call_id: str, request: Request, db: Db, authorization: Annotated[str | None, Header()] = None):
     actor, key = key_actor(db, api_key(authorization), job_id)
     call = db.get(ServiceCall, call_id)
-    if not call or call.job_id != job_id or call.created_by != actor.id:
+    # 外部应用只能查询本密钥发起的请求，个人历史仍通过登录态查看。
+    if (not call or call.job_id != job_id or call.created_by != actor.id
+            or call.service_key_id != key.id):
         raise Problem(404, "NOT_FOUND", "调用不存在")
+    refresh_timeout(db, call)
     return response(request, serialize(call))

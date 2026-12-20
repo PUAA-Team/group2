@@ -1,4 +1,4 @@
-import { badge, btn, can, date, e, fieldsInfo, input, link, options, pageHeader, raw, table } from './components.js?v=stage20a-2';
+import { badge, btn, can, date, e, fieldsInfo, input, link, options, pageHeader, pager, raw, table, toolbar } from './components.js?v=stage20a-2';
 
 const localDate = value => { const item = new Date(value); return new Date(item.getTime() - item.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
 
@@ -7,25 +7,70 @@ export function keyExample(ctx, key) {
   const image = service?.snapshot?.task_type === 'image_classification';
   const request = JSON.stringify(image ? { image_base64: '<图片Base64>' } : { text: '待推理文本' }, null, 2);
   const base = `${ctx.origin}/api/inference/v1/services/${encodeURIComponent(key.job_id)}`;
-  const authorization = 'Authorization: Bearer ${MT_API_KEY}', call = '${CALL_ID}';
-  return { request, command: [`curl -X POST "${base}/predict" -H "${authorization}" -H "Content-Type: application/json" --data @request.json`, '',
-    `curl "${base}/calls/${call}" -H "${authorization}"`].join('\n') };
+  const callId = '${CALL_ID}';
+  const authorization = 'Authorization: Bearer ${MT_API_KEY}';
+  const command = [
+    '(',
+    'set -eu',
+    ': "${MT_API_KEY:?请先设置 MT_API_KEY}"',
+    `CALL_ID=$(curl -fsS --max-time 20 "${base}/predict" -H "${authorization}" -H "Content-Type: application/json" --data-binary @request.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["id"])')`,
+    'echo "调用 ID: ${CALL_ID}"',
+    `for attempt in $(seq 1 ${Math.ceil((Number(key.call_timeout_seconds) || 120) / 2) + 2}); do`,
+    `  response=$(curl -fsS --max-time 10 "${base}/calls/${callId}" -H "${authorization}")`,
+    `  status_code=$(printf '%s' "$response" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["status"])')`,
+    '  if [ "$status_code" != pending ]; then',
+    `    printf '%s' "$response" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["data"]["result"],ensure_ascii=False))'`,
+    '    [ "$status_code" = succeeded ] && exit 0',
+    '    exit 1',
+    '  fi',
+    '  sleep 2',
+    'done',
+    'echo "查询超时，请按调用 ID 继续查询" >&2',
+    'exit 1',
+    ')'
+  ].join('\n');
+  return { request, command };
+}
+
+export const canIssueKey = job => job && !["stopping", "stopped", "failed", "cancelled", "succeeded"].includes(job.status);
+
+function keyUsage(key) {
+  if (!key.limit_per_minute) return key.recorded_calls ?? "—";
+  const window = `${e(key.calls_60s)} / ${e(key.limit_per_minute)}`;
+  return raw(`<details class="key-usage"><summary>近 60 秒 ${window}</summary>
+    <div>近 24 小时 ${e(key.calls_24h)} 次</div><div>累计 ${e(key.recorded_calls)} 次</div>
+    <div>成功 ${e(key.succeeded)} · 失败 ${e(key.failed)} · 处理中 ${e(key.pending)}</div></details>`);
 }
 
 export function renderKeys(ctx) {
-  const write = can(ctx, 'services.write');
+  const write = can(ctx, "services.write");
+  const services = new Map((ctx.data.services || []).map(service => [service.id, service]));
   const filters = `<select class="select filter-select" data-query-filter="key_service" aria-label="关联服务">${options([['', '全部服务'], ...(ctx.data.services || []).map(row => [row.id, row.name])], ctx.params?.get('key_service') || '')}</select>` +
     `<select class="select filter-select" data-query-filter="key_status" aria-label="密钥状态">${options([['', '全部状态'], ['active', '启用'], ['expired', '已过期'], ['revoked', '已撤销']], ctx.params?.get('key_status') || '')}</select>`;
-  const generated = ctx.generatedKey ? `<div class="notice"><label for="one-time-key">新密钥（仅显示本次）</label><div class="heading-actions"><input id="one-time-key" class="input" readonly value="${e(ctx.generatedKey)}"/>${btn('复制', 'workflow-copy-key')}${btn('关闭', 'workflow-hide-key')}</div></div>` : '';
-  const rows = (ctx.data.data || []).map(key => [key.name, key.masked_identifier || '••••' + key.id.slice(-8),
-    raw(link(ctx.data.services?.find(service => service.id === key.job_id)?.name || key.job_id, '/runs/' + key.job_id)),
-    raw(badge(key.revoked_at ? '停用' : new Date(key.expires_at) <= new Date() ? '已过期' : '启用')),
-    key.recorded_calls ?? '—', date(key.last_called_at), date(key.expires_at),
-    raw(`<div class="live-row-actions">${btn('接入示例', 'keys-example', key.id)}${write && !key.revoked_at ? btn('有效期', 'keys-expiry', key.id) +
-      btn('轮换', 'workflow-rotate-key', key.id, 'secondary', new Date(key.expires_at) <= new Date()) + btn('撤销', 'workflow-revoke-key', key.id) : ''}</div>`) ]);
-  return pageHeader('API KEY管理', '', write ? btn('创建密钥', 'modal', 'key-new', 'primary') : '') + generated +
-    `<div class="toolbar"><div class="heading-actions">${filters}</div>${btn('刷新', 'refresh')}</div>` +
-    table(['名称', '标识', '服务', '状态', '已记录调用', '最近调用', '到期时间', '操作'], rows);
+  const current = ctx.data.data?.find(row => row.id === ctx.generatedKeyId);
+  const generated = ctx.generatedKey && current && !current.revoked_at && new Date(current.expires_at) > new Date() ? `<div class="notice"><label for="one-time-key">新密钥（仅显示本次）</label><div class="heading-actions"><input id="one-time-key" class="input" readonly value="${e(ctx.generatedKey)}"/>${btn("复制", "workflow-copy-key")}${btn("关闭", "workflow-hide-key")}</div></div>` : "";
+  const rows = (ctx.data.data || []).map(key => {
+    const service = services.get(key.job_id);
+    const expired = new Date(key.expires_at) <= new Date();
+    const active = !expired && !key.revoked_at;
+    const usable = canIssueKey(service);
+    const actions = [];
+    if (active && usable) actions.push(btn("接入示例", "keys-example", key.id));
+    if (write && !key.revoked_at) {
+      actions.push(btn("有效期", "keys-expiry", key.id));
+      if (active && usable) actions.push(btn("轮换", "workflow-rotate-key", key.id));
+      actions.push(btn("撤销", "workflow-revoke-key", key.id));
+    }
+    return [key.name, key.masked_identifier || "••••" + key.id.slice(-8),
+      raw(link(service?.name || key.job_id, "/runs/" + key.job_id) + (usable ? "" : "（服务不可用）")),
+      raw(badge(key.revoked_at ? "停用" : expired ? "已过期" : "启用")),
+      keyUsage(key), date(key.last_called_at), date(key.expires_at),
+      raw(`<div class="live-row-actions">${actions.join("") || "—"}</div>`)];
+  });
+  return pageHeader("API KEY管理", "", write ? btn("创建密钥", "modal", "key-new", "primary") : "") + generated +
+    toolbar(ctx.q, filters, "搜索密钥名称") +
+    table(["名称", "标识", "服务", "状态", "已记录调用", "最近调用", "到期时间", "操作"], rows, "暂无匹配的密钥") +
+    pager(ctx.data.pagination);
 }
 
 export function keyDialog(modal) {
@@ -34,7 +79,7 @@ export function keyDialog(modal) {
     input('到期时间', 'expires_at', localDate(item.expires_at), 'type="datetime-local" required') };
   if (modal.kind === 'keys-example') return { title: '接入示例', readOnly: true, wide: true,
     fields: `<div class="section-heading"><h3>request.json</h3>${btn('复制 JSON', 'keys-copy-json')}</div><pre class="template-preview">${e(item.request)}</pre>` +
-      `<div class="section-heading"><h3>调用与查询</h3>${btn('复制示例', 'keys-copy-command')}</div><pre class="template-preview">${e(item.command)}</pre>` };
+      `<div class="section-heading"><h3>调用与查询（Shell、curl、Python 3）</h3>${btn('复制示例', 'keys-copy-command')}</div><p>保存 request.json 并设置环境变量 MT_API_KEY 后运行。提交与查询须使用同一把密钥。达到密钥限额时，请按 429 响应的 Retry-After 秒数等待后再提交。</p><pre class="template-preview">${e(item.command)}</pre>` };
   return null;
 }
 

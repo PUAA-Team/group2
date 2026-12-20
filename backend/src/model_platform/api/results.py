@@ -37,5 +37,6 @@ def rotate(workspace_id: str, key_id: str, request: Request, actor: Actor, db: D
 
 @router.get("/jobs/{job_id}/error-samples")
 def errors(workspace_id: str, job_id: str, request: Request, actor: Actor, db: Db,
-           page: Page = 1, page_size: PageSize = 20):
-    return response(request, error_samples(db, request.app.state.settings, actor, workspace_id, job_id, page, page_size))
+           page: Page = 1, page_size: PageSize = 20, actual: str = "", predicted: str = ""):
+    return response(request, error_samples(db, request.app.state.settings, actor, workspace_id, job_id,
+                                           page, page_size, actual, predicted))

@@ -1,11 +1,12 @@
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import JSONResponse
 
 from ..errors import response
 from ..permissions import require_admin
-from ..services.reports import audit_csv, evaluation_csv, evaluation_summary
+from ..services.reports import audit_csv, comparison_csv, comparison_report, evaluation_csv, evaluation_summary
+from ..services.result_views import compare_evaluations
 from .catalog_filters import Filters
 from .deps import Actor, Db, Search
 
@@ -34,3 +35,15 @@ def export_evaluation(workspace_id: str, job_id: str, request: Request, actor: A
     if format == 'json':
         return JSONResponse(value, headers=headers)
     return Response(evaluation_csv(value), media_type='text/csv; charset=utf-8', headers=headers)
+
+
+@router.get("/workspaces/{workspace_id}/evaluation-comparison/export")
+def export_comparison(workspace_id: str, actor: Actor, db: Db,
+                      ids: Annotated[list[str], Query(min_length=2, max_length=6)],
+                      baseline: str | None = None, format: Literal["json", "csv"] = "json"):
+    data = compare_evaluations(db, actor, workspace_id, ids)
+    report = comparison_report(data, ids[0] if baseline is None else baseline)
+    headers = {"Content-Disposition": f'attachment; filename="comparison-{report["baseline_id"]}.{format}"'}
+    if format == "json":
+        return JSONResponse(report, headers=headers)
+    return Response(comparison_csv(report), media_type="text/csv; charset=utf-8", headers=headers)

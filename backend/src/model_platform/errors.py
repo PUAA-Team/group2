@@ -5,7 +5,8 @@ from starlette.exceptions import HTTPException
 
 
 class Problem(Exception):
-    def __init__(self, status: int, code: str, message: str, details=None):
+    def __init__(self, status: int, code: str, message: str, details=None, *, retry_after=None):
+        self.retry_after = retry_after
         self.status, self.code, self.message = status, code, message
         self.details = details or []
 
@@ -22,7 +23,8 @@ def install_handlers(app):
     async def problem_handler(request, exc):
         from .failure_audit import record_failure
         record_failure(request, exc.code)
-        return JSONResponse(status_code=exc.status, content={"error": {
+        headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after is not None else None
+        return JSONResponse(status_code=exc.status, headers=headers, content={"error": {
             "code": exc.code, "message": exc.message, "details": exc.details},
             "request_id": request.state.request_id})
 

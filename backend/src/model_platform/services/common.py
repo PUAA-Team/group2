@@ -19,9 +19,9 @@ def serialize(obj, *, exclude=()):
     return result
 
 
-def audit(db, user, action, target_id, workspace_id=None):
+def audit(db, user, action, target_id, workspace_id=None, *, request_id=None):
     db.add(AuditEvent(id=new_id("evt"), actor_id=user.id, action=action,
-                      target_id=target_id, workspace_id=workspace_id))
+                      target_id=target_id, workspace_id=workspace_id, request_id=request_id))
 
 
 def commit(db):
@@ -48,8 +48,8 @@ def search_query(query, q, *columns):
     return query
 
 
-def revision_update(db, obj, values, expected):
-    if any(value is None for key, value in values.items() if key != "group_id"):
+def revision_update(db, obj, values, expected, *, nullable=("group_id",)):
+    if any(value is None for key, value in values.items() if key not in nullable):
         raise Problem(422, "VALIDATION_ERROR", "字段不能设置为空")
     model = type(obj)
     result = db.execute(update(model).where(model.id == obj.id, model.revision == expected)

@@ -49,3 +49,118 @@
   .section-heading h2 { flex-shrink:0; }
   .section-heading .heading-actions { flex-basis:100%; }
 }
+
+.evaluation-matrix .live-table .table,
+.evaluation-classes .live-table .table { min-width: 0; }
+.evaluation-matrix .live-table .table td:first-child,
+.evaluation-classes .live-table .table td:first-child,
+[data-form="evaluation-compare"] .live-table .table td:first-child { min-width: 0; }
+.evaluation-classes .table td { white-space: nowrap; }
+.evaluation-matrix .table th:not(:first-child),
+.evaluation-matrix .table td:not(:first-child) { text-align: right; }
+@media (max-width: 600px) {
+  .evaluation-classes .table :is(th, td) { padding: 8px; }
+  .evaluation-classes .table :is(th, td):first-child {
+    position: sticky;
+    left: 0;
+    background: white;
+    border-right: 1px solid var(--line);
+  }
+}
+
+.call-history .live-table .table td:first-child { min-width: 0; }
+.call-history td { white-space: nowrap; }
+.evaluation-selected { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.evaluation-selected .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; height: auto; }
+.service-summary .live-info > div { grid-template-columns: 90px minmax(0, 1fr); }
+
+.version-diff .live-table .table { min-width: 0; table-layout: fixed; }
+.version-diff .table :is(th, td) { overflow-wrap: anywhere; white-space: normal; }
+.version-diff .table :is(th, td):first-child { width: 100px; }
+.version-diff code { color: var(--muted); font: 14px/1.6 monospace; }
+.version-evaluations { margin-top: 16px; }
+.baseline-picker label { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; }
+.baseline-picker select { max-width: min(440px, 100%); }
+.baseline-picker > span, .error-filters > span, .delta-equal { color: var(--muted); }
+.metric-delta { display: inline-block; margin-left: 12px; font-size: 14px; white-space: nowrap; }
+.delta-better { color: var(--green); }
+.delta-worse, .latency-key { color: var(--red); }
+.metric-comparison .live-table td { font-variant-numeric: tabular-nums; min-width: 196px; }
+.metric-comparison .table th { max-width: 360px; white-space: normal; overflow-wrap: anywhere; }
+.metric-comparison .table :is(th, td):first-child { position: sticky; left: 0; background: #f8f9fa; }
+.error-pairs { display: flex; flex-wrap: wrap; gap: 8px; max-height: 192px; overflow: auto; margin-bottom: 18px; }
+.error-pair { display: flex; align-items: center; gap: 18px; padding: 7px 12px; background: white; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); overflow-wrap: anywhere; }
+.error-pair b { color: var(--blue); white-space: nowrap; }
+.error-pair:is(:hover, [aria-current]) { background: var(--blue-light); border-color: var(--blue); }
+.error-filters label { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.error-filters select { max-width: min(280px, 56vw); min-width: 100px; }
+.error-details .live-table .table td:first-child { min-width: 0; }
+.latency-chart { background: white; padding: 18px 24px 14px; border: 1px solid var(--line); border-radius: 8px; font-variant-numeric: tabular-nums; }
+.latency-summary, .latency-axis { display: flex; align-items: center; gap: 8px 24px; flex-wrap: wrap; }
+.latency-summary span:first-child { color: var(--muted); margin-right: auto; }
+.latency-plot { height: 170px; position: relative; margin: 28px 6px 0 66px; }
+.latency-grid { position: absolute; width: 100%; border-top: 1px dashed var(--line); }
+.latency-grid span { position: absolute; right: calc(100% + 10px); transform: translateY(-50%); color: var(--muted); }
+.latency-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.latency-point { position: absolute; transform: translate(-50%, -50%); width: 12px; height: 12px; cursor: help; }
+.latency-point::before { content: ""; position: absolute; inset: 1px; border: 2px solid var(--blue); background: white; border-radius: 50%; }
+.latency-failed::before { background: var(--red); border-color: white; transform: rotate(45deg); border-radius: 0; }
+.latency-point:is(:hover, :focus) { z-index: 1; }
+.latency-point:is(:hover, :focus)::after { content: attr(aria-label); position: absolute; bottom: 16px; left: 50%; transform: translateX(var(--offset)); color: white; background: #30343b; width: max-content; max-width: min(65vw, 360px); padding: 6px 10px; border-radius: 4px; pointer-events: none; }
+.latency-axis { margin: 14px 0 0 60px; justify-content: space-between; color: var(--muted); }
+.latency-axis:not(:has(span)) { justify-content: center; }
+@media (max-width: 600px) {
+  .latency-chart { padding: 12px; }
+  .latency-plot { height: 138px; }
+  .latency-summary span:first-child { flex-basis: 100%; }
+  .metric-comparison .live-table .table td:first-child { min-width: 0; }
+  .compare-two .live-table .table, .error-details .live-table .table { table-layout: fixed; min-width: 0; }
+  .compare-two .table :is(th, td), .error-details .table :is(th, td) { padding: 8px 5px; overflow-wrap: anywhere; }
+  .compare-two .table :is(th, td):first-child { width: 80px; }
+  .compare-two .metric-delta { margin-left: 0; display: block; white-space: normal; }
+  .error-filters label { flex-direction: column; align-items: flex-start; }
+  .error-filters select { max-width: 32vw; }
+  .error-details .data-sample-text { min-width: 0; }
+  .error-details .table th:first-child { width: 48px; }
+  .error-details .table th:is(:nth-child(2), :nth-child(3)) { width: 66px; }
+  .error-details .chip { max-width: 100%; white-space: normal; }
+  .error-details img { max-width: 100%; }
+  .version-diff .table :is(th, td) { padding: 8px 6px; }
+  .version-diff .table :is(th, td):first-child { width: 78px; }
+}
+
+.key-usage { white-space: nowrap; line-height: 1.8; }
+.key-usage summary { cursor: pointer; color: var(--primary, #226b61); }
+.key-usage[open] summary { margin-bottom: 4px; }
+
+.version-finder { min-width: 0; }
+.version-finder summary { cursor: pointer; color: var(--blue); padding: 4px 0; }
+.finder-search { display: flex; gap: 8px; margin: 8px 0; }
+.finder-search input { min-width: 0; }
+.version-finder [data-found-versions] { max-height: 240px; overflow: auto; }
+.version-finder [data-found-versions] > button { display: block; width: 100%; border: 0; background: white; text-align: left; padding: 9px; color: var(--ink); overflow-wrap: anywhere; border-bottom: 1px solid var(--line); }
+.version-finder [data-found-versions] > button:is(:hover,:focus) { background: var(--blue-light); color: var(--blue); }
+.version-finder .heading-actions { margin: 8px 0; font-size: 12px; }
+.evaluation-trend, .service-monitor { min-width: 0; background: white; border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px; margin: 14px 0; font-variant-numeric: tabular-nums; }
+.evaluation-trend .section-heading, .service-monitor .section-heading { margin: 0 0 10px; flex-wrap: wrap; }
+.trend-caption, .service-monitor .section-heading span, .monitor-stats small { color: var(--muted); font-size: 12px; }
+.trend-scroll { overflow-x: auto; padding: 14px 0 6px; }
+.trend-plot { height: 116px; position: relative; margin: 6px 0 10px; background: repeating-linear-gradient(to bottom, var(--line), var(--line) 1px, transparent 1px, transparent 25%); border-bottom: 1px solid var(--line); }
+.trend-plot svg { width: 100%; height: 100%; stroke: var(--blue); stroke-width: 2; }
+.trend-mark { position: absolute; background: white; border: 2px solid var(--blue); border-radius: 50%; width: 11px; height: 11px; transform: translate(-50%, -50%); }
+.trend-reference { background: var(--blue); box-shadow: 0 0 0 4px var(--blue-light); }
+.trend-labels { display: grid; }
+.trend-labels a { display: grid; gap: 4px; text-align: center; padding: 0 5px; font-size: 13px; color: var(--ink); min-width: 0; overflow-wrap: anywhere; }
+.trend-labels a strong { color: var(--blue); }
+.trend-labels a small { color: var(--muted); }
+.trend-labels a:hover span { text-decoration: underline; }
+.monitor-stats { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px; margin-top: 14px; }
+.monitor-stats strong { display: block; font-size: 21px; margin: 4px 0; }
+.monitor-causes { list-style: none; margin: 14px 0 0; padding: 0; }
+.monitor-causes li { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 10px 0 4px; border-top: 1px solid var(--line); }
+.monitor-causes b { color: var(--red); }
+@media (max-width: 760px) {
+  .monitor-stats { grid-template-columns: 1fr 1fr; }
+  .evaluation-trend, .service-monitor { padding: 12px; }
+  .evaluation-trend select { max-width: 140px; }
+}

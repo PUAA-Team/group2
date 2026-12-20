@@ -1,16 +1,18 @@
 """评估对比与服务调用元数据；不在汇总接口返回输入正文。"""
+from datetime import timedelta
 import math
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 
+from ..database import aware, utcnow
 from ..errors import Problem
-from ..job_models import Job, ServiceCall
+from ..job_models import Execution, Job, ServiceCall
 from ..models import Dataset, DatasetVersion, ModelAsset, ModelVersion, User
 from ..permissions import workspace_access
+from .call_lifecycle import QUEUE_LIMIT, idle_deadline
 from .common import serialize
 from .jobs import get_job
-
-METRICS = ("accuracy", "macro_f1", "loss", "validation_loss", "perplexity", "samples", "response_tokens")
+from .reports import METRICS, classification_metrics
 
 
 def compare_evaluations(db, actor, workspace_id, identifiers):
@@ -33,12 +35,18 @@ def compare_evaluations(db, actor, workspace_id, identifiers):
     items = []
     for job in jobs:
         model_version = db.get(ModelVersion, job.model_version_id)
-        model = db.get(ModelAsset, model_version.model_id)
+        model = db.get(ModelAsset, model_version.model_id) if model_version else None
+        if not model or model.workspace_id != workspace_id or model.task_type != task:
+            raise Problem(409, "INVALID_SOURCE", "评估模型来源无法核对")
+        labels, matrix = job.result.get("labels"), job.result.get("confusion_matrix")
+        if task == "llm_sft" or classification_metrics(labels, matrix) is None:
+            labels, matrix = None, None
         metrics = {key: value for key in METRICS if type(value := job.result.get(key)) in (float, int) and math.isfinite(value)}
         items.append({"id": job.id, "name": job.name, "model_id": model.id, "model_name": model.name,
-            "model_version": model_version.version, "created_at": serialize(job)["created_at"], "metrics": metrics,
-            "labels": job.result.get("labels"), "confusion_matrix": job.result.get("confusion_matrix"),
-            "errors_available": "error_samples" in job.result})
+            "model_version_id": model_version.id, "model_version": model_version.version, "created_at": serialize(job)["created_at"], "metrics": metrics,
+            "version_created_at": aware(model_version.created_at).isoformat(),
+            "labels": labels, "confusion_matrix": matrix,
+            "errors_available": "error_samples" in job.result and bool(job.result.get("error_sample_count") or job.result["error_samples"])})
     return {"task_type": task, "dataset": {"id": dataset.id, "name": dataset.name,
         "version_id": version.id, "number": version.number, "sha256": version.sha256},
         "config": first.config, "items": items}
@@ -51,29 +59,73 @@ def service_job(db, actor, workspace_id, job_id):
     return job
 
 
+def failure_reason():
+    # 只允许固定分类进入共享历史和汇总。Worker 错误正文可能含有样本或路径。
+    error = ServiceCall.result["error"].as_string()
+    return case(
+        (ServiceCall.status != "failed", None),
+        (ServiceCall.result["code"].as_string() == "CALL_TIMEOUT", "timeout"),
+        (error == "执行租约超时", "lease_expired"),
+        (error.in_(("服务已结束", "服务执行已人工结案")), "service_ended"),
+        (error == "Worker输出不符合部署标签约束，请检查运行版本", "invalid_label"),
+        else_="execution",
+    )
+
+
+def service_monitor(db, job):
+    now = utcnow()
+    reason = failure_reason().label("reason")
+    recent = db.execute(select(reason, func.count()).where(
+        ServiceCall.job_id == job.id, ServiceCall.completed_at.between(now - timedelta(minutes=15), now),
+        ServiceCall.status.in_(("succeeded", "failed"))).group_by(reason)).all()
+    failures = {code: count for code, count in recent if code}
+    completed = sum(count for _, count in recent)
+    oldest = db.scalar(select(func.min(ServiceCall.created_at)).where(
+        ServiceCall.job_id == job.id, ServiceCall.status == "pending"))
+    lease = db.scalar(select(Execution.lease_until).where(Execution.job_id == job.id, Execution.finished_at.is_(None)))
+    return {"window_minutes": 15, "completed": completed, "failure_counts": failures,
+            "success_rate": (completed - sum(failures.values())) / completed if completed else None,
+            "queue_limit": QUEUE_LIMIT, "timeout_seconds": db.info["settings"].call_timeout_seconds,
+            "oldest_pending_seconds": max(0, int((now - aware(oldest)).total_seconds())) if oldest else None,
+            "lease_expired": aware(lease) < now if lease else None, "as_of": now.isoformat()}
+
+
 def call_history(db, actor, workspace_id, job_id, page, page_size, status):
     service_job(db, actor, workspace_id, job_id)
     query = select(ServiceCall).where(ServiceCall.job_id == job_id)
     if status:
         query = query.where(ServiceCall.status == status)
     total = db.scalar(select(func.count()).select_from(query.subquery()))
-    rows = db.scalars(query.order_by(ServiceCall.created_at.desc(), ServiceCall.id)
-                      .offset((page - 1) * page_size).limit(page_size)).all()
+    rows = db.execute(query.with_only_columns(
+        ServiceCall.id, ServiceCall.status, ServiceCall.created_at, ServiceCall.completed_at,
+        ServiceCall.elapsed_ms, ServiceCall.created_by, failure_reason().label("failure_reason"))
+        .order_by(ServiceCall.created_at.desc(), ServiceCall.id)
+        .offset((page - 1) * page_size).limit(page_size)).all()
     users = {user.id: user.display_name for user in db.scalars(select(User).where(User.id.in_({row.created_by for row in rows})))}
-    return [{"id": row.id, "status": row.status, "created_at": serialize(row)["created_at"],
-             "completed_at": serialize(row)["completed_at"], "elapsed_ms": row.elapsed_ms,
-             "actor_name": users.get(row.created_by, "未知成员")} for row in rows], {
+    return [{"id": row.id, "status": row.status, "created_at": aware(row.created_at).isoformat(),
+             "failure_reason": row.failure_reason,
+             "completed_at": aware(row.completed_at).isoformat() if row.completed_at else None, "elapsed_ms": row.elapsed_ms,
+             "is_mine": row.created_by == actor.id, "actor_name": users.get(row.created_by, "未知成员")} for row in rows], {
                  "page": page, "page_size": page_size, "total": total}
 
 
 def call_statistics(db, actor, workspace_id, job_id):
-    service_job(db, actor, workspace_id, job_id)
+    job = service_job(db, actor, workspace_id, job_id)
     counts = dict(db.execute(select(ServiceCall.status, func.count()).where(
         ServiceCall.job_id == job_id).group_by(ServiceCall.status)).all())
     measured, mean, low, high = db.execute(select(func.count(ServiceCall.elapsed_ms),
         func.avg(ServiceCall.elapsed_ms), func.min(ServiceCall.elapsed_ms), func.max(ServiceCall.elapsed_ms))
         .where(ServiceCall.job_id == job_id)).one()
-    return {"total": sum(counts.values()), "pending": counts.get("pending", 0),
+    # 与记录分页无关，仅取已完成调用的时间、耗时和状态。
+    recent = db.execute(select(ServiceCall.completed_at, ServiceCall.elapsed_ms, ServiceCall.status)
+        .where(ServiceCall.job_id == job_id, ServiceCall.status.in_(("succeeded", "failed")),
+               ServiceCall.completed_at.is_not(None), ServiceCall.elapsed_ms.is_not(None))
+        .order_by(ServiceCall.completed_at.desc(), ServiceCall.id.desc()).limit(50)).all()
+    deadline = idle_deadline(db, job, counts.get("pending", 0))
+    return {"monitor": service_monitor(db, job), "total": sum(counts.values()), "pending": counts.get("pending", 0),
+            "idle_stop_at": deadline.isoformat() if deadline else None,
             "succeeded": counts.get("succeeded", 0), "failed": counts.get("failed", 0),
             "measured_calls": measured, "mean_ms": round(mean) if mean is not None else None,
-            "min_ms": low, "max_ms": high}
+            "min_ms": low, "max_ms": high,
+            "latency_samples": [{"completed_at": aware(at).isoformat(), "elapsed_ms": ms, "status": status}
+                                for at, ms, status in reversed(recent)]}

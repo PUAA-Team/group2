@@ -1,5 +1,6 @@
 import { ACTIONS, badge, btn, description, e, fieldsInfo, input, options, QUOTAS, select, table, taskOptions } from "./components.js?v=stage20a-2";
 import { computeDialog } from "./compute.js?v=stage20a-2";
+import { versionDialog } from "./version-comparison.js?v=stage20a-2";
 import { workflowDialog } from "./workflows.js?v=stage20a-2";
 import { administrationDialog } from "./administration.js?v=stage20a-2";
 import { dataDialog } from "./data-workflows.js?v=stage20a-2";
@@ -18,6 +19,7 @@ function policyFields(item = {}, personal = false) {
 
 // 对话框 kind → 渲染函数路由表（替代原来的 || 串联；新增 kind 只需在此加一行）。
 const DIALOG_RENDERERS = new Map([
+  ["version-compare", versionDialog],
   ...["project-new", "project-edit", "project-archive", "project-delete"].map(kind => [kind, projectDialog]),
   ...["keys-expiry", "keys-example"].map(kind => [kind, keyDialog]),
   ["query-filter", queryDialog],
@@ -27,7 +29,7 @@ const DIALOG_RENDERERS = new Map([
   ...["data-annotation-new", "data-operation-new", "data-publish", "annotation-publish", "data-cancel"].map(kind => [kind, dataDialog]),
   ...["settings-edit", "connection-new", "connection-edit", "invite-new", "password-own", "password-reset", "profile", "workspace-edit", "workspace-invite", "workspace-join", "workspace-delete", "member-remove", "user-access", "group-members"].map(kind => [kind, administrationDialog]),
   ...["enroll-new", "local-worker", "node-edit", "node-toggle", "node-revoke", "enrollment-revoke", "local-stop"].map(kind => [kind, computeDialog]),
-  ...["job-new", "job-edit", "job-stop", "job-priority", "service-invoke", "key-new", "key-revoke", "key-rotate"].map(kind => [kind, workflowDialog]),
+  ...["job-new", "job-edit", "job-stop", "job-priority", "service-invoke", "call-result", "key-new", "key-revoke", "key-rotate"].map(kind => [kind, workflowDialog]),
 ]);
 
 export function renderDialog(modal, ctx) {

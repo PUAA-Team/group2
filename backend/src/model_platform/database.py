@@ -38,5 +38,6 @@ def make_session_factory(engine):
 
 def get_db(request: Request):
     with request.app.state.sessions() as db:
+        db.info["settings"] = request.app.state.settings
         request.state.db = db
         yield db

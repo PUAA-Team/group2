@@ -25,6 +25,8 @@ class Settings:
     password_reset_code_minutes: int = field(default_factory=lambda: int(os.environ.get("MT_PASSWORD_RESET_CODE_MINUTES") or 15))
     max_upload_bytes: int = 10 * 1024 * 1024
     max_samples: int = 10000
+    call_timeout_seconds: int = field(default_factory=lambda: int(os.environ.get("MT_CALL_TIMEOUT_SECONDS") or 120))
+    key_calls_per_minute: int = field(default_factory=lambda: int(os.environ.get("MT_KEY_CALLS_PER_MINUTE") or 60))
     node_timeout_seconds: int = 20
     heartbeat_seconds: int = 3
     enrollment_seconds: int = 600
@@ -37,6 +39,8 @@ class Settings:
     local_model_cache: str = field(default_factory=lambda: os.environ.get("MT_MODEL_CACHE") or "D:/model-training-demo/worker-llm-runtime/cache/huggingface")
 
     def __post_init__(self):
+        if not 1 <= self.call_timeout_seconds <= 86400 or not 1 <= self.key_calls_per_minute <= 100000:
+            raise ValueError("推理超时须为 1～86400 秒，每把密钥每分钟限额须为 1～100000 次")
         if not self.runtime_dir.is_absolute():
             raise ValueError("MT_RUNTIME_DIR 必须是绝对路径")
         if "*" in self.allowed_origins:

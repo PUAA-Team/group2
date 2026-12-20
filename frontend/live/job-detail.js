@@ -1,4 +1,4 @@
-import { badge, btn, can, card, date, e, fieldsInfo, pageHeader, table, tag, TASKS } from "./components.js?v=stage20a-2";
+import { badge, btn, can, card, date, e, fieldsInfo, link, pageHeader, table, tag, TASKS } from "./components.js?v=stage20a-2";
 import { reviewButton } from './governance.js?v=stage20a-2';
 
 const statusNames = { draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中", stopping: "停止中", stopped: "已停止", cancelled: "已取消", succeeded: "已完成", failed: "失败" };
@@ -25,7 +25,11 @@ export function renderTrainingDetail(ctx, metricChart) {
     const logs = events.filter(event => event.type === "log").map(event => event.payload.message || "").filter(message => !search || message.toLowerCase().includes(search.toLowerCase()));
     panel = `<div class="toolbar"><form class="toolbar-left" data-form="logs-search"><input class="input" type="search" name="log_q" aria-label="搜索日志" placeholder="搜索日志" value="${e(search)}"/><button class="btn btn-secondary" type="submit">搜索</button></form><div class="heading-actions"><a class="btn btn-secondary" href="/api/v1/workspaces/${e(ctx.workspace.id)}/jobs/${e(job.id)}/logs">下载完整日志</a>${can(ctx, "assistants.use") ? btn("智能解释", "assistant-logs-new", job.id) : ""}${btn("刷新", "refresh")}</div></div><pre class="execution-log console-log">${e(logs.join("\n") || "暂无匹配日志")}</pre>`;
   } else if (tab === "outputs") {
-    const controls = (job.status === "succeeded" && job.artifact_sha256 ? `<a class="btn btn-secondary" href="/api/v1/workspaces/${e(ctx.workspace.id)}/jobs/${e(job.id)}/artifact">下载产物</a>` : "") +
+    const version = job.output_model_version_id;
+    const filter = `?model_version_id=${encodeURIComponent(version)}`;
+    const controls = (version && can(ctx, "training.read") ? link("查看评估", "/evaluation" + filter) : "") +
+      (version && can(ctx, "services.read") ? link("查看服务", "/services" + filter) : "") +
+      (job.status === "succeeded" && job.artifact_sha256 && can(ctx, "training.read") && can(ctx, "models.download") ? `<a class="btn btn-secondary" href="/api/v1/workspaces/${e(ctx.workspace.id)}/jobs/${e(job.id)}/artifact">下载产物</a>` : "") +
       (job.output_model_version_id && write ? btn("创建评估", "workflow-evaluate", job.output_model_version_id) : "") +
       (job.output_model_version_id && can(ctx, "services.write") ? btn("部署服务", "workflow-deploy", job.output_model_version_id, "primary") : "");
     panel = job.status === "succeeded" ? card(`<div class="card-header"><h2>模型产物</h2><div class="heading-actions">${controls}</div></div>${fieldsInfo([["模型版本", e(job.output_model_version_id || "—")], ["文件大小", job.artifact_bytes == null ? "—" : `${(job.artifact_bytes / 1024).toFixed(1)} KiB`], ["SHA256", `<span class="live-break">${e(job.artifact_sha256 || "—")}</span>`]])}`) : '<div class="empty-state"><h3>暂无模型产物</h3></div>';

@@ -38,6 +38,8 @@ test('密钥列表仅显示标识与实际记录数，示例不嵌入真实凭�
   assert.ok(!html.includes('do-not-show') && !html.includes('private-digest-4f78da'));
   const sample = keyExample(ctx, key);
   assert.ok(sample.command.includes('${MT_API_KEY}') && sample.command.includes('${CALL_ID}') && !sample.command.includes('\n+'));
+  assert.match(sample.command, /\nCALL_ID=\$\(curl/);
+  assert.match(sample.command, /for attempt in/);
   assert.deepEqual(JSON.parse(sample.request), { text: '待推理文本' });
   assert.equal(keyDialog({ kind: 'keys-example', item: sample }).readOnly, true);
 });

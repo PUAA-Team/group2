@@ -141,6 +141,8 @@ def test_evaluation_report_metrics_unknown_values_and_exports(app, admin, worksp
     assert datetime.fromisoformat(summary['created_at']).tzinfo is not None
     assert summary['metrics']['accuracy'] == 0
     first, second = summary['per_class']
+    assert (first["correct"], first["incorrect"]) == (1, 1)
+    assert (second["correct"], second["incorrect"]) == (0, 0)
     assert first['precision'] == 1 and first['recall'] == 0.5 and first['f1'] == 2 / 3
     assert second['precision'] == 0 and second['recall'] is None and second['support'] == 0
     exported = admin.get(path + '/evaluation-report?format=json'); assert exported.status_code == 200

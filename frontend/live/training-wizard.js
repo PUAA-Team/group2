@@ -1,15 +1,21 @@
 import { btn, can, card, e, fieldsInfo, input, options, pageHeader, select, tag, TASKS, workspaceRequired } from "./components.js?v=stage20a-2";
+import { versionFinder } from "./version-finder.js?v=stage20a-2";
 import { nodeOptions } from "./resource-options.js?v=stage20a-2";
 
 const steps = ["任务与模型", "数据集", "参数与资源", "核对提交"];
 const numbers = ["epochs", "batch_size", "learning_rate", "validation_ratio", "seed", "max_length", "lora_rank"];
 const defaults = task => ({ epochs: task === "llm_sft" ? 1 : 5, batch_size: task === "llm_sft" ? 1 : 8, learning_rate: task === "llm_sft" ? 0.0002 : 0.01, validation_ratio: 0.2, seed: 42, max_length: 128, lora_rank: 4 });
 
+function draftKey(ctx) {
+  return ctx.params?.get("edit") || ctx.params?.get("copy") || ctx.params?.get("model_version") || "new";
+}
+
 export function initialDraft(ctx, source) {
   const models = ctx.data.options?.models || [];
-  const model = models.find(item => item.id === (source?.model_version_id || ctx.params?.get("model_version"))) || models[0];
+  const requested = source?.model_version_id || ctx.params?.get("model_version");
+  const model = requested ? models.find(item => item.id === requested) : models[0];
   const task = model?.task_type || "text_classification";
-  return { workspaceId: ctx.workspace.id, key: ctx.params?.get("edit") || ctx.params?.get("copy") || "new", step: 0,
+  return { workspaceId: ctx.workspace.id, key: draftKey(ctx), step: 0,
     editId: ctx.params?.get("edit") ? source?.id : null, created: null, revision: source?.revision,
     values: { name: source ? source.name + (ctx.params?.get("edit") ? "" : " · 副本") : "", task_type: task,
       project_id: source?.project_id || ctx.params?.get("project") || "", model_version_id: model?.id || "",
@@ -18,7 +24,7 @@ export function initialDraft(ctx, source) {
 }
 
 export function ensureDraft(ctx) {
-  const key = ctx.params?.get("edit") || ctx.params?.get("copy") || "new";
+  const key = draftKey(ctx);
   if (!ctx.wizard || ctx.wizard.workspaceId !== ctx.workspace.id || ctx.wizard.key !== key) ctx.wizard = initialDraft(ctx, ctx.data.sourceJob);
   return ctx.wizard;
 }
@@ -47,11 +53,14 @@ export function renderWizard(ctx) {
   if (!can(ctx, "training.write")) return pageHeader("无权创建训练");
   const draft = ensureDraft(ctx), v = draft.values, choices = ctx.data.options || { models: [], datasets: [] };
   const model = choices.models.find(item => item.id === v.model_version_id);
+  if (!model && (ctx.params?.get("model_version") || ctx.data.sourceJob?.model_version_id)) {
+    return pageHeader("指定模型版本不可用") + '<a class="entity-link" href="#/models">返回模型仓库</a>';
+  }
   const compatible = choices.datasets.filter(item => item.task_type === v.task_type && !["validation", "test"].includes(item.provenance?.partition));
   let fields;
   if (draft.step === 0) fields = input("训练任务名称", "name", v.name, 'required maxlength="100"') + `<div class="live-field-grid">${select("任务类型", "task_type", options(Object.entries(TASKS), v.task_type), "required data-wizard-task")}${select("训练项目", "project_id", options([["", "未分组"], ...(ctx.data.projects || []).map(item => [item.id, item.name])], v.project_id))}</div>` +
-    select("模型版本", "model_version_id", options(choices.models.filter(item => item.task_type === v.task_type).map(item => [item.id, `${item.name} / ${item.version}`]), v.model_version_id), "required data-wizard-model") + (model ? `<div class="console-selection">${tag(TASKS[v.task_type])}${tag(model.trainer_id === "qwen-lora-v1" ? "LoRA" : model.source_ref?.startsWith("artifact://") ? "继续训练" : "基础训练")}${tag(model.version)}</div>` : '<div class="notice">请先登记兼容的模型版本。</div>');
-  if (draft.step === 1) fields = select("数据集版本", "dataset_version_id", options([["", "请选择数据版本"], ...compatible.map(item => [item.id, `${item.name} / v${item.number} / ${item.sample_count} 条`])], v.dataset_version_id), "required data-wizard-dataset") +
+    select("模型版本", "model_version_id", options(choices.models.filter(item => item.task_type === v.task_type).map(item => [item.id, `${item.name} / ${item.version}`]), v.model_version_id), "required data-wizard-model") + versionFinder("models", "train") + (model ? `<div class="console-selection">${tag(TASKS[v.task_type])}${tag(model.trainer_id === "qwen-lora-v1" ? "LoRA" : model.source_ref?.startsWith("artifact://") ? "继续训练" : "基础训练")}${tag(model.version)}</div>` : '<div class="notice">请先登记兼容的模型版本。</div>');
+  if (draft.step === 1) fields = select("数据集版本", "dataset_version_id", options([["", "请选择数据版本"], ...compatible.map(item => [item.id, `${item.name} / v${item.number} / ${item.sample_count} 条`])], v.dataset_version_id), "required data-wizard-dataset") + versionFinder("datasets", "train") +
     `<div class="heading-actions">${btn("样本预览", "wizard-preview", "", "secondary", !v.dataset_version_id)}<a class="entity-link" href="#/datasets/new">导入数据集</a></div>` + (draft.preview ? `<pre class="template-preview">${e(JSON.stringify(draft.preview.samples, null, 2))}</pre>` : "") + (!compatible.length ? '<div class="notice">当前任务尚无可训练的数据版本。</div>' : "");
   if (draft.step === 2) {
     const templates = (ctx.data.parameterTemplates || []).filter(item => !item.archived && item.task_type === v.task_type && item.trainer_id === model?.trainer_id);

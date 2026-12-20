@@ -5,7 +5,7 @@ export const pageTitle = path => [...NAV_GROUPS.flatMap(group => group.children)
 export const TASKS = { text_classification: "文本分类", image_classification: "图像分类", llm_sft: "指令微调" };
 export const ACTIONS = [
   ["workspaces.create", "创建空间"], ["members.manage", "管理成员"], ["models.read", "查看模型"],
-  ["models.write", "维护模型"], ["datasets.read", "查看数据"], ["datasets.write", "维护数据"],
+  ["models.write", "维护模型"], ["models.download", "下载权重"], ["datasets.read", "查看数据"], ["datasets.write", "维护数据"],
   ["audit.read", "查看审计"], ["users.manage", "管理用户"], ["groups.manage", "管理用户组"],
   ["resources.read", "查看资源"], ["resources.manage", "管理资源"],
   ["training.read", "查看训练"], ["training.write", "管理训练"], ["services.read", "查看服务"], ["services.write", "管理服务"], ["services.invoke", "调用服务"],
