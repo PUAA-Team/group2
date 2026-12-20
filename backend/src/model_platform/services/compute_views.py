@@ -2,7 +2,7 @@ from datetime import timedelta
 
 from sqlalchemy import and_, case, func, or_, select
 
-from ..compute_models import ComputeDevice, ComputeNode
+from ..compute_models import MANAGED_MOCK_PREFIX, ComputeDevice, ComputeNode
 from ..database import aware, utcnow
 from ..governance_models import DevicePolicy
 from .common import serialize
@@ -17,6 +17,7 @@ def node_view(db, node, settings, *, actor=None):
         .outerjoin(DevicePolicy, DevicePolicy.id == ComputeDevice.id)
         .where(ComputeDevice.node_id == node.id).order_by(ComputeDevice.kind, ComputeDevice.id))
     value.update(status=status, online=online,
+                 managed_mock=node.installation_id.startswith(MANAGED_MOCK_PREFIX),
                  devices=[device_view(device, node, online, rule or {}, actor) for device, rule in devices])
     return value
 

@@ -69,6 +69,8 @@ def control(db, node, execution_id):
 
 def input_path(db, settings, node, execution_id, model=False):
     execution, job = owned_execution(db, node, execution_id)
+    if job.mock:
+        raise Problem(409, "MOCK_NO_INPUT_FILES", "模拟执行不下载数据或模型文件")
     if execution.finished_at:
         raise Problem(409, "EXECUTION_FINISHED", "执行已结束")
     if model:
@@ -93,7 +95,7 @@ def input_path(db, settings, node, execution_id, model=False):
 
 def store_artifact(db, settings, node, execution_id, content):
     execution, job = owned_execution(db, node, execution_id, lock=True)
-    if job.kind != "train" or execution.finished_at or job.status not in {"preparing", "running"}:
+    if job.mock or job.kind != "train" or execution.finished_at or job.status not in {"preparing", "running"}:
         raise Problem(409, "INVALID_STATE", "当前执行不能上传产物")
     sha = validate_artifact(content, job.snapshot["trainer_id"])
     if job.artifact_sha256:
@@ -132,7 +134,7 @@ def store_artifact(db, settings, node, execution_id, content):
     return {"sha256": sha}
 
 
-def _training_outcome(db, execution, status, result):
+def _training_outcome(db, execution, status, result, mock=False):
     """仅在结案事务中写一次，涵盖子进程尚未启动和产物传输失败的情况。"""
     level, message = "INFO", "模型产物已接收，训练完成"
     if status == "stopped":
@@ -145,6 +147,8 @@ def _training_outcome(db, execution, status, result):
                   "EMPTY_DATASET": "数据集为空", "RUNTIME_ERROR": "运行时异常"}.get(str(result.get("failure_code")))
         level, message = "ERROR", f"{stage}失败" + (f"：{reason}" if reason else "")
     # 不把原始异常、路径或第三方库堆栈复制到可下载的日志。
+    if mock and status == "succeeded":
+        message = "模拟调度完成，未启动真实训练或生成模型权重"
     execution.event_seq += 1
     db.add(ExecutionEvent(id=f"{execution.id}:{execution.event_seq}", execution_id=execution.id,
         seq=execution.event_seq, type="log", payload={"message": message, "level": level}))
@@ -163,7 +167,7 @@ def finish(db, node, execution_id, payload, settings=None):
         from .evaluation_errors import validate_errors
         validate_errors(db, settings, job, payload.result)
     status = "stopped" if job.status == "stopping" else payload.status
-    if status == "succeeded" and job.kind == "train" and not job.artifact_sha256:
+    if status == "succeeded" and job.kind == "train" and not job.mock and not job.artifact_sha256:
         raise Problem(409, "ARTIFACT_REQUIRED", "成功训练需要先回传模型产物")
     if status == "succeeded" and job.kind == "service":
         status = "stopped"
@@ -180,7 +184,7 @@ def finish(db, node, execution_id, payload, settings=None):
         db.rollback()
         raise Problem(409, "INVALID_STATE", "任务当前状态不允许结案")
     db.refresh(job)
-    if status == "succeeded" and job.kind == "train":
+    if status == "succeeded" and job.kind == "train" and not job.mock:
         version = db.get(ModelVersion, job.model_version_id)
         output = ModelVersion(id=new_id("mvr"), model_id=version.model_id, version=f"run-{job.id[-12:]}",
                               source_ref=f"artifact://{job.id}", status="available", created_by=job.created_by)
@@ -200,7 +204,7 @@ def finish(db, node, execution_id, payload, settings=None):
         audit(db, actor, "jobs.preempt.requeue", requeued.id, job.workspace_id)
     execution.status, execution.finished_at, execution.finish_digest = status, utcnow(), fingerprint
     if job.kind == "train":
-        _training_outcome(db, execution, status, payload.result)
+        _training_outcome(db, execution, status, payload.result, mock=job.mock)
     db.execute(update(ComputeDevice).where(
         ComputeDevice.reserved_execution_id.startswith(execution.id, autoescape=True)).values(reserved_execution_id=None))
     if job.kind == "service":
