@@ -10,7 +10,7 @@ const stages = new Map([
 
 // 只信任任务的结构化回报。日志、搜索词、URL 和模型输出都不能提供参数值。
 export function suggestedBatch(job) {
-  if (job?.kind !== "train" || job.status !== "failed" || job.result?.failure_stage !== "training"
+  if (job?.kind !== "train" || job.mock || job.status !== "failed" || job.result?.failure_stage !== "training"
       || job.result.failure_code !== "OUT_OF_MEMORY") return null;
   const batch = job.config?.batch_size;
   return Number.isInteger(batch) && batch > 1 && batch <= 64 ? Math.floor(batch / 2) : null;
@@ -25,6 +25,8 @@ export function repairBatch(ctx, job) {
 }
 
 export function explainFailure(job) {
+  if (job.mock) return { label: "模拟调度", code: job.result?.failure_code ?? null,
+    advice: "该任务未执行真实训练。请检查模拟节点状态、卡数和调度日志。", batch: null };
   const { failure_stage: stage, failure_code: code } = job.result || {};
   const [label, check] = stages.get(stage) || ["阶段未知", "证据不足，请核对任务错误和最后几条日志。"];
   const batch = suggestedBatch(job);

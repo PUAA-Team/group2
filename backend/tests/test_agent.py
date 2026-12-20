@@ -101,3 +101,24 @@ def test_agent_result_is_a_closed_schema(extra):
     with pytest.raises(Problem) as error:
         normalize("agent", json.dumps({"answer": "建议", "tool": "none", **extra}), {})
     assert error.value.code == "INVALID_OUTPUT"
+
+
+def test_tool_separates_managed_mock_capacity_and_queue_types(app, admin, workspace):
+    from model_platform.services.mock_worker import run_mock
+    base, payload = prepare(app, admin, workspace)
+    node = admin.post("/api/v1/admin/mock-nodes", json={
+        "workspace_id": workspace, "name": "托管模拟八卡", "gpu_count": 8,
+    })
+    assert node.status_code == 201, node.text
+    assert not run_mock(app.state.sessions, app.state.settings)
+    real = submit(admin, base, {**payload, "device_kind": "cuda", "name": "真实任务"})
+    fake = submit(admin, base, {**payload, "device_kind": "cuda", "mock": True,
+                                "gpu_count": 8, "name": "模拟任务"})
+    url = base + "/agent-tools"
+    resources = admin.post(url, json={"tool": "resources"}).json()["data"]["rows"]
+    assert [(x["mock"], x["idle_gpu"]) for x in resources] == [(True, 8)]
+    jobs = {x["id"]: x for x in admin.post(url, json={"tool": "queued"}).json()["data"]["rows"]}
+    assert jobs[real["id"]]["mock"] is False
+    assert jobs[real["id"]]["queue_reason"] == "等待可见且规格匹配的设备"
+    assert jobs[fake["id"]]["mock"] is True and jobs[fake["id"]]["gpu_count"] == 8
+    assert jobs[fake["id"]]["queue_reason"] == "等待模拟调度"

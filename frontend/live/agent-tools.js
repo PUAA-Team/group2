@@ -57,9 +57,13 @@ export function describeQuery(data) {
   if (!rows.length) return { trace, text: tool === "detail" ? "未找到本人可查询的这项训练。" :
     tool === "resources" ? "当前没有授权给你的训练设备。" : "当前范围内没有符合条件的训练。", rows: [] };
   if (tool === "resources") {
-    const sum = key => rows.reduce((n, row) => n + row[key], 0);
-    return { trace, text: "共 " + total + " 个授权节点。所列 " + rows.length + " 个节点中，空闲 GPU " +
-      sum("idle_gpu") + " / " + sum("gpu") + " 张。实际分配还取决于额度与训练环境。", rows };
+    const sum = (key, mock) => rows.filter(row => Boolean(row.mock) === mock)
+      .reduce((n, row) => n + row[key], 0);
+    const simulated = rows.some(row => row.mock)
+      ? "；模拟 GPU " + sum("idle_gpu", true) + " / " + sum("gpu", true) + " 张（不用于真实训练）" : "";
+    return { trace, text: "共 " + total + " 个授权节点。所列 " + rows.length + " 个节点中，真实空闲 GPU " +
+      sum("idle_gpu", false) + " / " + sum("gpu", false) + " 张" + simulated +
+      "。实际分配还取决于工作空间授权、节点与训练环境。", rows };
   }
   const jobs = rows.map(job => ({ ...job, state: statuses[job.status] || job.status,
     diagnosis: job.status === "failed" ? explainFailure(job) : null }));

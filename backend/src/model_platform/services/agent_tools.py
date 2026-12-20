@@ -26,6 +26,7 @@ def _jobs(db, settings, actor, workspace_id, payload):
         rows.append({
             "id": job.id, "name": job.name, "kind": job.kind, "status": job.status,
             "created_at": aware(job.created_at).isoformat(), "device_kind": job.device_kind,
+            "mock": job.mock, "gpu_count": job.gpu_count,
             "model_version_id": job.model_version_id, "dataset_version_id": job.dataset_version_id,
             "config": {"batch_size": job.config.get("batch_size")},
             "queue_reason": queue_reason(db, job, settings)[1],
@@ -43,6 +44,7 @@ def _resources(db, settings, actor, workspace_id, limit):
             continue
         accepting = node_accepts_tasks(node, settings)
         row = nodes.setdefault(node.id, {"name": node.name, "accepting": accepting,
+                                         "mock": bool((node.inventory or {}).get("is_mock")),
                                          "gpu": 0, "idle_gpu": 0, "cpu": 0})
         if device.kind == "cuda":
             row["gpu"] += 1

@@ -145,7 +145,7 @@ watch([open, index, status, () => thread.value.turns.length], () => {
             <span :class="{ danger: row.status === 'failed' }">{{ row.id ? row.state : row.accepting ? "接收任务" : "暂不接收" }}</span>
           </div>
           <template v-if="row.id">
-            <div class="meta">{{ clock(row.created_at) }} · {{ row.device_kind === 'cuda' ? 'GPU' : 'CPU' }}</div>
+            <div class="meta">{{ clock(row.created_at) }} · {{ row.mock ? '模拟 · ' + row.gpu_count + ' 张卡' : row.device_kind === 'cuda' ? 'GPU' : 'CPU' }}</div>
             <template v-if="row.diagnosis">
               <b>{{ row.diagnosis.label }}</b> · {{ row.diagnosis.code || "未上报错误码" }}
               <p>{{ row.diagnosis.advice }}</p>
@@ -157,7 +157,7 @@ watch([open, index, status, () => thread.value.turns.length], () => {
               <button v-if="row.diagnosis?.batch && canRepair" class="action" @click="go('/train/new?copy=' + row.id + '&repair=oom')">预览配置副本</button>
             </div>
           </template>
-          <p v-else>空闲 GPU {{ row.idle_gpu }} / {{ row.gpu }} 张 · CPU {{ row.cpu }} 个</p>
+          <p v-else>{{ row.mock ? "模拟 GPU" : "真实 GPU" }} 空闲 {{ row.idle_gpu }} / {{ row.gpu }} 张<span v-if="!row.mock"> · CPU {{ row.cpu }} 个</span></p>
         </section>
         <button v-if="turn.link === '/train/new' && ctx.path === '/train/new'" class="action"
           :disabled="busy || ctx.loading" @click="generate(turn)">按当前表单生成建议</button>

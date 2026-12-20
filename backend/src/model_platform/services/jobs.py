@@ -1,3 +1,4 @@
+from collections import Counter
 from datetime import timedelta
 import hashlib
 import json
@@ -12,6 +13,7 @@ from ..job_schemas import JobInput
 from ..models import Dataset, DatasetVersion, ModelAsset, ModelVersion, User
 from ..permissions import effective_policy, workspace_access, workspace_effective_quota
 from .common import audit, commit, find_asset, revision_update, serialize
+from .compute import lock_node
 from .dataset_files import parse_samples
 from .file_storage import read_verified, resolve_key
 from .asset_lifecycle import ensure_active, lock_active
@@ -53,7 +55,9 @@ def inputs(db, workspace_id, payload):
     if payload.project_id:
         lock_active(db, find_asset(db, Project, workspace_id, payload.project_id))
     if payload.node_id:
-        find_asset(db, ComputeNode, workspace_id, payload.node_id)
+        target = find_asset(db, ComputeNode, workspace_id, payload.node_id)
+        if bool((target.inventory or {}).get("is_mock")) != payload.mock:
+            raise Problem(422, "NODE_MODE_MISMATCH", "真实任务和模拟任务必须使用各自类型的节点")
     data = db.get(DatasetVersion, payload.dataset_version_id) if payload.dataset_version_id else None
     dataset = db.get(Dataset, data.dataset_id) if data else None
     ensure_active(dataset)
@@ -98,16 +102,40 @@ def submit_job(db, settings, actor, job, expected):
     payload = JobInput(**{key: getattr(job, key) for key in JobInput.model_fields})
     model, version, data, dataset = inputs(db, job.workspace_id, payload)
     if job.node_id:
+        target = find_asset(db, ComputeNode, job.workspace_id, job.node_id)
+        lock_node(db, target)
+        if (target.workspace_id != job.workspace_id or target.revoked or
+                bool((target.inventory or {}).get("is_mock")) != job.mock):
+            raise Problem(409, "NODE_UNAVAILABLE", "节点已更改或退役，请重新选择")
         devices = job_devices(db, job, db.get(User, job.created_by))
         if devices and not any(purpose_matches(purpose, job.kind) for _, _, purpose in devices):
             raise Problem(409, "DEVICE_PURPOSE_MISMATCH", "指定节点的设备用途与任务不匹配，请更换节点或自动选择")
-    source = source_job(db, job.workspace_id, version)
-    uploaded_model = version.source_ref.startswith("upload://") and version.status == "available" and version.storage_key
-    if not source and not uploaded_model and version.source_ref != BUILTINS.get(model.trainer_id):
+    if job.mock:
+        candidates = {}
+        counts = Counter()
+        for node, device, purpose in job_devices(db, job, db.get(User, job.created_by)):
+            runtime = (node.inventory or {}).get("runtime", {})
+            if (node.enabled and node.inventory.get("is_mock") and purpose_matches(purpose, "train")
+                    and model.trainer_id in runtime.get("trainers", ())
+                    and device_fits(job, device, runtime)):
+                counts[node.id] += 1
+                candidates[node.id] = node
+        for candidate_id in sorted(candidates):
+            if counts[candidate_id] < job.gpu_count:
+                continue
+            candidate = candidates[candidate_id]
+            lock_node(db, candidate)
+            if (node_accepts_tasks(candidate, settings) and candidate.workspace_id == job.workspace_id):
+                break
+        else:
+            raise Problem(409, "MOCK_CAPACITY_UNAVAILABLE", "本空间没有在线且匹配卡数、显存和用途的模拟节点")
+    source = None if job.mock else source_job(db, job.workspace_id, version)
+    uploaded_model = not job.mock and version.source_ref.startswith("upload://") and version.status == "available" and version.storage_key
+    if not job.mock and not source and not uploaded_model and version.source_ref != BUILTINS.get(model.trainer_id):
         raise Problem(422, "MODEL_SOURCE_UNSUPPORTED", "当前训练器支持预置基础模型、平台训练产物或受控导入权重，请登记兼容来源")
     if uploaded_model:
         read_verified(settings, version.storage_key, version.sha256, missing_message="导入的模型权重文件缺失")
-    if data:
+    if data and not job.mock:
         path = resolve_key(settings, data.storage_key)
         if not path.is_file():
             raise Problem(409, "DATA_NOT_READY", "数据版本文件缺失")
@@ -115,7 +143,6 @@ def submit_job(db, settings, actor, job, expected):
         if metadata["sha256"] != data.sha256:
             raise Problem(409, "DATA_CHANGED", "数据文件校验失败")
         if model.task_type != "llm_sft":
-            from collections import Counter
             labels = Counter(row["label"] for row in rows)
             if not 2 <= len(labels) <= 32 or min(labels.values()) < 2 or any(len(label) > 100 for label in labels):
                 raise Problem(422, "INSUFFICIENT_SAMPLES", "分类数据需2～32类、每类至少两条，标签不超过100字")
@@ -123,7 +150,7 @@ def submit_job(db, settings, actor, job, expected):
             raise Problem(422, "INSUFFICIENT_SAMPLES", "指令数据至少两条")
     lock_platform_settings(db)
     config = platform_config(db)
-    queued = db.scalar(select(func.count()).select_from(Job).where(Job.status == "queued"))
+    queued = db.scalar(select(func.count()).select_from(Job).where(Job.status == "queued", Job.mock.is_(job.mock)))
     if queued >= config.max_queued_jobs:
         raise Problem(429, "QUEUE_LIMIT", "平台排队任务已达上限，请稍后重试")
     db.execute(update(User).where(User.id == actor.id).values(revision=User.revision)
@@ -201,7 +228,8 @@ def queue_reason(db, job, settings):
         workspace_access(db, owner, job.workspace_id, action_for(job.kind, True))
     except Problem:
         return "waiting", "等待可用资源或执行额度"
-    configured = job_devices(db, job, owner)
+    configured = [(node, device, purpose) for node, device, purpose in job_devices(db, job, owner)
+                  if bool((node.inventory or {}).get("is_mock")) == job.mock]
     matching = [(node, device) for node, device, purpose in configured if purpose_matches(purpose, job.kind)]
     if configured and not matching:
         return "no_matching_purpose", "等待用途匹配的设备"
@@ -209,6 +237,7 @@ def queue_reason(db, job, settings):
     reason = "等待可见且规格匹配的设备"
     progress = 0
     slots_used = {}
+    matching_idle = Counter()
     for node, device in matching:
         runtime = node.inventory.get("runtime", {})
         if not device_fits(job, device, runtime):
@@ -226,12 +255,16 @@ def queue_reason(db, job, settings):
                 slots_used[node.id] = db.scalar(select(func.count()).select_from(Execution).where(
                     Execution.node_id == node.id, Execution.finished_at.is_(None)))
             if slots_used[node.id] < node.slots:
-                break
+                matching_idle[node.id] += 1
+                if matching_idle[node.id] >= job.gpu_count:
+                    break
         if progress < 3:
             progress, reason = 3, "等待设备或节点槽位释放"
     else:
         return "no_available_device", reason
-    active = select(func.count()).select_from(Job).where(Job.status.in_(ACTIVE))
+    if job.mock:
+        return "waiting", "等待模拟调度"
+    active = select(func.count()).select_from(Job).where(Job.status.in_(ACTIVE), Job.mock.is_(False))
     if (db.scalar(active) >= platform_config(db).global_concurrent_jobs
             or not personal_capacity_available(db, owner, job.device_kind, job.workspace_id)
             or not allocation_allowed(db, owner, job.device_kind, lock=False)

@@ -85,3 +85,11 @@ test("无效或未知配置不写入，短训练只建议一轮", () => {
   assert.equal(proposeConfig("短训练配置建议", draft).changes[0].value, 1);
   assert.deepEqual(draft.values, { epochs: 2, batch_size: 1 });
 });
+
+test("助手的空闲卡数不把模拟 GPU 计入真实 GPU", () => {
+  const result = describeQuery({tool:"resources", observed_at:"today", total:2, rows: [
+    { mock:false, idle_gpu:1, gpu:2 }, { mock:true, idle_gpu:4, gpu:8 },
+  ]});
+  assert.match(result.text, /真实空闲 GPU 1 \/ 2/);
+  assert.match(result.text, /模拟 GPU 4 \/ 8/);
+});

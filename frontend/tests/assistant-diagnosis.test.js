@@ -122,3 +122,27 @@ test("日志解释引用脱敏片段、转义内容、无调整不采纳，兼�
   ctx.data.preview.text = "旧格式";
   assert.match(renderAssistant(ctx), /#3/);
 });
+
+test("复制或编辑模拟任务保留卡数，模拟故障不生成真实显存修复建议", async () => {
+  const ctx = context();
+  Object.assign(ctx.data.item, { mock: true, gpu_count: 4, node_id: "mock-node" });
+  assert.match(renderTrainingDetail(ctx), /并未执行真实训练|未执行真实训练/);
+  assert.doesNotMatch(renderTrainingDetail(ctx), /repair=oom/);
+  for (const route of ["copy=j1", "edit=j1"]) {
+    ctx.params = new URLSearchParams(route);
+    const draft = ensureDraft(ctx);
+    assert.equal(draft.values.mock, true);
+    assert.equal(draft.values.gpu_count, 4);
+    assert.equal(draft.values.batch_size, 9);
+  }
+  ctx.params = new URLSearchParams("copy=j1");
+  ensureDraft(ctx);
+  const calls = [];
+  await persistTraining({ async request(path, options) {
+    calls.push(path);
+    assert.equal(options.body.mock, true);
+    assert.equal(options.body.gpu_count, 4);
+    return { data: { id: "new-mock", status: "draft" } };
+  } }, ctx, false);
+  assert.deepEqual(calls, ["/workspaces/w/jobs"]);
+});
