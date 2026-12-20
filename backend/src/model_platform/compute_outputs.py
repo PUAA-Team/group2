@@ -32,6 +32,7 @@ class NodeOut(Entity):
     last_inventory_at: datetime | None
     probe_request_id: str | None
     inventory: InventoryInput
+    managed_mock: bool = False
     active_executions: list[str]
     revision: int
     status: str

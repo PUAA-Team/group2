@@ -1,22 +1,24 @@
 from typing import Literal
 
 from fastapi import APIRouter, Request, Response
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from ..compute_models import ComputeNode, Enrollment
 from ..compute_outputs import EnrollmentOut, EnrollmentStatus, NodeOut, NodePage, ResourceDashboardOut
-from ..compute_schemas import EnrollmentInput, LocalWorkerInput, NodePatch
+from ..compute_schemas import EnrollmentInput, LocalWorkerInput, MockNodeInput, NodePatch
 from ..database import aware, new_id, utcnow
 from ..errors import Problem, response
 from ..governance_schemas import DevicePurpose
 from ..outputs import Envelope
 from ..permissions import require_admin, workspace_access
 from ..services.common import audit, commit, search_query
-from ..services.compute import create_enrollment, get_visible_node, lock_node, node_busy, update_node
+from ..services.compute import create_enrollment, get_visible_node, is_managed_mock, lock_node, node_busy, update_node
 from ..services.compute_views import node_view, resource_summary
 from ..services.local_worker import configured_runtimes, local_allowed, start_local_worker, stop_local_worker
 from ..services.resource_policies import matching_node_ids
 from ..services.resource_dashboard import resource_dashboard
+from ..services.mock_worker import create_mock_node
+from ..job_models import Job
 from .deps import Actor, Db, Expected, Page, PageSize, Search
 
 router = APIRouter(prefix="/api/v1", tags=["计算资源"])
@@ -82,6 +84,11 @@ def workspace_nodes(workspace_id: str, request: Request, actor: Actor, db: Db,
     return result
 
 
+@router.post("/admin/mock-nodes", status_code=201, response_model=Envelope[NodeOut])
+def new_mock_node(payload: MockNodeInput, request: Request, actor: Actor, db: Db):
+    return response(request, create_mock_node(db, request.app.state.settings, actor, payload))
+
+
 @router.post("/admin/enrollments", status_code=201, response_model=Envelope[EnrollmentOut])
 def admin_enroll(payload: EnrollmentInput, request: Request, actor: Actor, db: Db):
     require_admin(db, actor, "resources.manage")
@@ -140,6 +147,8 @@ def probe(node_id: str, request: Request, actor: Actor, db: Db):
     node = get_visible_node(db, actor, node_id, "resources.manage")
     if node.revoked:
         raise Problem(409, "CONFLICT", "已撤销节点不能探测")
+    if is_managed_mock(node):
+        raise Problem(409, "CONFLICT", "托管模拟节点不支持硬件探测")
     node.probe_request_id = new_id("prb")
     audit(db, actor, "resources.probe", node.id, node.workspace_id)
     commit(db)
@@ -152,6 +161,11 @@ def revoke(node_id: str, request: Request, actor: Actor, db: Db):
     lock_node(db, node)
     if node_busy(db, node):
         raise Problem(409, "CONFLICT", "节点仍有执行，请先停止并确认结束")
+    if is_managed_mock(node) and db.scalar(select(Job.id).where(
+        Job.workspace_id == node.workspace_id, Job.mock.is_(True), Job.status == "queued",
+        or_(Job.node_id == node.id, Job.node_id.is_(None))
+    ).limit(1)):
+        raise Problem(409, "CONFLICT", "本空间仍有可能使用该节点的模拟任务，请先取消排队任务")
     node.revoked, node.enabled = True, False
     node.revision += 1
     audit(db, actor, "resources.revoke", node.id, node.workspace_id)
