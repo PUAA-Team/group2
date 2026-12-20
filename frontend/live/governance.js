@@ -1,8 +1,8 @@
 import { btn, date, e, fieldsInfo, input, options, select } from './components.js?v=stage22a-sample-scroll-2';
 import { devicePurposes } from './labels.js?v=stage22a-sample-scroll-2';
 
-export const reviewButton = (ctx, job) => ctx.session?.user?.is_admin && ctx.session?.access?.actions?.includes('resources.manage') && job.execution ?
-  btn(job.execution.finished_at ? '核查记录' : '执行核查', 'gov-review', job.execution.id) : '';
+export const reviewButton = (ctx, job) => ctx.session?.user?.is_admin && ctx.session?.access?.actions?.includes('resources.manage') && job.execution && !job.execution.finished_at ?
+  btn('执行核查', 'gov-review', job.execution.id) : '';
 
 export function historyHtml(history, kind = 'cpu') {
   const points = history?.points || [];
