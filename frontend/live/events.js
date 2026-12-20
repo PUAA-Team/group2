@@ -135,6 +135,10 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
     }
     if (event.target.matches("[data-query-filter]")) changedQuery({ [event.target.dataset.queryFilter]: event.target.value, page: 1 });
     if (event.target.matches("[data-job-model]")) workflowModelChanged(event.target.form, ctx);
+    if (event.target.matches("[data-wizard-mock]")) {
+      captureDraft(ensureDraft(ctx), new FormData(event.target.form));
+      render();
+    }
     if (event.target.matches("[data-resource-kind]")) syncResourceNodes(event.target, ctx.data.nodes || []);
     if (event.target.matches("[data-inference-mode]")) workflowOutputModeChanged(event.target.form);
     if (event.target.matches("[data-enroll-platform]")) {

@@ -1,12 +1,13 @@
 import { options } from "./components.js?v=stage22a-sample-scroll-2";
 
-export function nodeOptions(nodes, jobKind, deviceKind, selected = "", keepSelection = true) {
+export function nodeOptions(nodes, jobKind, deviceKind, selected = "", keepSelection = true, mock = false, gpuCount = 1) {
   const dedicated = jobKind === "service" ? "inference" : "train_eval";
   const choices = [["", "自动选择"]];
   for (const node of nodes) {
-    if (node.devices?.some(device => device.kind === deviceKind &&
+    if (Boolean(node.inventory?.is_mock) !== mock) continue;
+    if ((node.devices || []).filter(device => device.kind === deviceKind &&
       (device.selectable ?? (node.approved && !node.revoked && device.present)) &&
-      (!device.purpose || device.purpose === "shared" || device.purpose === dedicated))) {
+      (!device.purpose || device.purpose === "shared" || device.purpose === dedicated)).length >= (mock ? gpuCount : 1)) {
       choices.push([node.id, node.name]);
     }
   }
@@ -19,5 +20,10 @@ export function nodeOptions(nodes, jobKind, deviceKind, selected = "", keepSelec
 
 export function syncResourceNodes(deviceField, nodes) {
   const nodeField = deviceField.form?.elements.namedItem("node_id");
-  if (nodeField) nodeField.innerHTML = nodeOptions(nodes, deviceField.dataset.resourceKind, deviceField.value, nodeField.value, false);
+  if (nodeField) {
+    const form = deviceField.form;
+    const mock = form.elements.namedItem("mock_mode")?.value === "mock";
+    const count = Number(form.elements.namedItem("gpu_count")?.value || 1);
+    nodeField.innerHTML = nodeOptions(nodes, deviceField.dataset.resourceKind, deviceField.value, nodeField.value, false, mock, count);
+  }
 }

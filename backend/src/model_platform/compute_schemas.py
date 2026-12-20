@@ -106,3 +106,9 @@ class LocalWorkerInput(Input):
     workspace_id: str
     name: str = Field(default="本机 Worker", min_length=1, max_length=100)
     runtime_id: Literal["torch", "llm"] = "llm"
+
+class MockNodeInput(Input):
+    workspace_id: str
+    name: str = Field(min_length=1, max_length=100)
+    gpu_count: int = Field(default=8, ge=1, le=8)
+    memory_mb: int = Field(default=8192, ge=1, le=131072)

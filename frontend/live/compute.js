@@ -68,13 +68,14 @@ export function renderCompute(ctx) {
     return pageHeader("资源运行统计", "", range) + tabs + renderResourceDashboard(ctx);
   }
   const actions = admin && manage ? btn("生成接入命令", "modal", "enroll-new", "primary", !ctx.workspace) +
+    btn("创建模拟节点", "modal", "mock-node-new", "secondary", !ctx.workspace) +
     (ctx.data.runtime?.local_enabled ? btn("接入本机", "modal", "local-worker", "secondary", !ctx.workspace) + btn("停止本机 Worker", "modal", "local-stop") : "") : "";
   let content = "";
   if (tab === "connect") content = renderConnection(ctx, actions);
   else if (tab === "nodes") content = table(["节点", "空间", "宿主", "操作系统", "GPU", "状态", "最近心跳", "操作"], nodes.map(node => [
     raw(link(node.name, nodeRoute(ctx, node)) + (node.inventory.is_mock ? " " + tag("模拟") : "")), ctx.workspaces.find(space => space.id === node.workspace_id)?.name || "—", hostLabel(node.inventory), node.inventory.platform,
     node.devices.filter(device => device.kind === "cuda" && device.present).length, raw(badge(node.status)), date(node.last_seen_at),
-    manage ? raw(btn("配置", "node-config", node.id) + btn("探测", "node-probe", node.id)) : "—",
+    manage ? raw(btn("配置", "node-config", node.id) + (node.managed_mock ? "" : btn("探测", "node-probe", node.id))) : "—",
   ])) + pager(ctx.data.pagination, "个节点");
   else content = nodes.length ? nodes.map(node => `<div class="section-heading"><h2><a class="entity-link" href="#${e(nodeRoute(ctx, node))}">${e(node.name)}</a></h2>${badge(node.status)}${node.inventory.is_mock ? tag("模拟节点") : ""}${tag(`宿主 ${hostLabel(node.inventory)}`)}</div>` +
     table(["设备", "类型", "用途", "来源", "显存 / 内存", "利用率", "状态", "运行时"], node.devices.filter(device => device.present || device.reserved_execution_id).map(device => [
@@ -89,7 +90,7 @@ export function renderCompute(ctx) {
 }
 
 function renderNode(ctx, node, manage) {
-  const actions = manage ? btn("配置", "node-config", node.id) + '<a class="btn btn-secondary" href="/api/worker/v1/bundle" download="worker.pyz">下载 Worker</a>' + btn("重新探测", "node-probe", node.id) + btn(node.enabled ? "暂停接收" : "恢复接收", "node-toggle", node.id) + btn("撤销接入", "node-revoke", node.id, "danger") : "";
+  const actions = manage ? btn("配置", "node-config", node.id) + (node.managed_mock ? "" : '<a class="btn btn-secondary" href="/api/worker/v1/bundle" download="worker.pyz">下载 Worker</a>' + btn("重新探测", "node-probe", node.id)) + btn(node.enabled ? "暂停接收" : "恢复接收", "node-toggle", node.id) + btn(node.managed_mock ? "退役模拟节点" : "撤销接入", "node-revoke", node.id, "danger") : "";
   const runtime = node.inventory.runtime;
   const inventory = node.inventory;
   const isolation = resourceIsolation[inventory.isolation] || inventory.isolation || resourceIsolation.unknown;
@@ -123,6 +124,12 @@ function renderConnection(ctx, actions) {
 
 export function computeDialog(modal, ctx) {
   const item = modal.item || {};
+  if (modal.kind === "mock-node-new") return { title: "创建模拟节点", submit: "创建", fields:
+    input("节点名称", "name", "模拟 GPU 节点", 'required maxlength="100"') +
+    select("工作空间", "workspace_id", options(ctx.workspaces.map(space => [space.id, space.name]), ctx.workspace?.id), "required") +
+    input("模拟 GPU 卡数", "gpu_count", 8, 'required type="number" min="1" max="8"') +
+    input("每卡模拟显存 / MiB", "memory_mb", 8192, 'required type="number" min="1" max="131072"') +
+    '<p class="live-help">仅用于模拟训练调度，不占用真实 GPU。</p>' };
   if (modal.kind === "enroll-new") return { title: "生成节点接入命令", submit: "生成", fields:
     input("节点名称", "name", "开发节点", 'required maxlength="100"') +
     select("工作空间", "workspace_id", options(ctx.workspaces.map(space => [space.id, space.name]), ctx.workspace?.id)) +
@@ -137,12 +144,19 @@ export function computeDialog(modal, ctx) {
     select("工作空间", "workspace_id", options(ctx.workspaces.map(space => [space.id, space.name]), ctx.workspace?.id)) +
     select("训练环境", "runtime_id", options((ctx.data.runtime?.runtimes || []).filter(runtime => runtime.configured).map(runtime => [runtime.id, runtime.name]), "llm")) };
   if (modal.kind === "node-edit") return { title: "配置计算节点", fields: input("节点名称", "name", item.name, 'required maxlength="100"') +
-    (ctx.session.user.is_admin ? select("工作空间", "workspace_id", options(ctx.workspaces.map(space => [space.id, space.name]), item.workspace_id)) + '<label class="check-item"><input type="checkbox" name="approved" ' + (item.approved ? "checked" : "") + '/>审核准入</label>' : "") };
-  if (["node-toggle", "node-revoke", "enrollment-revoke", "local-stop"].includes(modal.kind)) return { title: modal.kind === "local-stop" ? "停止本机 Worker" : modal.kind === "node-toggle" ? item.enabled ? "暂停接收新任务" : "恢复接收任务" : modal.kind === "node-revoke" ? "撤销节点接入" : "撤销接入码", fields: `<div>${e(item.name || (modal.kind === "local-stop" ? "当前本机 Worker" : "当前接入申请"))}</div>`, submit: "确认" };
+    (ctx.session.user.is_admin ? (item.managed_mock ? "" : select("工作空间", "workspace_id", options(ctx.workspaces.map(space => [space.id, space.name]), item.workspace_id))) + '<label class="check-item"><input type="checkbox" name="approved" ' + (item.approved ? "checked" : "") + '/>审核准入</label>' : "") };
+  if (["node-toggle", "node-revoke", "enrollment-revoke", "local-stop"].includes(modal.kind)) return { title: modal.kind === "local-stop" ? "停止本机 Worker" : modal.kind === "node-toggle" ? item.enabled ? "暂停接收新任务" : "恢复接收任务" : modal.kind === "node-revoke" ? item.managed_mock ? "退役模拟节点" : "撤销节点接入" : "撤销接入码", fields: `<div>${e(item.name || (modal.kind === "local-stop" ? "当前本机 Worker" : "当前接入申请"))}</div>`, submit: "确认" };
   return null;
 }
 
 export async function saveCompute(api, modal, form, ctx) {
+  if (modal.kind === "mock-node-new") {
+    const { data: node } = await api.request("/admin/mock-nodes", { method: "POST", body: {
+      workspace_id: form.get("workspace_id"), name: String(form.get("name") || "").trim(),
+      gpu_count: Number(form.get("gpu_count")), memory_mb: Number(form.get("memory_mb"))
+    } });
+    return { destination: nodeRoute(ctx, node) };
+  }
   if (modal.kind === "enroll-new") {
     const body = Object.fromEntries(["name", "workspace_id", "platform", "controller_url", "training_python", "state_dir", "image"].map(key => [key, form.get(key)]));
     body.auto_approve = form.has("auto_approve");
@@ -157,7 +171,10 @@ export async function saveCompute(api, modal, form, ctx) {
   if (modal.kind === "local-stop") { await api.request("/admin/local-worker/stop", { method: "POST" }); ctx.resourceConnection = null; return {}; }
   if (modal.kind === "node-edit") {
     const body = { name: form.get("name") };
-    if (ctx.session.user.is_admin) Object.assign(body, { workspace_id: form.get("workspace_id"), approved: form.has("approved") });
+    if (ctx.session.user.is_admin) {
+      body.approved = form.has("approved");
+      if (!modal.item.managed_mock) body.workspace_id = form.get("workspace_id");
+    }
     await api.request(`/resources/nodes/${modal.item.id}`, { method: "PATCH", revision: modal.item.revision, body }); return {};
   }
   if (modal.kind === "node-toggle") { await api.request(`/resources/nodes/${modal.item.id}`, { method: "PATCH", revision: modal.item.revision, body: { enabled: !modal.item.enabled } }); return {}; }

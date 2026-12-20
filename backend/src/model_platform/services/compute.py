@@ -7,7 +7,7 @@ from datetime import timedelta
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from ..compute_models import ComputeDevice, ComputeNode, Enrollment
+from ..compute_models import MANAGED_MOCK_PREFIX, ComputeDevice, ComputeNode, Enrollment
 from ..database import aware, new_id, utcnow
 from ..errors import Problem
 from ..models import User, Workspace
@@ -17,6 +17,10 @@ from .common import audit, commit, revision_update
 from .compute_views import node_view
 from .join_commands import make_commands
 from .worker_bundle import build_bundle
+
+
+def is_managed_mock(node):
+    return node.installation_id.startswith(MANAGED_MOCK_PREFIX)
 
 
 def inventory_update(db, node, inventory):
@@ -180,6 +184,8 @@ def update_node(db, settings, actor, node, payload, expected):
     if "approved" in values and not actor.is_admin:
         raise Problem(403, "FORBIDDEN", "节点审核需要管理员权限")
     if "workspace_id" in values and values["workspace_id"] != node.workspace_id:
+        if is_managed_mock(node):
+            raise Problem(409, "CONFLICT", "托管模拟节点不能迁移空间，请退役后在目标空间创建")
         if not actor.is_admin:
             raise Problem(403, "FORBIDDEN", "节点分配需要管理员权限")
         if node_busy(db, node):
