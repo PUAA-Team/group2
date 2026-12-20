@@ -7,6 +7,10 @@ from .database import Base
 from .models import Revision, Timestamp
 
 
+# The Worker registration schema excludes underscores in installation IDs.
+MANAGED_MOCK_PREFIX = "managedmock_"
+
+
 class Enrollment(Timestamp, Base):
     __tablename__ = "resource_enrollments"
     id: Mapped[str] = mapped_column(String(40), primary_key=True)

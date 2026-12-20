@@ -7,7 +7,7 @@ import sqlite3
 import time
 
 from sqlalchemy import select, update
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from .assistant_models import AssistantRequest
 from .config import Settings
@@ -227,6 +227,8 @@ def failed(sessions, request_id, error, *, usage=None):
 
 
 def main():
+    from .services.mock_worker import run_mock
+
     settings = Settings()
     engine = make_engine(settings.db_url)
     sessions = make_session_factory(engine)
@@ -234,8 +236,13 @@ def main():
         with exclusive_runner(settings):
             recover_interrupted(sessions)
             while True:
-                # 两类队列各执行一次，避免某一类长期占满进程。
-                busy = run_one(sessions, settings)
+                # 各队列各运行一轮。模拟任务不调用训练或外部模型。
+                try:
+                    busy = run_mock(sessions, settings)
+                except (Problem, SQLAlchemyError) as error:
+                    logging.warning("mock_cycle_failed type=%s", type(error).__name__)
+                    busy = False
+                busy = run_one(sessions, settings) or busy
                 busy = run_assistant(sessions, settings) or busy
                 if not busy:
                     time.sleep(1)
