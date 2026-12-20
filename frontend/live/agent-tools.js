@@ -1,4 +1,4 @@
-import { explainFailure } from "./training-diagnosis.js?v=stage20a-2";
+import { explainFailure } from "./training-diagnosis.js?v=stage22a-sample-scroll-2";
 
 // 一次发送沿用服务端脱敏、摘要校验和额度检查。只处理本次新创建的请求。
 export async function sendAgentQuestion(api, requests, selected, turn, signal) {

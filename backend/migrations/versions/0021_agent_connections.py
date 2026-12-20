@@ -2,8 +2,8 @@
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0018_agent_connections"
-down_revision = "0017_workspace_governance"
+revision = "0021_agent_connections"
+down_revision = "0020_job_preemption_and_mock"
 branch_labels = None
 depends_on = None
 

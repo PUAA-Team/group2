@@ -1,10 +1,10 @@
-import { badge, btn, can, date, description, e, fieldsInfo, input, link, pageHeader, raw, table } from './components.js?v=stage20a-2';
+import { badge, breadcrumb, btn, can, date, description, e, fieldsInfo, input, link, pageHeader, raw, table } from './components.js?v=stage22a-sample-scroll-2';
 
 export function renderProjectDetail(ctx) {
   const item = ctx.data.project, write = can(ctx, 'training.write');
   const actions = write ? btn('修改资料', 'project-edit') + btn(item.archived ? '恢复项目' : '归档项目', 'project-archive') +
     (item.archived ? btn('删除项目', 'project-delete', '', 'danger') : `<a class="btn btn-primary" href="#/train/new?project=${e(item.id)}">新建训练</a>`) : '';
-  return `<div class="breadcrumb">${link('训练项目', '/projects')}<span>/</span><span>${e(item.name)}</span></div>` + pageHeader(item.name, '', actions) +
+  return breadcrumb([['训练项目', '/projects'], [item.name]]) + pageHeader(item.name, '', actions) +
     fieldsInfo([['状态', badge(item.archived ? '已归档' : '正常')], ['说明', e(item.description || '—')], ['训练次数', e(item.job_count)],
       ['活跃任务', e(item.active_count)], ['最高准确率', item.best_accuracy == null ? '—' : `${(item.best_accuracy * 100).toFixed(1)}%`], ['创建时间', date(item.created_at)]]) +
     `<div class="section-heading"><h2>最近实验</h2>${link('全部实验', '/runs?project=' + item.id)}</div>` +

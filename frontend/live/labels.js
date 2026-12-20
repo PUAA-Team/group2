@@ -1,4 +1,6 @@
 export const devicePurposes = { shared: '共享', train_eval: '训练与评估', inference: '推理专用' };
+export const resourceIsolation = { host: '整机', container: '容器', unknown: '未上报' };
+export const metricSources = { host: '整机指标', cgroup: 'cgroup 指标', unknown: '未上报' };
 
 const actions = {
   'requests.failure': '操作失败', 'datasets.archive': '归档数据集', 'datasets.restore': '恢复数据集', 'models.archive': '归档模型', 'models.restore': '恢复模型',

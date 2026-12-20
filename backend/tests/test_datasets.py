@@ -55,6 +55,23 @@ def test_invalid_upload_leaves_no_versions_or_files(admin, workspace, settings, 
     assert not settings.storage_dir.exists() or not list(settings.storage_dir.rglob("*.*"))
 
 
+def test_csv_error_identifies_the_row_to_fix(admin, workspace):
+    url = dataset_url(admin, workspace)
+    result = admin.post(url + "/versions", files={"file": ("train.csv", "text,label\n正常,正面\n,负面\n".encode())})
+    assert result.status_code == 422
+    assert "第 3 行文本不能为空" in result.json()["error"]["message"]
+
+
+def test_missing_label_and_size_errors_explain_the_fix(admin, workspace):
+    url = dataset_url(admin, workspace)
+    missing_label = admin.post(url + "/versions", files={"file": ("train.csv", b"text\nhello\n")})
+    assert missing_label.status_code == 422
+    assert "保留 label 列并留空" in missing_label.json()["error"]["message"]
+    oversized = admin.post(url + "/versions", files={"file": ("train.csv", b"x" * 2049)})
+    assert oversized.status_code == 413
+    assert "2 KiB" in oversized.json()["error"]["message"]
+
+
 def test_jsonl_and_image_format_boundary(admin, workspace):
     url = dataset_url(admin, workspace, "llm_sft")
     content = json.dumps({"instruction": "分类", "input": "文本", "output": "积极"}, ensure_ascii=False).encode()

@@ -14,7 +14,7 @@ from ..services.platform_settings import config_view, platform_config, save_conf
 from ..services.admin_workflows import workflow_catalog
 from .deps import Actor, Db, Expected, Page, PageSize, Search
 from .catalog_filters import Filters
-from ..schemas import TaskType
+from ..schemas import DatasetTaskType
 
 router = APIRouter(prefix="/api/v1", tags=["平台管理"])
 
@@ -80,7 +80,7 @@ def global_statistics(request: Request, actor: Actor, db: Db, filters: Filters, 
 @router.get("/admin/asset-catalog/{kind}")
 def management_catalog(kind: Literal["datasets", "models", "jobs", "audit"], request: Request, actor: Actor, db: Db, filters: Filters,
                        page: Page = 1, page_size: PageSize = 20, q: Search = "", space: Search = "", status: Search = "",
-                       job_kind: Literal["train", "evaluate", "service"] | None = None, task_type: TaskType | None = None):
+                       job_kind: Literal["train", "evaluate", "service"] | None = None, task_type: DatasetTaskType | None = None):
     actions, _ = effective_policy(db, actor)
     permission = {"datasets": "datasets.read", "models": "models.read", "audit": "audit.read", "jobs": "services.read" if job_kind == "service" or "training.read" not in actions else "training.read"}[kind]
     if kind == "jobs" and job_kind in {"train", "evaluate"}:

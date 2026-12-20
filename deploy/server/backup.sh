@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 每日备份：PostgreSQL 应用库 model_platform（custom 格式）+ runtime/storage，
+# 每日备份：PostgreSQL 应用库 model_platform（custom 格式）+ runtime/app/storage，
 # 并写出清单 backup.json / tables.txt，供 restore.sh 校验表记录数。
 #
 # 注意：db 容器内 POSTGRES_USER/POSTGRES_DB 是 postgres（维护库），
@@ -7,6 +7,8 @@
 # 在容器内展开后实际备份的是 postgres 维护库，本轮已修正为显式
 # -U postgres -d model_platform（容器内本地连接为 trust 认证）。
 set -euo pipefail
+
+source "$(dirname -- "${BASH_SOURCE[0]}")/runtime-storage.sh"
 
 APP_DATABASE="model_platform"
 APP_USER="postgres"
@@ -41,9 +43,9 @@ write_manifest() {
   local backup_dir="$1" dump_sha dump_bytes storage_files storage_bytes
   dump_sha="$(sha256sum "${backup_dir}/database.dump" | awk '{print $1}')"
   dump_bytes="$(stat -c %s "${backup_dir}/database.dump")"
-  if [ -d "${ROOT}/runtime/storage" ]; then
-    storage_files="$(find "${ROOT}/runtime/storage" -type f | wc -l)"
-    storage_bytes="$(du -sb "${ROOT}/runtime/storage" | awk '{print $1}')"
+  if [ -d "$app_runtime/storage" ]; then
+    storage_files="$(find "$app_runtime/storage" -type f | wc -l)"
+    storage_bytes="$(du -sb "$app_runtime/storage" | awk '{print $1}')"
   else
     storage_files=0
     storage_bytes=0
@@ -54,7 +56,7 @@ write_manifest() {
 }
 
 main() {
-  local root="/srv/model-platform"
+  local root="/srv/model-platform" app_runtime
   while [ $# -gt 0 ]; do
     case "$1" in
       --root) root="${2:-}"; shift 2 ;;
@@ -69,6 +71,7 @@ main() {
   BACKUP_DIR="${ROOT}/backups/$(date -u +%Y%m%dT%H%M%SZ)"
   [ -f "${DEPLOY_DIR}/compose.yaml" ] || { echo "找不到 ${DEPLOY_DIR}/compose.yaml" >&2; return 1; }
   [ -f "${DEPLOY_DIR}/.env" ] || { echo "找不到 ${DEPLOY_DIR}/.env" >&2; return 1; }
+  app_runtime="$(resolve_app_runtime "$ROOT")" || return 1
 
   mkdir -p "${BACKUP_DIR}"
   compose exec -T db pg_dump -U "${APP_USER}" -Fc -d "${APP_DATABASE}" \
@@ -76,8 +79,8 @@ main() {
   [ -s "${BACKUP_DIR}/database.dump" ] || { echo "数据库备份为空" >&2; return 1; }
   write_table_counts "${BACKUP_DIR}"
 
-  if [ -d "${ROOT}/runtime/storage" ]; then
-    tar -czf "${BACKUP_DIR}/storage.tar.gz" -C "${ROOT}/runtime" storage
+  if [ -d "$app_runtime/storage" ]; then
+    tar -czf "${BACKUP_DIR}/storage.tar.gz" -C "$app_runtime" storage
     tar -tzf "${BACKUP_DIR}/storage.tar.gz" >/dev/null || { echo "存储归档校验失败" >&2; return 1; }
   fi
   write_manifest "${BACKUP_DIR}"

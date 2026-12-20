@@ -145,6 +145,11 @@ class DatasetVersionOut(Entity):
     provenance: dict
 
 
+class DatasetImportOut(Output):
+    dataset: DatasetOut
+    version: DatasetVersionOut
+
+
 class PreviewOut(Output):
     version_id: str
     samples: list[dict[str, str]]

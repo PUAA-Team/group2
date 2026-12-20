@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .permissions import ACTIONS, QUOTAS
 
 TaskType = Literal["text_classification", "image_classification", "llm_sft"]
+DatasetTaskType = Literal["text_classification", "text_multilabel", "image_classification", "llm_sft"]
 
 
 class Input(BaseModel):
@@ -200,8 +201,15 @@ class ModelVersionCreate(Input):
 
 class DatasetCreate(Input):
     name: str = Field(min_length=1, max_length=100)
-    task_type: TaskType
+    task_type: DatasetTaskType
     description: str = Field(default="", max_length=2000)
+
+
+class HfDatasetImport(DatasetCreate):
+    repo_id: str = Field(min_length=3, max_length=193)
+    file_path: str = Field(min_length=1, max_length=240)
+    revision: str = Field(default='main', min_length=1, max_length=100)
+    column_mapping: dict[str, str | None] | None = None
 
 
 class DatasetPatch(ModelPatch):

@@ -1,16 +1,17 @@
-import { badge, btn, can, date, e, fieldsInfo, input, link, options, pageHeader, pager, raw, select, table, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage20a-2";
-import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage20a-2";
-import { renderTrainingDetail } from "./job-detail.js?v=stage20a-2";
-import { renderWizard } from "./training-wizard.js?v=stage20a-2";
-import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage20a-2";
-import { reviewButton } from './governance.js?v=stage20a-2';
-import { renderProjectDetail } from './projects.js?v=stage20a-2';
-import { renderKeys } from './key-management.js?v=stage20a-2';
-import { nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage20a-2";
+import { badge, breadcrumb, btn, can, date, e, fieldsInfo, input, link, options, pageHeader, pager, raw, select, table, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage22a-sample-scroll-2";
+import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage22a-sample-scroll-2";
+import { renderTrainingDetail } from "./job-detail.js?v=stage22a-sample-scroll-2";
+import { readEvents, loadComparison, finalMetrics } from "./training-series.js?v=stage22a-sample-scroll-2";
+import { renderWizard } from "./training-wizard.js?v=stage22a-sample-scroll-2";
+import { isResultPage, loadResults, renderResults, renderCallHistory, renderEvaluationReport } from "./results.js?v=stage22a-sample-scroll-2";
+import { reviewButton } from './governance.js?v=stage22a-sample-scroll-2';
+import { renderProjectDetail } from './projects.js?v=stage22a-sample-scroll-2';
+import { renderKeys } from './key-management.js?v=stage22a-sample-scroll-2';
+import { nodeOptions, syncResourceNodes } from "./resource-options.js?v=stage22a-sample-scroll-2";
 
 const routes = { "/runs": "train", "/admin/jobs": "train", "/evaluation": "evaluate", "/services": "service" };
 const titles = { train: "训练任务", evaluate: "模型评估", service: "在线服务" };
-export const JOB_STATUS = { draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中", ready: "运行中", stopping: "停止中", stopped: "已停止", cancelled: "已取消", succeeded: "已完成", failed: "失败" };
+export const JOB_STATUS = { draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中", ready: "已就绪", stopping: "停止中", stopped: "已停止", cancelled: "已取消", succeeded: "已完成", failed: "失败" };
 const ended = ["cancelled", "stopped", "succeeded", "failed"];
 export const isWorkflowPage = path => isResultPage(path) || !!routes[path] || path === "/train/new" || path === "/projects" || path === "/api-keys" || /^\/(runs|projects)\/[^/]+$/.test(path);
 const formFields = ["name", "model_version_id", "dataset_version_id", "project_id", "device_kind", "node_id"];
@@ -26,16 +27,13 @@ export async function loadWorkflow(api, ctx, signal) {
   if (!ctx.workspace) return {};
   const base = `/workspaces/${ctx.workspace.id}`;
   if (isResultPage(ctx.path)) return loadResults(api, ctx, signal);
+  if (ctx.advancedTraining && ctx.path === "/runs" && ctx.params.has("compare")) return loadComparison(api, ctx, base, signal);
   const query = `page=${ctx.page}&page_size=20&q=${encodeURIComponent(ctx.q)}`;
   const detailId = ctx.path.match(/^\/runs\/([^/]+)$/)?.[1];
   let data;
   if (detailId) {
     const job = (await api.request(`${base}/jobs/${encodeURIComponent(detailId)}`, { signal })).data;
-    let events = [], after = 0;
-    for (let round = 0; round < 25; round++) {
-      const batch = (await api.request(`${base}/jobs/${encodeURIComponent(detailId)}/events?after=${after}`, { signal })).data;
-      events.push(...batch); if (batch.length < 200) break; after = batch.at(-1).seq;
-    }
+    const events = await readEvents(api, base, job, ctx.data, signal);
     data = { item: job, events };
     if (job.kind === 'evaluate' && job.status === 'succeeded') data.evaluationSummary = (await api.request(`${base}/jobs/${job.id}/evaluation-summary`, { signal })).data;
     if (job.kind === "service") {
@@ -104,7 +102,7 @@ function detail(ctx) {
   const dataset = ctx.data.options?.datasets.find(item => item.id === job.dataset_version_id);
   const meta = [["状态", badge(JOB_STATUS[job.status])], ["任务类型", tag(TASKS[job.snapshot?.task_type || source?.task_type] || "待提交")],
     ["模型版本", e(source ? `${source.name} / ${source.version}` : job.model_version_id)], ["数据版本", e(dataset ? `${dataset.name} / v${dataset.number}` : job.dataset_version_id || "—")],
-    ["执行设备", tag(job.device_kind === "cuda" ? "GPU" : "CPU")], ["优先级", e(job.priority ?? 0)], ["创建时间", e(date(job.created_at))]];
+    ["执行设备", tag(job.device_kind === "cuda" ? "GPU" : "CPU")], ["GPU 数量", e(job.gpu_count || 1)], ["任务模式", tag(job.mock ? "模拟八卡" : "真实")], ["可被抢占", tag(job.config?.preemptible ? "是（从头重跑）" : "否")], ["优先级", e(job.priority ?? 0)], ["创建时间", e(date(job.created_at))]];
   if (job.kind === "service" && (job.snapshot?.trainer_id === "qwen-lora-v1" || source?.trainer_id === "qwen-lora-v1")) meta.push(["输出方式", tag(job.config.inference?.mode === "label" ? "标签分类" : "自由生成")], ...(job.config.inference?.mode === "label" ? [["输出标签", job.config.inference.labels.map(tag).join(" ")]] : []));
   const configuration = `<div class="section-heading"><h2>训练配置</h2></div>` + fieldsInfo([["Epochs", e(job.config.epochs)], ["Batch size", e(job.config.batch_size)], ["Learning rate", e(job.config.learning_rate)], ["验证比例", e(job.config.validation_ratio)], ["Seed", e(job.config.seed)], ...(job.snapshot?.trainer_id === "qwen-lora-v1" ? [["最大长度", e(job.config.max_length)], ["LoRA rank", e(job.config.lora_rank)]] : [])]);
   const outcome = job.status === "succeeded" ? `<div class="section-heading"><h2>执行结果</h2><div class="heading-actions">${job.artifact_sha256 ? `<a class="btn btn-secondary" href="/api/v1/workspaces/${e(ctx.workspace.id)}/jobs/${e(job.id)}/artifact">下载产物</a>` : ""}${job.output_model_version_id && can(ctx, "training.write") ? btn("创建评估", "workflow-evaluate", job.output_model_version_id) : ""}${job.output_model_version_id && can(ctx, "services.write") ? btn("部署服务", "workflow-deploy", job.output_model_version_id, "primary") : ""}</div></div>` + fieldsInfo([...metricValues(result).map(([key, value]) => [key, e(value)]), ...["samples", "training_samples", "validation_samples", "response_tokens", "perplexity"].filter(key => result[key] !== undefined).map(key => [({ samples: "样本数", training_samples: "训练样本", validation_samples: "验证样本", response_tokens: "响应 Token", perplexity: "困惑度" })[key], e(Number(result[key]).toFixed(key === "perplexity" ? 3 : 0))])]) +
@@ -112,7 +110,7 @@ function detail(ctx) {
   const prediction = ctx.callResult?.job_id === job.id ? ctx.callResult.result : null;
   const predictionHtml = prediction?.label ? fieldsInfo([["分类结果", tag(prediction.label)]]) : prediction ? `<pre class="execution-output">${e(typeof prediction.text === "string" ? prediction.text : JSON.stringify(prediction, null, 2))}</pre>` : "";
   const invoke = job.kind === "service" && can(ctx, "services.invoke") ? `<div class="section-heading"><h2>调用测试</h2>${btn("发送请求", "workflow-invoke", job.id, "primary", job.status !== "ready")}</div>${predictionHtml}` : "";
-  return `<div class="breadcrumb"><a href="#${job.kind === "train" ? "/runs" : job.kind === "service" ? "/services" : "/evaluation"}">${titles[job.kind]}</a><span>/</span>${e(job.name)}</div>` + pageHeader(job.name, "", actions) +
+  return breadcrumb([[titles[job.kind], job.kind === "train" ? "/runs" : job.kind === "service" ? "/services" : "/evaluation"], [job.name]]) + pageHeader(job.name, "", actions) +
     fieldsInfo(meta) + (job.queue_reason ? `<div class="notice">${e(job.queue_reason)}</div>` : "") +
     (job.error ? `<div class="notice notice-danger" role="alert">${e(job.error)}</div>` : "") + outcome + invoke +
     (job.kind === "train" ? `<div class="execution-charts ${languageModel ? "execution-single-chart" : ""}">${metricChart(events, ["loss", "val_loss"], "Loss")}${languageModel ? "" : metricChart(events, ["accuracy", "val_accuracy"], "准确率")}</div>${configuration}` : "") +
@@ -124,16 +122,26 @@ export function renderWorkflow(ctx) {
   const title = ctx.path === "/projects" ? "训练项目" : ctx.path === "/api-keys" ? "API KEY管理" : titles[routes[ctx.path] || ctx.data.item?.kind || "train"];
   if (!ctx.workspace) return pageHeader(title) + workspaceRequired(ctx);
   if (isResultPage(ctx.path)) return renderResults(ctx);
+  if (ctx.data.comparison) return '<div class="breadcrumb"><a href="#/runs">训练任务</a><span>/</span><span>实验对比</span></div>' + pageHeader("实验对比", "", "");
   if (ctx.data.project) return renderProjectDetail(ctx);
   if (ctx.data.item) return ctx.data.item.kind === "train" ? renderTrainingDetail(ctx, metricChart) : detail(ctx) + (ctx.data.item.kind === "service" ? renderCallHistory(ctx) : renderEvaluationReport(ctx) + (ctx.data.item.status === "succeeded" && can(ctx, "datasets.read") ? link("错误样本", `/evaluation/errors/${ctx.data.item.id}`) : ''));
   if (ctx.path === "/projects") return renderProjectCatalog(ctx);
   if (ctx.path === "/api-keys") return renderKeys(ctx);
   const kind = routes[ctx.path] || "train", write = can(ctx, kind === "service" ? "services.write" : "training.write");
-  let rows = (ctx.data.data || []).map(item => [raw(link(item.name, `/runs/${item.id}`)), item.model_name || "—", raw(tag(TASKS[item.task_type] || "—")), raw(badge(JOB_STATUS[item.status])), raw(tag(item.device_kind === "cuda" ? "GPU" : "CPU")), ...metricValues(item.result).map(([, value]) => value), date(item.created_at)]);
+  let rows = (ctx.data.data || []).map(item => [raw(link(item.name, `/runs/${item.id}`) + (item.mock ? " " + tag("模拟") : "")), item.model_name || "—", raw(tag(TASKS[item.task_type] || "—")), raw(badge(JOB_STATUS[item.status])), raw(tag(item.device_kind === "cuda" ? "GPU" : "CPU")), ...metricValues(finalMetrics(item.result)).map(([, value]) => value), date(item.created_at)]);
   const add = write ? btn(kind === "train" ? "新建训练" : kind === "evaluate" ? "创建评估" : "部署服务", "workflow-new", kind, "primary") : "";
   const filters = taskFilter(ctx) + `<select class="select filter-select" data-query-filter="status" aria-label="任务状态">${options([["", "全部状态"], ...Object.entries(JOB_STATUS)], ctx.params?.get("status") || "")}</select>`;
   if (kind === "evaluate") rows = rows.map((row, index) => [raw(`<input type="checkbox" name="ids" value="${e(ctx.data.data[index].id)}" aria-label="选择 ${e(ctx.data.data[index].name)}" ${ctx.data.data[index].status === "succeeded" ? "" : "disabled"}/>`), ...row]);
-  const results = table([...(kind === "evaluate" ? ["选择"] : []), "名称", "模型", "任务类型", "状态", "资源", "准确率", "Macro F1", "Loss", "创建时间"], rows);
+  const compare = ctx.advancedTraining && ctx.path === "/runs";
+  if (compare) rows = rows.map((row, index) => {
+    const job = ctx.data.data[index];
+    const enabled = ["running","stopping","succeeded","stopped","failed"].includes(job.status);
+    const checked = ctx.trainingChecks?.includes(job.id);
+    return [raw(`<input type="checkbox" name="ids" value="${e(job.id)}" aria-label="对比 ${e(job.name)}" ${enabled ? checked ? "checked" : "" : "disabled"}/>`), ...row];
+  });
+  const results = table([...(kind === "evaluate" || compare ? ["选择"] : []), "名称", "模型", "任务类型", "状态", "资源", "准确率", "Macro F1", "Loss", "创建时间"], rows);
+  if (compare) return pageHeader(title, "", `<button class="btn btn-secondary" form="training-compare" type="submit">对比所选训练</button>${add}`) +
+    toolbar(ctx.q, filters, "搜索任务") + `<form id="training-compare" data-form="training-compare">${results}</form>` + pager(ctx.data.pagination);
   return pageHeader(title, "", add) + toolbar(ctx.q, filters, "搜索任务") + (kind === "evaluate" ? `<form data-form="evaluation-compare"><div class="toolbar"><button type="submit" class="btn btn-secondary">对比所选评估</button></div>${results}</form>` : results) + pager(ctx.data.pagination);
 }
 

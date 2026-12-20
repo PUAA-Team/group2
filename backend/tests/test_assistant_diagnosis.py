@@ -39,7 +39,8 @@ def test_failed_training_preview_confirmation_and_repair(app, admin, workspace, 
         assert response.status_code == 200, response.text
     identifier = connection(admin)
     authorize(admin, base, identifier, scopes=["logs"])
-    body = {"purpose": "logs", "source_id": job["id"], "log_start": 2}
+    # 任务结束也会追加日志。本例仅分析 Worker 上报的第二行。
+    body = {"purpose": "logs", "source_id": job["id"], "log_start": 2, "log_end": 2}
     assert admin.post(base + "/assistant-requests", json={**body, "connection_id": identifier}).status_code == 403
     authorize(admin, base, identifier)
     calls = mock_completion(monkeypatch, {"summary": "内存不足", "causes": [
@@ -51,6 +52,11 @@ def test_failed_training_preview_confirmation_and_repair(app, admin, workspace, 
     assert context["failure_stage"] == "training" and context["failure_code"] == "OUT_OF_MEMORY"
     assert "private-value" not in text and "hidden" not in text and "inference" not in context["config"]
     assert [row["seq"] for row in context["logs"]] == [2] and not calls
+    selected = preview(admin, base, identifier, purpose="logs", source_id=job["id"],
+                       execution_id=eid, log_seqs=[2])
+    lines = json.loads(selected["preview"]["text"])
+    assert lines["logs"] == context["logs"] and not lines["error"]
+    assert "failure_stage" not in lines and "failure_code" not in lines
     queue(admin, base, item)
     assert run_assistant(app.state.sessions, app.state.settings) and len(calls) == 1
     path = base + "/assistant-requests/" + item["id"]

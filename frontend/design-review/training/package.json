@@ -1,0 +1,6 @@
+{
+  "name": "training-visual-review",
+  "private": true,
+  "type": "module",
+  "dependencies": { "echarts": "6.0.0" }
+}

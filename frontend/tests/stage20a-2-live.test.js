@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ASSET_VERSION } from "../live/ui/version.js";
-import { NAV_GROUPS, ADMIN_NAV, badge, icon, shell } from "../live/ui/ui.js";
+import { NAV_GROUPS, ADMIN_NAV, badge, breadcrumb, hasBreadcrumb, icon, shell } from "../live/ui/ui.js";
 import { table, raw, e } from "../live/components.js";
 import { renderDialog } from "../live/dialogs.js";
 
@@ -56,6 +56,33 @@ test("ui/ 原语从 live/ui 导出，shell 渲染导航", () => {
   assert.ok(badge("运行中").includes("badge-info"));
   const html = shell("/home", "<p>内容</p>", "工作台", { name: "甲", role: "成员" }, {});
   assert.ok(html.includes("概览") && html.includes("工作台"));
+});
+
+test("登录后顶栏不显示环境标签，退出操作使用明确文字", () => {
+  const html = shell("/home", "<p>内容</p>", "工作台", { name: "甲", role: "成员" }, { environmentLabel: "本机环境" });
+  assert.doesNotMatch(html, /environment-badge|本机环境|服务器环境/);
+  assert.match(html, /class="icon-button topbar-logout"[^>]*data-action="logout">退出登录<\/button>/);
+
+  const vueShell = readFileSync(join(liveDir, "..", "web", "src", "components", "AppShell.vue"), "utf8");
+  assert.doesNotMatch(vueShell, /environmentLabel|environment-badge|本机环境|服务器环境/);
+  assert.match(vueShell, /class="icon-button topbar-logout"/);
+  assert.match(vueShell, />退出登录<\/button>/);
+});
+
+test("页面面包屑复用统一结构和间距配置，框架不会重复生成", () => {
+  const custom = breadcrumb([["数据集", "/datasets"], ["导入数据集"]]);
+  assert.equal(custom, '<nav class="console-crumb" aria-label="面包屑"><a href="#/datasets">数据集</a><span aria-hidden="true">/</span><span aria-current="page">导入数据集</span></nav>');
+  assert.equal(hasBreadcrumb(` ${custom}`), true);
+  assert.equal(hasBreadcrumb("<h1>数据集</h1>"), false);
+
+  const customPage = shell("/datasets/new", custom + "<h1>导入数据集</h1>", "导入数据集", { name: "甲", role: "成员" }, {});
+  assert.equal((customPage.match(/class="console-crumb"/g) || []).length, 1);
+  const generatedPage = shell("/datasets", "<h1>数据集</h1>", "数据集", { name: "甲", role: "成员" }, {});
+  assert.equal((generatedPage.match(/class="console-crumb"/g) || []).length, 1);
+  assert.ok(generatedPage.includes('<a href="#/home">研发空间</a>'));
+
+  const escaped = breadcrumb([["数据集", "/datasets"], ['<img onerror="x">']]);
+  assert.ok(escaped.includes("&lt;img onerror=&quot;x&quot;&gt;"));
 });
 
 test("对话框路由表覆盖各模块 kind，未知 kind 不抛错", () => {

@@ -1,4 +1,4 @@
-import { annotationKey } from "./annotation-view.js?v=stage20a-2";
+import { annotationKey } from "./annotation-view.js?v=stage22a-sample-scroll-2";
 
 export function syncProcessing(form, ctx) {
   if (!form?.elements.namedItem("kind")) return;
@@ -6,11 +6,34 @@ export function syncProcessing(form, ctx) {
   const version = ctx.dataChoices?.versions.find(item => item.id === form.elements.namedItem("version_id").value);
   form.querySelectorAll("[data-processing-section]").forEach(section => { section.hidden = section.dataset.processingSection !== kind; });
   form.querySelectorAll("[data-augment-method]").forEach(label => {
-    const supported = version?.task_type === "image_classification" ? label.dataset.augmentMethod !== "punctuation" : version?.task_type === "text_classification" && label.dataset.augmentMethod === "punctuation";
+    const supported = version?.task_type === "image_classification" ? label.dataset.augmentMethod !== "punctuation" : ["text_classification", "text_multilabel"].includes(version?.task_type) && label.dataset.augmentMethod === "punctuation";
     label.hidden = !supported;
     label.querySelector("input").disabled = !supported;
     if (!supported) label.querySelector("input").checked = false;
   });
+}
+
+export function syncAnnotationDataset(form) {
+  const dataset = form?.elements.namedItem('dataset_id');
+  const version = form?.elements.namedItem('version_id');
+  if (!dataset || !version) return;
+  version.value = '';
+  for (const option of version.options) {
+    if (!option.value) continue;
+    const available = option.dataset.datasetId === dataset.value;
+    option.hidden = !available;
+    option.disabled = !available;
+  }
+  form.elements.namedItem('labels').value = '';
+}
+
+export async function loadAnnotationLabels(api, ctx, form) {
+  const version = form?.elements.namedItem('version_id')?.value;
+  const labels = form?.elements.namedItem('labels');
+  if (!version || !labels) return;
+  labels.value = '';
+  const samples = (await api.request(`/workspaces/${ctx.workspace.id}/dataset-versions/${version}/samples?page_size=1`)).data;
+  if (form.isConnected && form.elements.namedItem('version_id').value === version && !labels.value) labels.value = Object.keys(samples.labels || {}).filter(value => value !== '未标注').join('\n');
 }
 
 export async function dataAction(action, id, { api, ctx, openModal, load, toast }) {
@@ -19,9 +42,9 @@ export async function dataAction(action, id, { api, ctx, openModal, load, toast 
     ctx.dataChoices = (await api.request(`${base}/data-options`)).data;
     if (!ctx.dataChoices.versions.length) throw new Error("请先导入数据版本");
     const [kind, chosen] = action === "data-new-operation" ? id.split(":") : ["", id];
-    const versionId = chosen || ctx.dataChoices.versions[0].id;
+    const versionId = chosen || (action === 'data-new-operation' ? ctx.dataChoices.versions[0].id : '');
     let labels = [];
-    if (action === "data-new-annotation") {
+    if (action === "data-new-annotation" && versionId) {
       const samples = (await api.request(`${base}/dataset-versions/${versionId}/samples?page_size=1`)).data;
       labels = Object.keys(samples.labels || {}).filter(value => value !== "未标注");
     }
@@ -42,6 +65,8 @@ export async function dataAction(action, id, { api, ctx, openModal, load, toast 
 export async function saveDataWorkflow(api, modal, form, ctx) {
   const base = `/workspaces/${modal.workspaceId}`;
   if (modal.kind === "data-annotation-new") {
+    const version = ctx.dataChoices?.versions.find(item => item.id === form.get('version_id'));
+    if (!version || version.dataset_id !== form.get('dataset_id')) throw new Error('请先选择数据集，再选择对应版本');
     const result = await api.request(`${base}/annotation-batches`, { method: "POST", body: {
       name: form.get("name"), version_id: form.get("version_id"), labels: String(form.get("labels") || "").split(/\r?\n/).map(value => value.trim()).filter(Boolean),
       limit: Number(form.get("limit")), assigned_to: form.get("assigned_to") || null } });
@@ -67,10 +92,17 @@ export async function saveDataWorkflow(api, modal, form, ctx) {
   return null;
 }
 
+function annotationValue(form, taskType) {
+  const data = new FormData(form);
+  return taskType === "text_multilabel" ? data.getAll("value").join("|") : String(data.get("value") ?? "");
+}
+
 export async function saveAnnotation(api, ctx, form, submit) {
   const index = Number(form.dataset.sampleIndex);
+  const value = annotationValue(form, ctx.data.dataset?.task_type);
+  if (!value && ctx.data.dataset.task_type === "text_multilabel") throw new Error("请至少选择一个标签");
   await api.request(`/workspaces/${ctx.workspace.id}/annotation-batches/${ctx.data.id}/results/${index}`, { method: "POST", body: {
-    edits: Object.fromEntries(["instruction", "input"].filter(key => form.elements.namedItem(key)).map(key => [key, form.elements.namedItem(key).value])), value: new FormData(form).get("value"), revision: Number(form.dataset.revision), submit } });
+    edits: Object.fromEntries(["instruction", "input"].filter(key => form.elements.namedItem(key)).map(key => [key, form.elements.namedItem(key).value])), value, revision: Number(form.dataset.revision), submit } });
   if (ctx.annotationDrafts) delete ctx.annotationDrafts[annotationKey(ctx, index)];
 }
 
@@ -78,5 +110,5 @@ export function captureAnnotation(target, ctx) {
   const form = target.closest('[data-form="annotation-result"]');
   if (!form) return;
   ctx.annotationDrafts ||= {};
-  ctx.annotationDrafts[annotationKey(ctx, Number(form.dataset.sampleIndex))] = { edits: Object.fromEntries(["instruction", "input"].filter(key => form.elements.namedItem(key)).map(key => [key, form.elements.namedItem(key).value])), value: form.elements.namedItem("value").value, revision: Number(form.dataset.revision) };
+  ctx.annotationDrafts[annotationKey(ctx, Number(form.dataset.sampleIndex))] = { edits: Object.fromEntries(["instruction", "input"].filter(key => form.elements.namedItem(key)).map(key => [key, form.elements.namedItem(key).value])), value: annotationValue(form, ctx.data.dataset?.task_type), revision: Number(form.dataset.revision) };
 }

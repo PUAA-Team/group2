@@ -184,6 +184,9 @@ def update_node(db, settings, actor, node, payload, expected):
             raise Problem(403, "FORBIDDEN", "节点分配需要管理员权限")
         if node_busy(db, node):
             raise Problem(409, "CONFLICT", "节点仍有执行，不能调整分配")
+        from ..job_models import Job
+        if db.scalar(select(Job.id).where(Job.node_id == node.id, Job.status == "queued").limit(1)):
+            raise Problem(409, "CONFLICT", "节点仍有排队任务指定，请先取消或调整任务")
         if not db.get(Workspace, values["workspace_id"]):
             raise Problem(422, "VALIDATION_ERROR", "工作空间不存在")
     revision_update(db, node, values, expected)

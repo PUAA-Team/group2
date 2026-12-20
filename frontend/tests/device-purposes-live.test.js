@@ -67,7 +67,7 @@ test("排队中任务支持调整优先级并按修订号提交", async () => {
 
 test("资源页支持设备类型与用途筛选并透传查询参数", async () => {
   const calls = [];
-  const params = new URLSearchParams("device_kind=cuda&purpose=inference");
+  const params = new URLSearchParams("tab=devices&device_kind=cuda&purpose=inference");
   const ctx = {
     path: "/admin/resources", page: 1, q: "", params,
     workspace: { id: "ws-1" }, workspaces: [{ id: "ws-1", name: "默认空间" }],

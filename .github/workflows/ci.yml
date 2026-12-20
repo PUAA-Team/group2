@@ -1,0 +1,164 @@
+name: Test and release control image
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  backend:
+    name: Backend tests and coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run pytest in release Python base image
+        run: |
+          docker run --rm --mount "type=bind,source=${GITHUB_WORKSPACE},target=/work" \
+            -w /work python:3.12-slim-bookworm sh -ec '
+              python -m pip install --no-cache-dir -r backend/requirements-test.txt
+              python -m pip check
+              python scripts/ci_tests.py backend
+            '
+      - name: Show backend coverage in job summary
+        if: always()
+        run: |
+          if [ -f test-results/backend/summary.md ]; then
+            cat test-results/backend/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload backend reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-reports
+          path: test-results/backend/
+          retention-days: 14
+
+  frontend:
+    name: Frontend tests and Vue build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test and build in release Node base image
+        run: |
+          docker run --rm --mount "type=bind,source=${GITHUB_WORKSPACE},target=/work" \
+            -w /work node:22-alpine sh -ec '
+              apk add --no-cache python3
+              npm ci --prefix frontend/web --no-audit --no-fund
+              python3 scripts/ci_tests.py frontend
+              npm run build --prefix frontend/web
+            '
+      - name: Show frontend coverage in job summary
+        if: always()
+        run: |
+          if [ -f test-results/frontend/summary.md ]; then
+            cat test-results/frontend/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload frontend reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-reports
+          path: test-results/frontend/
+          retention-days: 14
+
+  database:
+    name: Database checks
+    uses: ./.github/workflows/postgres-drills.yml
+
+  build-and-push:
+    name: Build and validate control image
+    needs: [backend, frontend, database]
+    if: >-
+      success() &&
+      needs.backend.result == 'success' &&
+      needs.frontend.result == 'success' &&
+      needs.database.result == 'success' &&
+      (github.event_name == 'pull_request' ||
+       (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare empty wheels directory
+        run: mkdir -p deploy/server/wheels
+      - uses: docker/setup-buildx-action@v3
+      - name: Normalize image name
+        id: image
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}-control" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/server/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: ${{ steps.image.outputs.name }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Check release image with PostgreSQL 17
+        run: |
+          set -euo pipefail
+          password="$(openssl rand -hex 24)"
+          docker network create ci-release
+          trap 'docker rm -f ci-api ci-db >/dev/null 2>&1 || true; docker network rm ci-release >/dev/null 2>&1 || true' EXIT
+          docker run -d --name ci-db --network ci-release \
+            -e POSTGRES_USER=model_platform -e POSTGRES_DB=model_platform \
+            -e POSTGRES_PASSWORD="$password" postgres:17-bookworm
+          for i in {1..40}; do
+            if docker exec ci-db pg_isready -U model_platform -d model_platform >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          docker exec ci-db pg_isready -U model_platform -d model_platform
+          image="${{ steps.image.outputs.name }}:${{ github.sha }}"
+          docker run --rm --network ci-release \
+            --tmpfs /runtime:rw,size=64m,uid=10001,gid=10001 \
+            -e MT_DATABASE_HOST=ci-db -e MT_DATABASE_PASSWORD="$password" \
+            "$image" migrate
+          docker run -d --name ci-api --network ci-release -p 127.0.0.1:18000:8000 \
+            --tmpfs /runtime:rw,size=64m,uid=10001,gid=10001 \
+            -e MT_DATABASE_HOST=ci-db -e MT_DATABASE_PASSWORD="$password" \
+            "$image" serve
+          ready=0
+          for i in {1..40}; do
+            if curl -fsS http://127.0.0.1:18000/readyz | grep -q '"ready"'; then ready=1; break; fi
+            sleep 2
+          done
+          if [ "$ready" -ne 1 ]; then docker logs ci-api; exit 1; fi
+          curl -fsS http://127.0.0.1:18000/ | grep -q 'assets/index-'
+      - uses: docker/login-action@v3
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish verified image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          image="${{ steps.image.outputs.name }}"
+          docker push "$image:${GITHUB_SHA}"
+          docker tag "$image:${GITHUB_SHA}" "$image:main"
+          docker tag "$image:${GITHUB_SHA}" "$image:latest"
+          docker push "$image:main"
+          docker push "$image:latest"

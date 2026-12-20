@@ -35,6 +35,14 @@ test("失败训练从结构化证据生成副本，保存只写草稿，普通�
   assert.equal(ensureDraft(ctx).values.batch_size, 9);
 });
 
+test("Vue 训练日志接管日志列表时仍显示诊断与配置副本", () => {
+  const ctx = context();
+  const html = renderTrainingDetail({ ...ctx, trainingLogs: true });
+  assert.match(html, /本地诊断/);
+  assert.match(html, /repair=oom/);
+  assert.doesNotMatch(html, /data-form="logs-search"/);
+});
+
 test("诊断区分失败阶段，不从日志指令、错误阶段或最低批量生成修改", () => {
   for (const [stage, text] of [["input_transfer", "输入传输"], ["artifact_upload", "产物上传"],
     ["model_loading", "模型加载"], ["preparing", "环境准备"], ["unknown", "证据不足"]]) {

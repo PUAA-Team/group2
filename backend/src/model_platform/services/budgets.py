@@ -21,13 +21,18 @@ def lock_group(db, identifier):
             db.refresh(group)
 
 
+def lock_workspace(db, workspace_id):
+    db.execute(update(Workspace).where(Workspace.id == workspace_id)
+        .values(revision=Workspace.revision).execution_options(synchronize_session=False))
+
+
 def budget_view(db, group_id):
     if not db.get(UserGroup, group_id):
         raise Problem(404, "NOT_FOUND", "用户组不存在")
     row = db.get(GroupBudget, group_id)
     count, gpu = db.execute(select(func.count(), func.sum(case((Job.device_kind == "cuda", 1), else_=0)))
         .select_from(Execution).join(Job, Job.id == Execution.job_id)
-        .where(Execution.group_id == group_id, Execution.finished_at.is_(None))).one()
+        .where(Execution.group_id == group_id, Execution.finished_at.is_(None), Job.mock.is_(False))).one()
     used = db.scalar(select(func.sum(StoredObject.size_bytes)).where(StoredObject.group_id == group_id)) or 0
     return {**BudgetInput(revision=0).model_dump(), **(row.value if row else {}),
         "revision": row.revision if row else 0, "usage": {"concurrent_jobs": count, "gpu_count": gpu or 0, "storage_bytes": used}}
@@ -93,6 +98,8 @@ def charge_objects(db, actor, objects):
         budget = budget_view(db, actor.group_id)
         if budget["storage_gib"] is not None and budget["usage"]["storage_bytes"] + delta > budget["storage_gib"] * GIB:
             raise Problem(413, "GROUP_STORAGE_LIMIT", "用户组共享存储额度不足")
+    for ws_id in sorted(ws_ids):
+        lock_workspace(db, ws_id)
     for ws_id in ws_ids:
         ws_delta = sum(item["size_bytes"] for item in pending if item.get("workspace_id") == ws_id)
         ws_budget = workspace_budget_view(db, ws_id)
@@ -111,7 +118,7 @@ def workspace_budget_view(db, workspace_id):
         select(func.count(), func.sum(case((Job.device_kind == "cuda", 1), else_=0)))
         .select_from(Execution)
         .join(Job, Job.id == Execution.job_id)
-        .where(Job.workspace_id == workspace_id, Execution.finished_at.is_(None))
+        .where(Job.workspace_id == workspace_id, Execution.finished_at.is_(None), Job.mock.is_(False))
     ).one()
     used = db.scalar(select(func.sum(StoredObject.size_bytes)).where(StoredObject.workspace_id == workspace_id)) or 0
     return {
@@ -126,7 +133,7 @@ def save_workspace_budget(db, actor, workspace_id, payload):
     ws = db.get(Workspace, workspace_id)
     if not ws:
         raise Problem(404, "NOT_FOUND", "工作空间不存在")
-    db.execute(update(Workspace).where(Workspace.id == workspace_id).values(revision=Workspace.revision).execution_options(synchronize_session=False))
+    lock_workspace(db, workspace_id)
     row = db.get(WorkspaceBudget, workspace_id)
     values = payload.model_dump(exclude={"revision"})
     if row:
@@ -153,7 +160,7 @@ def workspace_allocation_allowed(db, workspace_id, kind):
     return True
 
 
-def workspace_governance_summary(db, workspace_id):
+def _legacy_workspace_governance_summary(db, workspace_id):
     budget = workspace_budget_view(db, workspace_id)
     members = db.execute(
         select(Membership, User).join(User, User.id == Membership.user_id).where(Membership.workspace_id == workspace_id).order_by(User.account)
@@ -167,7 +174,7 @@ def workspace_governance_summary(db, workspace_id):
     )
     job_rows = db.execute(
         select(Job.created_by, Job.status, func.count())
-        .where(Job.workspace_id == workspace_id)
+        .where(Job.workspace_id == workspace_id, Job.mock.is_(False))
         .group_by(Job.created_by, Job.status)
     ).all()
     jobs_by_user = {}
@@ -185,7 +192,7 @@ def workspace_governance_summary(db, workspace_id):
         select(Job.created_by, Execution.created_at, Execution.finished_at)
         .select_from(Execution)
         .join(Job, Job.id == Execution.job_id)
-        .where(Job.workspace_id == workspace_id, Job.device_kind == "cuda", Execution.finished_at.is_not(None))
+        .where(Job.workspace_id == workspace_id, Job.device_kind == "cuda", Job.mock.is_(False), Execution.finished_at.is_not(None))
     ).all():
         if created_at and finished_at:
             gpu_seconds_by_user[uid] = gpu_seconds_by_user.get(uid, 0.0) + max(0.0, (finished_at - created_at).total_seconds())
@@ -223,3 +230,8 @@ def storage_usage(db, actor, workspace_id):
     return {"personal_bytes": owner_bytes(db, actor.id), "personal_limit_bytes": quota["storage_gib"] * GIB,
         "workspace_bytes": sum(categories.values()), "categories": categories, "unattributed_bytes": unattributed,
         "group": budget_view(db, actor.group_id) if actor.group_id else None}
+
+
+def workspace_governance_summary(db, workspace_id, created_from=None, created_to=None):
+    from .usage_metering import workspace_usage_summary
+    return workspace_usage_summary(db, workspace_id, created_from, created_to)

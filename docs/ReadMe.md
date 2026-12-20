@@ -3,7 +3,11 @@
 - [训练助手](./stage22/训练助手.md) · 7 号模块的对话侧栏、工具接口、批量诊断、配置建议、可选模型与演示步骤。
 - [智能辅助与训练失败诊断](./stage22/智能辅助与失败诊断.md) · 7 号模块设计、前后对照、权限、验证与本地运行说明。
 
+训练可视化见 [训练监控与实验对比](./stage23-training/ReadMe.md)、[TensorBoard 与本地验收](./stage23-training/运行与验收.md) 和 [OpenAPI](./stage23-training/openapi.json)。Vue 正式入口与独立样例分开运行。
+
 ## 项目介绍
+
+训练日志与智能解释见 [设计与接口](./stage24-training-logs/ReadMe.md) 和 [本地验收](./stage24-training-logs/运行与验收.md)。
 
 本项目拟建设面向企业和开发团队内部使用的大模型集成训练平台，帮助缺乏训练经验的成员完成数据准备、模型选择、训练配置、任务执行和结果判断，并为熟悉训练的成员保留高级配置。目标流程包括模型与数据集维护、参数与资源选择、训练监控、模型产物、评估和内部推理服务；管理侧负责资产、用户组与个人权限、资源和审计。
 
@@ -13,6 +17,31 @@
 
 ## 当前进度
 
+2026-12-19：数据集首次导入改为原子接口 `POST /api/v1/workspaces/{workspace_id}/dataset-imports`，在同一事务中保存数据集、首个版本和存储占用；失败不再留下空数据集。已有数据集追加版本保持原接口。设计和验收边界见[数据集原子导入](./stage23/数据集原子导入.md)。
+
+2026-12-18：在 `cjy-dev` 分支修复首次管理员设置页的密码控件：“密码”和“确认密码”复用同一套样式并各自独立切换；密码隐藏时显示睁眼，明文可见时显示闭眼；认证表单隐藏 Edge 原生密码查看与清除按钮。登录后顶栏移除本机/服务器环境标识，退出按钮由箭头改为“退出登录”并保留原按钮样式，同时处理 380px 以下窄屏顶栏溢出。数据集模板下载的中文乱码在前端修复：CSV 模板增加 UTF-8 BOM 并使用 `text/csv;charset=utf-8`，JSONL 保持无 BOM；Edge 实际下载文件的 BOM、中文内容和 JSONL 逐行解析均通过。框架默认面包屑和各业务页自建面包屑统一改用 `breadcrumb()` 结构与 `.console-crumb` 配置，数据集、导入数据集、新建训练等页面不再各自定义高度和间距；Edge 实测三个页面在 1280px 与 390px 下顶部、文字基线、高度和间距一致。导入数据集页移除重复的上传区域和原生整条文件框，改为独立的“选择文件”按钮、无边框文件名文本及隐藏原生输入框；Edge 实测只有按钮会打开选择器，选择中文文件后名称更新，390px 下长文件名省略且不溢出。导入页进一步改为两行等高卡片网格，基本信息与格式模板对齐，上传文件与右侧常显字段映射对齐；选择文件后自动识别列，未导入字段显示在独立标题下方，文件大小始终保留；校验标题移到卡片外，状态与校验字段同一行；样本预览改为固定列宽、固定高度的纵向滚动表，表头固定、长文本省略且移除翻页；字段映射必填占位改为不可选的“选择文件字段”，可选空项改为可选的“不导入此字段”。前端 166 项测试、Vue/TypeScript 生产构建及 Edge 159.0.4402.55 隔离页面交互通过，实拍与记录位于 `D:/model-training-demo/auth-password-qa-20261218`、`D:/model-training-demo/topbar-qa-20261218`、`D:/model-training-demo/template-utf8-qa-20261218`、`D:/model-training-demo/breadcrumb-qa-20261218`、`D:/model-training-demo/dataset-file-picker-qa-20261218` 和 `D:/model-training-demo/import-layout-qa-20261218`。本次未改后端、API 或数据库，未合并、推送或提交。
+
+
+2026-12-19：在 `feature/division2-account-workspace` 分支完成 **分工2 第一轮（账号与空间入口）**：邀请链接在登录 / 注册前保留上下文并自动弹出预填邀请码的加入弹窗；无工作空间空状态改为「尚未加入工作空间」并给出「加入空间 / 创建工作空间」入口；用户空间拆为「概览 / 空间管理」两个页签（仅空间管理员可见管理页签），顶部按钮按个人 / 空间分区归位；统一空间角色名称为 `ROLE_LABELS`，加入空间按 `joined` / `already_member` / `pending` 给出提示。纯前端改动，无接口与表结构变更。前端 `161 pass, 0 fail`（新增 5 项），后端 `234 passed, 1 skipped`（与基线一致），`vue-tsc --noEmit && vite build` 通过，并在本地 8123 用无头 Chrome 实拍验证加入空间全流程。详见[分工2 第一轮](./division2/第一轮-账号与空间入口.md)与[预览截图](./division2/previews/ReadMe.md)。未合并 main，未部署。
+
+交接入口：[项目交接文档（2026-12-16）](./交接文档-20261216.md)，包含当前环境、已完成功能、关键决策、改动文件、测试命令、失败原因、线上状态与后续待办。
+
+2026-12-17：修正分工6设备状态口径：设备策略禁用或节点暂停时，设备显示“暂停接收”；`selectable` 同时要求节点在线、已审核、未撤销、接收任务、设备存在且策略允许，页面和训练向导与实际调度保持一致。新增2项复现回归，相关联合 `10 passed`，后端全量 `263 passed, 1 skipped`；无迁移、无前端改动，详见 [Stage 30 设备状态口径修正](./stage30/设备状态口径修正.md)。
+
+2026-12-16：完成分工6资源运行看板：资源监控／资源管理新增默认“总览”页签，沿用浅色背景与深青绿主色，展示作业状态、用户统计、加速卡资源和任务排队四区；支持近1／7／30天范围，真实GPU继续按宿主去重并排除Mock，排队原因复用调度诊断。新增管理员与工作空间两个聚合接口，完整保留设备、节点、接入与节点详情。后端全量 `261 passed, 1 skipped`，前端全量 `166 passed, 0 failed`，Vue构建通过；详见 [Stage 29 资源运行看板](./stage29/资源运行看板.md)。
+
+2026-12-16：完成课程级统一用量口径与完整账单：新增 `usage_metering.py`，统一统计 GPU/CPU 预留时长（运行中与已完成分开、含失败/停止已发生预留）、存储、已确认智能 Token 与完整任务状态，排除 Mock 任务；`GET /workspaces/{id}/governance/summary` 支持 `created_from`/`created_to` 自然日筛选并返回 `period`、`usage`、`by_kind` 与扩展成员账单；管理统计补充运行中 GPU、CPU 预留时长。用户空间账单展示新指标和日期筛选。后端全量 `258 passed, 1 skipped`，前端全量 `162 passed, 0 failed`，Vue 构建通过；详见 [Stage 28 用量口径与完整账单](./stage28/用量口径与完整账单.md)。
+
+2026-12-16：完成课程级“可抢占训练 + Mock 八卡调度”：训练配置新增 `preemptible`，高优先级训练可抢占同节点同空间同设备类型的低优先级可抢占训练，Worker 停止确认后自动创建“抢占重排”任务从头执行，并记录 `jobs.preempt`/`jobs.preempt.requeue` 审计和页面提示；新增 `gpu_count`/`mock` 字段与 Mock 八卡成组预留/释放通道，真实节点只领真实单卡任务、Mock 节点只领 Mock 任务，Mock 节点与执行不计入真实资源汇总和配额统计；新增迁移 `0020_job_preemption_and_mock`。专项测试与迁移往返通过，最终后端全量 `257 passed, 1 skipped`、前端全量 `161 passed, 0 failed`、Vue 构建通过，详见 [Stage 27 抢占训练与 Mock 八卡调度](./stage27/抢占训练与Mock八卡调度.md)。
+
+2026-12-16：调度增强第二/三阶段（课程级轻量实现）完成：同优先级在有界 1024 候选窗口内按活跃任务更少用户优先，保留高优先级和同用户创建时间顺序；新增 `inference_reserved_jobs`（默认 2），推理专用设备上的服务任务不占训练个人/组/空间额度与全局训练并发，而受独立推理预留并发上限约束；共享设备服务仍按原额度运行。新增公平调度与推理容量预留测试，定向联合 `24 passed`；最终后端全量 `254 passed, 1 skipped`，前端全量 `160 passed, 0 failed`，Vue 构建通过；详见 [Stage 26 调度公平与推理容量预留](./stage26/调度公平与推理容量预留.md)。
+
+2026-12-16：调度增强第一阶段完成：平台新增 `max_queued_jobs=10000` 全平台排队上限和按用户 `user_submit_limit_per_minute=60` 的滚动一分钟提交频率限制，超限分别返回 `429 QUEUE_LIMIT` / `429 SUBMIT_RATE_LIMITED`，被拒任务保持草稿；迁移 `0018_job_submit_rate_limit` 新建 `job_submissions`，迁移 `0019_jobs_dispatch_index` 补调度排序复合索引。补充调度器用户/额度缓存优化，1000 条额度阻塞队首领取从约 13.3 秒降至约 0.28 秒。真实 PostgreSQL 17 并发限流测试 4 项通过，SQLite 迁移往返通过，新增基准脚本 `backend/scripts/benchmark_scheduler_queue.py`；后端全量 `252 passed, 1 skipped`，前端全量 `160 passed, 0 failed`，Vue 构建通过。详见 [Stage 25 调度增强第一阶段设计与验收](./stage25/调度增强第一阶段设计与验收.md)。
+
+2026-12-16：本机 GPU 接入部署站并完成一轮真实训练：在 `https://8.152.206.86:5488` 默认空间接入本机 RTX 4070 Laptop GPU（节点 `nod_70af28d5a4d844bcbcb98ef37edb72af`，在线、已审核、槽位 1），提交文本分类任务 `job_702a7b7c4dc24734802c9c8aa2ca5cdc`，在 `cuda` 设备上 2 epoch 成功完成并回传 4 条事件；输出模型版本 `mvr_0e1c74e7d6c24f348481512386e302a4` 为 available，下载产物 SHA-256 校验一致，训练后 GPU 预留释放；当前常驻 Worker PID 41128。过程记录见 [本机 GPU 接入部署站训练验收](./stage24/本地GPU接入部署站训练验收.md)。
+
+2026-12-16：分工6资源调度一致性修复：修复空间总预算与成员子配额在任务详情中误报 `waiting`、资源汇总计入待审核/已撤销节点、租约过期但 Worker 仍上报活跃执行被误回收并重复分配设备、工作空间总存储扣额并发超额、过期租约回收提交后节点锁丢失导致并发槽位竞争/死锁，以及迁移仍有指定排队任务的节点导致旧任务永久失配的问题；补空间管理员本空间资源只读与设备策略权限边界、Worker cgroup v2/v1 采集、宿主标识、同宿主多 Worker 设备去重分列及资源页指标来源展示。补齐 Windows Git Bash 部署脚本测试与 Vue 依赖验证。后端全量 `248 passed, 1 skipped`，前端全量 `159 passed, 0 failed`，Vue 构建通过，真实 PostgreSQL 17 并发场景通过；详见 [Stage 23 资源调度一致性修复](./stage23/资源调度一致性修复.md)。
+
 2026-12-04：在 `lx/hotfix-structured-clone-modal` 分支完成 **Hotfix（弹窗 structuredClone 无法克隆 Vue reactive Proxy）**：生产 `/` 跑的是 Vue 前端（`frontend/web/dist`），store 的 ctx 是 `reactive()`，所有经 openModal 打开的弹窗拿到的 item 都是 reactive Proxy（或内含嵌套 Proxy），直接 `structuredClone(item)` 抛 `DataCloneError: #<Object> could not be cloned`，所有走 openModal 的功能都中招。新增 `frontend/live/modal-clone.js` 的 `cloneModalItem()`（先把值递归拍平为普通对象/数组再 structuredClone，仍有不可克隆值时回落 JSON 往返），`frontend/live/app.js` 与 `frontend/web/src/stores/app.ts` 的 openModal 共用；另加 `frontend/tests/hotfix-structured-clone-modal.test.js`（7 项，含用仓库自带 Vue 复现生产报错的断言）。本地验证通过：后端 `235 passed`（1 条既有 Starlette 弃用警告），前端 `156 pass, 0 fail`，`frontend/web` 的 `vue-tsc --noEmit && vite build` 通过（JS 262.02 kB）。无表结构变更，无新增接口。未合并 main，未部署，未推送。重新部署见本 hotfix 的汇报步骤（推分支触发 GitHub Actions 构建 GHCR 镜像，VPS 上改 RELEASE_ID 后拉起）。
 
 2026-11-26：在 `lx/stage22a-vue3-vite-migration` 分支完成 **Stage 22A（前端 Vue 3 + TypeScript + Vite 工程化迁移）**：新建 `frontend/web/`（Vue 3.5 + TypeScript 5.7 + Vite 6），完整复用既有 `frontend/styles/*` 与 `frontend/live/*.css` 保持界面视觉与交互零改动，接入强类型 `ApiClient`、Vue 3 `reactive` 状态管理与 `AppShell`/`AuthView`/`ModalHost`/`ToastHost`/`WorkspaceContent` SFC 外壳，同时保留 `frontend/live/` 支持 5 人团队按页面渐进替换为纯 Vue SFC；后端 `web.py` 优先提供 `frontend/web/dist/` 并自动回退 `frontend/live/`，Docker 升级为 `node:22-alpine` + Python 多阶段构建。详见 [frontend/web/README.md](../frontend/web/README.md)。
@@ -21,7 +50,7 @@
 
 2026-11-26：在 `lx/stage20b-1-deploy-hardening` 分支完成 **Stage 20B-1（网关、数据库与容器运行时安全加固）**：db/gateway 加 `cap_drop: [ALL]` + `no-new-privileges`（按需保留 CHOWN/DAC_OVERRIDE/SETGID/SETUID 最小能力），网关加 healthcheck（wget 探 `/readyz`），网关镜像固定 `nginx:1.30.8-alpine`；nginx 配置改为 `.template` 并经 envsubst 渲染，统一加 HSTS（仅 HTTPS）、nosniff、`X-Frame-Options: DENY`、Referrer-Policy 与同源 CSP，证书路径改读 `${TLS_IP}`；旧 IP `47.93.115.188` 从现网配置与脚本中清除，改为 `.env` 的 `PUBLIC_HOST`/`TLS_IP`；certbot 镜像固定 `v5.10.0`；修了 `backup.sh` 备份错库的 bug（原先实际备份的是 postgres 维护库，现改为应用库 `model_platform`），备份新增 `tables.txt`/`backup.json` 清单，新建 `restore.sh`（摘要校验、停服务恢复、逐表行数与存储文件数校验、通过后才重启）与每日 03:00 备份 systemd 定时器；本地桩演练备份→恢复全流程通过，真实 PostgreSQL 演练待预发环境。本地验证通过：后端 `233 passed`（含新增 18 项部署加固回归测试），前端 `147 pass, 0 fail`。无表结构变更，无新增接口。未合并 main，未部署。详见[Stage 20B-1 实施与验收](./stage20b-1/实施与验收.md)与 [OpenAPI](./stage20b-1/openapi.json)。
 
-2026-11-26：在 `lx/stage20a-2-live-decoupling` 分支完成 **Stage 20A-2（前端 live/ 结构解耦与安全升级）**：live 所需通用原语（shell、NAV_GROUPS、ADMIN_NAV、badge、icon 等）与状态提示内聚迁移到 `frontend/live/ui/`，live/ 不再引用原型目录 `frontend/js/`；缓存版本标识统一为单一构建常量 `ASSET_VERSION = "stage20a-2"`（live/ 内 101 处 `?v=` 全一致，测试逐文件校验）；events.js 点击分发改为 `clickPipeline` + `Map<action, handler>`（25 个单动作）、dialogs.js 的 `||` 串联改为 `DIALOG_RENDERERS`（50 个 kind 到 10 个渲染函数）；`table()` 默认转义单元格、`raw()` 标记受信任片段，17 个调用点同步迁移。纯前端，无后端改动、无表结构变更、无新增接口。本地验证通过：后端 `215 passed`，前端 `147 pass, 0 fail`（含新增 5 项）。未合并 main，未部署。详见[Stage 20A-2 实施与验收](./stage20a-2/实施与验收.md)与 [OpenAPI](./stage20a-2/openapi.json)。
+2026-11-26：在 `lx/stage22a-sample-scroll-2-live-decoupling` 分支完成 **Stage 20A-2（前端 live/ 结构解耦与安全升级）**：live 所需通用原语（shell、NAV_GROUPS、ADMIN_NAV、badge、icon 等）与状态提示内聚迁移到 `frontend/live/ui/`，live/ 不再引用原型目录 `frontend/js/`；缓存版本标识统一为单一构建常量 `ASSET_VERSION = "stage22a-sample-scroll-2"`（live/ 内 101 处 `?v=` 全一致，测试逐文件校验）；events.js 点击分发改为 `clickPipeline` + `Map<action, handler>`（25 个单动作）、dialogs.js 的 `||` 串联改为 `DIALOG_RENDERERS`（50 个 kind 到 10 个渲染函数）；`table()` 默认转义单元格、`raw()` 标记受信任片段，17 个调用点同步迁移。纯前端，无后端改动、无表结构变更、无新增接口。本地验证通过：后端 `215 passed`，前端 `147 pass, 0 fail`（含新增 5 项）。未合并 main，未部署。详见[Stage 20A-2 实施与验收](./stage22a-sample-scroll-2/实施与验收.md)与 [OpenAPI](./stage22a-sample-scroll-2/openapi.json)。
 
 2026-11-26：在 `lx/stage20a-1-password-reset` 分支完成 **Stage 20A-1（用户自助找回/重置密码）**：管理员签发一次性密码重置码（8 位无歧义字符，库里只存 HMAC-SHA-256 摘要，15 分钟过期、一次有效，签发新码作废旧码），用户在登录页“忘记密码”入口凭码自助重置并自动踢出全部历史会话；猜码失败计入账号维度限流桶（15 次锁定 15 分钟），已锁定账号仍可凭有效码重置解锁；迁移 `0016_password_reset_codes`（新建 `password_reset_codes` 表）。本地验证通过：后端 `215 passed`（含新增 8 项），前端 `142 pass, 0 fail`（含新增 2 项）。新增 2 个接口（OpenAPI 146 路径）。未合并 main，未部署。详见[Stage 20A-1 实施与验收](./stage20a-1/实施与验收.md)与 [OpenAPI](./stage20a-1/openapi.json)。
 
@@ -71,8 +100,12 @@
 
 ## 文档索引
 
+- [自动化测试与覆盖率](./stage-ci/ReadMe.md) · 本地复现、GitHub Actions 和模块统计口径。
+
 ### 真实版本开发规划
 
+- [Stage 30 设备状态口径修正](./stage30/设备状态口径修正.md)：禁用策略、暂停节点与 `selectable` 对齐实际调度条件。
+- [Stage 29 资源运行看板](./stage29/资源运行看板.md)：资源监控／资源管理默认总览，四区看板、近1／7／30天范围、真实GPU与排队摘要。
 - [Stage 21A 空间自治与团队治理设计](./stage21/空间自治与团队治理设计.md)：4 级空间角色、所有权转让、空间总预算与成员子配额、本空间设备自治及空间用量账单（规划中）。
 - [真实版本开发路线图](./真实版本开发路线图.md)：模块化控制端下的分批任务、依赖、一期验收和后续扩展。
 - [Stage 16 索引](./stage16/ReadMe.md) · [16A 本地验收](./stage16/运行与验收.md) · [16B 本地验收](./stage16/16B本地验收.md)：设备用途、队列筛选、资源汇总和排队原因。旧云服务器已停止。

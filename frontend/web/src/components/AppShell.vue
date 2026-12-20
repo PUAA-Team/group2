@@ -13,9 +13,6 @@ const isAdmin = computed(() => Boolean(ctx.session?.user?.is_admin));
 const userName = computed(() => ctx.session?.user?.display_name || "用户");
 const userInitial = computed(() => userName.value.slice(0, 1) || "用");
 const platformName = computed(() => ctx.platform?.platform_name || "模训平台");
-const environmentLabel = computed(() =>
-  ["localhost", "127.0.0.1", "::1", "[::1]"].includes(location.hostname) ? "本机环境" : "服务器环境"
-);
 
 function isGroupActive(children: string[][]) {
   return children.some(([, href]) => activePath.value === href || activePath.value.startsWith(`${href}/`));
@@ -52,16 +49,15 @@ function isLinkActive(href: string) {
           <option v-if="!ctx.workspaces.length" value="">暂无工作空间</option>
           <option v-for="space in ctx.workspaces" :key="space.id" :value="space.id">{{ space.name }}</option>
         </select>
-        <span class="environment-badge">{{ environmentLabel }}</span>
         <span class="topbar-user">{{ userName }}</span>
         <span class="avatar avatar-small">{{ userInitial }}</span>
         <button
-          class="icon-button"
+          type="button"
+          class="icon-button topbar-logout"
           title="退出登录"
           aria-label="退出登录"
           data-action="logout"
-          v-html="icon('arrow', 16)"
-        />
+        >退出登录</button>
       </div>
     </header>
 
@@ -138,11 +134,11 @@ function isLinkActive(href: string) {
 
     <main class="main-area">
       <div class="content">
-        <div v-if="!hasCustomBreadcrumb" class="console-crumb">
+        <nav v-if="!hasCustomBreadcrumb" class="console-crumb" aria-label="面包屑">
           <a href="#/home">研发空间</a>
-          <span>/</span>
-          <span>{{ props.title }}</span>
-        </div>
+          <span aria-hidden="true">/</span>
+          <span aria-current="page">{{ props.title }}</span>
+        </nav>
         <slot />
       </div>
     </main>

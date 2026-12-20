@@ -1,12 +1,34 @@
-import { badge, btn, can, card, date, e, fieldsInfo, input, link, options, pageHeader, pager, raw, select, table, tag, toolbar } from "./components.js?v=stage20a-2";
-import { historyHtml } from './governance.js?v=stage20a-2';
-import { devicePurposes } from './labels.js?v=stage20a-2';
+import { badge, breadcrumb, btn, can, card, date, e, fieldsInfo, input, link, options, pageHeader, pager, raw, select, table, tag, toolbar } from "./components.js?v=stage22a-sample-scroll-2";
+import { historyHtml } from './governance.js?v=stage22a-sample-scroll-2';
+import { devicePurposes, metricSources, resourceIsolation } from './labels.js?v=stage22a-sample-scroll-2';
+import { renderResourceDashboard } from './resource-dashboard.js?v=stage22a-sample-scroll-2';
 
 export const isComputePage = path => ["/monitor", "/admin/resources"].includes(path);
+
+const resourceTab = (ctx, admin) => {
+  const allowed = admin ? ["overview", "devices", "nodes", "connect"] : ["overview", "devices", "nodes"];
+  const value = ctx.params?.get("tab") || "overview";
+  return allowed.includes(value) ? value : "overview";
+};
+
+const resourceDays = ctx => ["1", "7", "30"].includes(ctx.params?.get("days")) ? ctx.params.get("days") : "7";
 
 export async function loadCompute(api, ctx, signal) {
   const admin = ctx.path === "/admin/resources";
   if (!admin && !ctx.workspace) return { data: [] };
+  const tab = resourceTab(ctx, admin);
+  const detailId = ctx.params.get("node");
+  if (detailId) {
+    const detail = (await api.request(`/resources/nodes/${encodeURIComponent(detailId)}`, { signal })).data;
+    const device = ctx.params.get('device') || detail?.devices[0]?.id;
+    const history = device ? (await api.request(`/resources/nodes/${detail.id}/history?device_id=${encodeURIComponent(device)}&hours=${encodeURIComponent(ctx.params.get('hours') || 24)}`, { signal })).data : null;
+    return { detail, history };
+  }
+  if (tab === "overview") {
+    const endpoint = admin ? "/admin/resources/overview" : `/workspaces/${ctx.workspace.id}/resources/overview`;
+    const dashboard = (await api.request(`${endpoint}?days=${resourceDays(ctx)}`, { signal })).data;
+    return { dashboard };
+  }
   const base = admin ? "/admin/nodes" : `/workspaces/${ctx.workspace.id}/resources`;
   const query = new URLSearchParams({ page: ctx.page, page_size: 20, q: ctx.q, include_summary: "true" });
   for (const key of ["device_kind", "purpose"]) if (ctx.params.get(key)) query.set(key, ctx.params.get(key));
@@ -14,16 +36,17 @@ export async function loadCompute(api, ctx, signal) {
     api.request(`${base}?${query}`, { signal }),
     ctx.session.user.is_admin && ctx.session.access.actions.includes("resources.manage") ? api.request("/admin/worker-runtimes", { signal }) : null,
   ]);
-  const detail = ctx.params.get("node") ? (await api.request(`/resources/nodes/${encodeURIComponent(ctx.params.get("node"))}`, { signal })).data : null;
   const connection = ctx.resourceConnection;
   let receipt;
   if (connection?.id) receipt = (await api.request(`/resources/enrollments/${connection.id}`, { signal })).data;
-  const device = ctx.params.get('device') || detail?.devices[0]?.id;
-  const history = detail && device ? (await api.request(`/resources/nodes/${detail.id}/history?device_id=${encodeURIComponent(device)}&hours=${encodeURIComponent(ctx.params.get('hours') || 24)}`, { signal })).data : null;
-  return { ...nodes, runtime: runtime?.data, detail, connectionReceipt: receipt, history };
+  return { ...nodes, runtime: runtime?.data, connectionReceipt: receipt };
 }
 
 const nodeRoute = (ctx, node) => `${ctx.path}?node=${encodeURIComponent(node.id)}`;
+const hostLabel = inventory => inventory?.host_id ? String(inventory.host_id).slice(0, 16) : "未上报";
+const sourceLabel = (node, device) => device.kind === "cuda"
+  ? "GPU 实测"
+  : metricSources[node.inventory?.metrics_source] || metricSources.unknown;
 function summaryTags(summary) {
   if (!summary) return "";
   const { nodes, cpu, cuda } = summary;
@@ -33,41 +56,54 @@ function summaryTags(summary) {
 
 export function renderCompute(ctx) {
   const admin = ctx.path === "/admin/resources";
-  const tab = ctx.params.get("tab") || "devices";
+  const tab = resourceTab(ctx, admin);
   const manage = ctx.session.user.is_admin ? ctx.session.access.actions.includes("resources.manage") : can(ctx, "resources.manage");
   const nodes = ctx.data.data || [];
-  const actions = manage ? btn("生成接入命令", "modal", "enroll-new", "primary", !ctx.workspace) +
-    (ctx.data.runtime?.local_enabled ? btn("接入本机", "modal", "local-worker", "secondary", !ctx.workspace) + btn("停止本机 Worker", "modal", "local-stop") : "") : "";
   if (ctx.data.detail) return renderNode(ctx, ctx.data.detail, manage);
+  const tabItems = [["overview", "总览"], ["devices", "设备"], ["nodes", "计算节点"], ...(admin ? [["connect", "接入新节点"]] : [])];
+  const tabs = `<div class="tabs">${tabItems.map(([key, label]) => `<a class="tab ${tab === key ? "active" : ""}" href="#${ctx.path}?tab=${key}">${label}</a>`).join("")}</div>`;
+  if (tab === "overview") {
+    const days = resourceDays(ctx);
+    const range = `<select class="select resource-range" data-query-filter="days" aria-label="统计范围">${options([["1", "近 1 天"], ["7", "近 7 天"], ["30", "近 30 天"]], days)}</select>${btn("刷新", "refresh")}`;
+    return pageHeader("资源运行统计", "", range) + tabs + renderResourceDashboard(ctx);
+  }
+  const actions = admin && manage ? btn("生成接入命令", "modal", "enroll-new", "primary", !ctx.workspace) +
+    (ctx.data.runtime?.local_enabled ? btn("接入本机", "modal", "local-worker", "secondary", !ctx.workspace) + btn("停止本机 Worker", "modal", "local-stop") : "") : "";
   let content = "";
   if (tab === "connect") content = renderConnection(ctx, actions);
-  else if (tab === "nodes") content = table(["节点", "空间", "操作系统", "GPU", "状态", "最近心跳", "操作"], nodes.map(node => [
-    raw(link(node.name, nodeRoute(ctx, node))), ctx.workspaces.find(space => space.id === node.workspace_id)?.name || "—", node.inventory.platform,
+  else if (tab === "nodes") content = table(["节点", "空间", "宿主", "操作系统", "GPU", "状态", "最近心跳", "操作"], nodes.map(node => [
+    raw(link(node.name, nodeRoute(ctx, node)) + (node.inventory.is_mock ? " " + tag("模拟") : "")), ctx.workspaces.find(space => space.id === node.workspace_id)?.name || "—", hostLabel(node.inventory), node.inventory.platform,
     node.devices.filter(device => device.kind === "cuda" && device.present).length, raw(badge(node.status)), date(node.last_seen_at),
     manage ? raw(btn("配置", "node-config", node.id) + btn("探测", "node-probe", node.id)) : "—",
   ])) + pager(ctx.data.pagination, "个节点");
-  else content = nodes.length ? nodes.map(node => `<div class="section-heading"><h2><a class="entity-link" href="#${e(nodeRoute(ctx, node))}">${e(node.name)}</a></h2>${badge(node.status)}</div>` +
-    table(["设备", "类型", "用途", "显存 / 内存", "利用率", "状态", "运行时"], node.devices.filter(device => device.present || device.reserved_execution_id).map(device => [
-      device.name, raw(tag(device.kind === "cuda" ? "GPU" : "CPU")), raw(tag(devicePurposes[device.purpose] || devicePurposes.shared)), device.memory_mb ? `${device.memory_mb} MiB` : "—",
+  else content = nodes.length ? nodes.map(node => `<div class="section-heading"><h2><a class="entity-link" href="#${e(nodeRoute(ctx, node))}">${e(node.name)}</a></h2>${badge(node.status)}${node.inventory.is_mock ? tag("模拟节点") : ""}${tag(`宿主 ${hostLabel(node.inventory)}`)}</div>` +
+    table(["设备", "类型", "用途", "来源", "显存 / 内存", "利用率", "状态", "运行时"], node.devices.filter(device => device.present || device.reserved_execution_id).map(device => [
+      device.name, raw(tag(device.kind === "cuda" ? "GPU" : "CPU")), raw(tag(devicePurposes[device.purpose] || devicePurposes.shared)), raw(tag(sourceLabel(node, device))), device.memory_mb ? `${device.memory_mb} MiB` : "—",
       device.metrics.utilization === null || device.metrics.utilization === undefined ? "—" : `${device.metrics.utilization}%`, raw(badge(device.status)),
       raw(tag(device.kind === "cuda" ? node.inventory.runtime.cuda_available ? "CUDA 就绪" : "CUDA 未就绪" : node.inventory.runtime.torch_version ? "PyTorch" : "待配置")),
     ]))).join("") + pager(ctx.data.pagination, "个节点") : `<div class="empty-state"><h3>尚未接入计算节点</h3>${actions}</div>`;
   const filters = `<select class="select filter-select" data-query-filter="device_kind" aria-label="设备类型">${options([["", "全部设备"], ["cpu", "CPU"], ["cuda", "GPU"]], ctx.params.get("device_kind") || "")}</select>` +
     `<select class="select filter-select" data-query-filter="purpose" aria-label="设备用途">${options([["", "全部用途"], ...Object.entries(devicePurposes)], ctx.params.get("purpose") || "")}</select>`;
-  return pageHeader(admin ? "资源管理" : "资源监控", "", actions) +
-    `<div class="tabs">${[["devices", "设备"], ["nodes", "计算节点"], ["connect", "接入新节点"]].map(([key, label]) => `<a class="tab ${tab === key ? "active" : ""}" href="#${ctx.path}?tab=${key}">${label}</a>`).join("")}</div>` +
+  return pageHeader(admin ? "资源管理" : "资源监控", "", actions) + tabs +
     (tab === "connect" ? "" : summaryTags(ctx.data.summary) + toolbar(ctx.q, filters, "搜索节点")) + content;
 }
 
 function renderNode(ctx, node, manage) {
   const actions = manage ? btn("配置", "node-config", node.id) + '<a class="btn btn-secondary" href="/api/worker/v1/bundle" download="worker.pyz">下载 Worker</a>' + btn("重新探测", "node-probe", node.id) + btn(node.enabled ? "暂停接收" : "恢复接收", "node-toggle", node.id) + btn("撤销接入", "node-revoke", node.id, "danger") : "";
   const runtime = node.inventory.runtime;
-  return `<div class="breadcrumb"><a href="#${ctx.path}">计算节点</a><span>/</span><span>${e(node.name)}</span></div>` + pageHeader(node.name, "", actions) +
+  const inventory = node.inventory;
+  const isolation = resourceIsolation[inventory.isolation] || inventory.isolation || resourceIsolation.unknown;
+  const source = metricSources[inventory.metrics_source] || inventory.metrics_source || metricSources.unknown;
+  return breadcrumb([["计算节点", ctx.path], [node.name]]) + pageHeader(node.name, "", actions) +
     `<div class="live-detail-meta">${badge(node.status)}${node.probe_request_id ? tag("探测处理中") : ""}</div>` +
-    fieldsInfo([["主机", e(node.inventory.hostname)], ["系统", e(node.inventory.platform)], ["CPU 线程", e(node.inventory.cpu_count)],
-      ["内存", node.inventory.memory_mb ? `${node.inventory.memory_mb} MiB` : "—"], ["最近心跳", date(node.last_seen_at)], ["最近探测", date(node.last_inventory_at)],
+    fieldsInfo([["主机", e(inventory.hostname)], ["资源类型", tag(inventory.is_mock ? "模拟节点" : "真实节点")], ["宿主标识", `<span class="live-break">${e(inventory.host_id || "未上报")}</span>`],
+      ["运行方式", tag(isolation)], ["指标来源", tag(source)], ["系统", e(inventory.platform)], ["CPU 线程", e(inventory.cpu_count)],
+      ["内存", inventory.memory_mb ? `${inventory.memory_mb} MiB` : "—"],
+      ...(inventory.host_cpu_count ? [["宿主 CPU 线程", e(inventory.host_cpu_count)]] : []),
+      ...(inventory.host_memory_mb ? [["宿主内存", `${inventory.host_memory_mb} MiB`]] : []),
+      ["最近心跳", date(node.last_seen_at)], ["最近探测", date(node.last_inventory_at)],
       ["PyTorch", e(runtime.torch_version || "未安装")], ["CUDA", e(runtime.cuda_version || "—")], ['Worker 状态', tag(runtime.execution_contract_version >= 1 ? '已就绪' : '需升级')], ["执行槽位", e(node.slots)], ["工作空间", e(ctx.workspaces.find(space => space.id === node.workspace_id)?.name || "—")]]) +
-    `<div class="section-heading"><h2>设备清单</h2></div>` + table(["设备", "标识", "用途", "显存 / 内存", "状态", "操作"], node.devices.map(device => [device.name, raw(`<span class="live-break">${e(device.hardware_id)}</span>`), raw(tag(devicePurposes[device.purpose] || devicePurposes.shared)), `${device.memory_mb} MiB`, raw(badge(device.status)),
+    `<div class="section-heading"><h2>设备清单</h2></div>` + table(["设备", "标识", "用途", "来源", "显存 / 内存", "状态", "操作"], node.devices.map(device => [device.name, raw(`<span class="live-break">${e(device.hardware_id)}</span>`), raw(tag(devicePurposes[device.purpose] || devicePurposes.shared)), raw(tag(sourceLabel(node, device))), `${device.memory_mb} MiB`, raw(badge(device.status)),
       (ctx.session.user.is_admin && manage) || (can(ctx, "members.manage") && node.workspace_id === ctx.workspace?.id)
         ? raw(btn('配置策略', 'gov-device-policy', device.id) + (ctx.session.user.is_admin && manage && device.reserved_execution_id ? btn('执行核查', 'gov-review', device.reserved_execution_id) : ''))
         : '—'])) +

@@ -2,6 +2,7 @@ import { reactive, ref } from "vue";
 import { ApiClient, errorMessage } from "@/api/client";
 import type { AccessPolicy, ModalState, SessionData, SetupState, UiPreferences, WorkspaceSummary } from "@/types/platform";
 import { loadPreferences, savePreferences } from "@live/preferences.js";
+import { hasJobReadAccess } from "@live/access.js";
 import { installStatusTooltip } from "@live/ui/status-tooltip.js";
 import { isComputePage, loadCompute } from "@live/compute.js";
 import { isWorkflowPage, loadWorkflow } from "@live/workflows.js";
@@ -40,6 +41,8 @@ export interface AppContext {
 }
 
 export const ctx = reactive<AppContext>({
+  advancedTraining: true,
+  trainingLogs: true,
   ui: { ...loadPreferences(localStorage), modal: null, menuOpen: false },
   session: null,
   setup: {},
@@ -157,6 +160,7 @@ export async function load() {
   activeRequest = new AbortController();
   const signal = activeRequest.signal;
   const current = parseRoute();
+  ctx.trainingChecks = [];
   Object.assign(ctx, current, { loading: true, error: "", forbidden: false, data: {} });
   ctx.ui.modal = null;
   if (ctx.session) triggerRender();
@@ -178,15 +182,18 @@ export async function load() {
         api.request("/setup", { signal }),
         api.request("/platform-info", { signal }),
       ]);
+      // 未登录打开空间邀请链接时保留 /join 地址与邀请码，登录或注册后自动继续加入。
+      if (current.path === "/join") ctx.pendingJoinCode = current.params.get("code") || "";
       ctx.setup = {
         ...setup.data,
         ...branding.data,
         registration: current.path === "/register",
         reset: current.path === "/reset-password",
         invitation: current.params.get("invitation") || "",
+        joining: Boolean(ctx.pendingJoinCode),
       };
       if (epoch !== ctx.epoch) return;
-      if (!["/register", "/reset-password"].includes(current.path)) {
+      if (!["/register", "/reset-password", "/join"].includes(current.path)) {
         history.replaceState(null, "", "#/login");
         ctx.path = "/login";
       }
@@ -326,11 +333,15 @@ export async function load() {
         );
       }
     } else if (!ctx.forbidden && ctx.workspace && ctx.path === "/space" && ctx.access.actions.includes("members.manage")) {
+      const billParams = new URLSearchParams();
+      for (const key of ["created_from", "created_to"]) {
+        if (ctx.params.get(key)) billParams.set(key, ctx.params.get(key)!);
+      }
       const [members, invites, joinRequests, governanceSummary] = await Promise.all([
         api.request(`${base}/members?page=${ctx.page}&page_size=20`, { signal }),
         api.request(`${base}/invites`, { signal }),
         api.request(`${base}/join-requests`, { signal }),
-        api.request(`${base}/governance/summary`, { signal }),
+        api.request(`${base}/governance/summary${billParams.size ? `?${billParams}` : ""}`, { signal }),
       ]);
       data.members = members;
       data.invites = invites.data;
@@ -345,7 +356,7 @@ export async function load() {
     if (!ctx.forbidden && ctx.workspace && ctx.path === "/space" && ctx.access.actions.includes("datasets.read")) {
       data.storage = (await api.request(`${base}/storage-usage`, { signal })).data;
     }
-    if (!ctx.forbidden && ctx.workspace && ctx.path === "/space" && ctx.access.actions.includes("training.read")) {
+    if (!ctx.forbidden && ctx.workspace && ctx.path === "/space" && hasJobReadAccess(ctx.access.actions)) {
       data.myJobs = (await api.request(`${base}/my-jobs?page=1&page_size=10`, { signal })).data;
     }
     if (!ctx.forbidden && ctx.path === "/space") {
@@ -366,6 +377,12 @@ export async function load() {
     ctx.error = errorMessage(error);
     triggerRender();
   }
+}
+
+function editingForm() {
+  const active = document.activeElement;
+  // 日志筛选和选行由 Vue 保存，轮询不会覆盖这些控件。其余表单仍暂停刷新。
+  return !!active?.matches("input,select,textarea") && !active.closest(".training-logs");
 }
 
 export function bootstrapApp() {
@@ -401,13 +418,12 @@ export function bootstrapApp() {
   void load();
 
   setInterval(async () => {
-    const editing = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName || "");
     if (
       refreshing ||
       !ctx.session ||
       ctx.loading ||
       ctx.ui.modal ||
-      editing ||
+      editingForm() ||
       isManagementPage(ctx.path) ||
       ctx.path === "/train/new" ||
       !(isComputePage(ctx.path) || isWorkflowPage(ctx.path) || isAssistantPage(ctx.path) || ctx.path.startsWith("/data-operations")) ||
@@ -438,14 +454,17 @@ export function bootstrapApp() {
             ? await loadCompute(api, ctx)
             : await loadWorkflow(api, ctx);
       const access = ctx.workspace ? (await api.request<AccessPolicy>(`/workspaces/${ctx.workspace.id}/access`)).data : ctx.access;
-      if (epoch === ctx.epoch && !ctx.ui.modal && !["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName || "")) {
+      if (epoch === ctx.epoch && !ctx.ui.modal && !editingForm()) {
         ctx.data = data;
         ctx.access = access;
         ctx.error = "";
         triggerRender();
       }
-    } catch {
-      // 后台轮询静默忽略网络抖动
+    } catch (error: any) {
+      if (epoch === ctx.epoch && [403,404].includes(error?.status) && (ctx.data.comparison || ctx.data.item?.kind === "train")) {
+        ctx.data = {};
+        ctx.error = errorMessage(error);
+      }
     } finally {
       refreshing = false;
     }

@@ -17,6 +17,16 @@ test("管理员管理页面查询全局资源，跨空间详情保留归属", as
   for (const path of ["/admin/settings", "/admin/stats", "/admin/data", "/admin/models", "/admin/jobs", "/admin/audit"]) assert.ok(isManagementPage(path));
 });
 
+test("管理端作业状态筛选同时保留运行中和已就绪", () => {
+  const ctx = context("/admin/jobs");
+  ctx.data = { data: [], pagination: { total: 0, page: 1, page_size: 20 } };
+  const select = renderManagement(ctx).match(/<select[^>]*data-query-filter="status"[^>]*>[\s\S]*?<\/select>/)?.[0] || "";
+  assert.match(select, /<option value="running"\s*>运行中<\/option>/);
+  assert.match(select, /<option value="ready"\s*>已就绪<\/option>/);
+  assert.equal((select.match(/>运行中<\/option>/g) || []).length, 1);
+  assert.equal((select.match(/>已就绪<\/option>/g) || []).length, 1);
+});
+
 test("系统设置和模型连接在弹窗编辑，已有密钥不回填", () => {
   const ctx = context("/admin/settings"); ctx.data.settings = { platform_name: "研发中心", invitations_enabled: true, global_concurrent_jobs: 16, max_upload_mib: 10, max_samples: 10000 };
   ctx.data.connections = [{ id: "c1", name: "测试模型", endpoint: "https://example.com/v1", model: "model", capabilities: ["text"], credential_set: true, active: true, health: {} }];

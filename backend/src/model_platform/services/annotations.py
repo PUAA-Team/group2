@@ -10,6 +10,7 @@ from .common import audit, commit, serialize
 from .data_samples import encode_rows, read_source, source
 from .datasets import store_versions
 from .asset_lifecycle import ensure_active
+from .multilabel import encode_labels, label_list, valid_label
 
 
 def find_batch(db, workspace_id, batch_id):
@@ -59,6 +60,8 @@ def create_batch(db, settings, actor, workspace_id, payload):
             raise Problem(422, "VALIDATION_ERROR", "请分配给当前空间的有效编辑成员")
     if dataset.task_type != "llm_sft" and not payload.labels:
         raise Problem(422, "VALIDATION_ERROR", "分类标注需要标签集合")
+    if dataset.task_type == "text_multilabel" and any(not valid_label(label) for label in payload.labels):
+        raise Problem(422, "INVALID_LABELS", "请每行填写一个标签，不能使用 | 或保留名称“未标注”")
     read_source(settings, dataset, version)
     batch = AnnotationBatch(id=new_id("ann"), workspace_id=workspace_id, version_id=version.id,
         name=payload.name, labels=payload.labels, assigned_to=payload.assigned_to,
@@ -91,7 +94,14 @@ def save_result(db, actor, batch, index, payload):
         raise Problem(404, "NOT_FOUND", "样本不属于此标注批次")
     dataset, _ = source(db, batch.workspace_id, batch.version_id)
     ensure_active(dataset)
-    if dataset.task_type != "llm_sft" and payload.value not in batch.labels:
+    if dataset.task_type == "text_multilabel":
+        labels = label_list(payload.value)
+        if not labels or set(labels) - set(batch.labels):
+            raise Problem(422, "INVALID_LABELS", "请选择标签集合中的至少一个标签")
+        value = encode_labels(labels)
+    else:
+        value = payload.value
+    if dataset.task_type not in {"llm_sft", "text_multilabel"} and value not in batch.labels:
         raise Problem(422, "VALIDATION_ERROR", "标注值不在标签集合中")
     if payload.edits and dataset.task_type != "llm_sft":
         raise Problem(422, "VALIDATION_ERROR", "只有指令标注可以修改输入与指令")
@@ -101,11 +111,11 @@ def save_result(db, actor, batch, index, payload):
         raise Problem(412, "REVISION_MISMATCH", "标注已更新，请重新读取")
     if result is None:
         result = AnnotationResult(id=new_id("anr"), batch_id=batch.id, sample_index=index,
-            value=payload.value, state="draft", edited_by=actor.id)
+            value=value, state="draft", edited_by=actor.id)
         db.add(result)
     else:
         result.revision += 1
-    result.value, result.state = payload.value, "submitted" if payload.submit else "draft"
+    result.value, result.state = value, "submitted" if payload.submit else "draft"
     result.edited_by, result.reviewed_by = actor.id, None
     result.edits = dict(payload.edits)
     result.origin = origin_with_edits(result.origin, payload.edits, actor.id)
@@ -132,6 +142,8 @@ def apply_candidates(db, actor, batch, candidates, revisions, origin):
             raise Problem(404, "NOT_FOUND", "样本不属于此标注批次")
     dataset, _ = source(db, batch.workspace_id, batch.version_id)
     ensure_active(dataset)
+    if dataset.task_type == "text_multilabel":
+        raise Problem(422, "UNSUPPORTED_OPERATION", "文本多标签标注请人工选择标签")
     if dataset.task_type != "llm_sft" and any(candidate["value"] not in batch.labels for candidate in candidates):
         raise Problem(422, "VALIDATION_ERROR", "标注值不在标签集合中")
     for candidate in candidates:
@@ -193,7 +205,7 @@ def publish_batch(db, settings, actor, batch):
         raise Problem(409, "CONFLICT", "目标样本全部审核通过后才能发布")
     dataset, version = source(db, batch.workspace_id, batch.version_id)
     rows, content = read_source(settings, dataset, version)
-    field = "output" if dataset.task_type == "llm_sft" else "label"
+    field = "output" if dataset.task_type == "llm_sft" else "labels" if dataset.task_type == "text_multilabel" else "label"
     for result in results:
         rows[result.sample_index][field] = result.value
         if dataset.task_type == "llm_sft":

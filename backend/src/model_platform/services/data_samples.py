@@ -9,6 +9,7 @@ from sqlalchemy import select
 from ..errors import Problem
 from ..models import Dataset, DatasetVersion
 from .dataset_files import controlled_path, parse_samples
+from .multilabel import label_list
 
 
 def source(db, workspace_id, version_id):
@@ -35,7 +36,10 @@ def read_source(settings, dataset, version):
 def sample_page(settings, dataset, version, page, page_size):
     rows, _ = read_source(settings, dataset, version)
     start = (page - 1) * page_size
-    labels = Counter(row.get("label", "") or "未标注" for row in rows) if dataset.task_type != "llm_sft" else {}
+    if dataset.task_type == "text_multilabel":
+        labels = Counter(label for row in rows for label in (label_list(row["labels"]) or ["未标注"]))
+    else:
+        labels = Counter(row.get("label", "") or "未标注" for row in rows) if dataset.task_type != "llm_sft" else {}
     return {"samples": [{"index": start + i, **row} for i, row in enumerate(rows[start:start + page_size])],
             "total": len(rows), "page": page, "page_size": page_size, "labels": dict(labels)}
 
@@ -55,7 +59,8 @@ def encode_rows(task_type, rows, image_content=None, extra_images=None):
     if task_type == "llm_sft":
         return "samples.jsonl", ("\n".join(json.dumps(row, ensure_ascii=False) for row in rows) + "\n").encode()
     output = io.StringIO(newline="")
-    writer = csv.DictWriter(output, fieldnames=["filename", "label"] if task_type == "image_classification" else ["text", "label"])
+    writer = csv.DictWriter(output, fieldnames=["filename", "label"] if task_type == "image_classification" else
+                            ["text", "labels"] if task_type == "text_multilabel" else ["text", "label"])
     writer.writeheader()
     writer.writerows(rows)
     if task_type != "image_classification":

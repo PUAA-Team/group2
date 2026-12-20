@@ -14,6 +14,9 @@ class PlatformConfig(Input):
     max_upload_mib: int = Field(default=10, ge=1, le=10)
     max_samples: int = Field(default=10000, ge=2, le=10000)
     global_concurrent_jobs: int = Field(default=16, ge=1, le=100)
+    max_queued_jobs: int = Field(default=10000, ge=1, le=1000000)
+    user_submit_limit_per_minute: int = Field(default=60, ge=1, le=10000)
+    inference_reserved_jobs: int = Field(default=2, ge=0, le=100)
 
 
 class CloudModelInput(Input):

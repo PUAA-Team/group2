@@ -7,12 +7,13 @@ from sqlalchemy import select
 from ..database import new_id
 from ..errors import Problem, response
 from ..models import Dataset, DatasetVersion
-from ..outputs import DatasetOut, DatasetVersionOut, Envelope, PageEnvelope, PreviewOut
+from ..outputs import DatasetImportOut, DatasetOut, DatasetVersionOut, Envelope, PageEnvelope, PreviewOut
 from ..permissions import require_action, workspace_access
-from ..schemas import DatasetCreate, DatasetPatch
+from ..schemas import DatasetCreate, DatasetPatch, DatasetTaskType, HfDatasetImport
 from ..services.common import audit, commit, find_asset, page_data, revision_update, search_query, serialize
 from ..services.dataset_files import parse_samples
-from ..services.datasets import preview, store_version
+from ..services.multilabel import label_list
+from ..services.datasets import create_dataset_with_version, preview, store_version, store_versions
 from ..services.file_storage import read_verified
 from ..services.workspace_lifecycle import delete_dataset
 from .deps import Actor, Db, Expected, Page, PageSize, Search
@@ -46,6 +47,52 @@ def create_dataset(workspace_id: str, payload: DatasetCreate, request: Request, 
     audit(db, actor, "datasets.create", dataset.id, workspace_id)
     commit(db)
     return response(request, serialize(dataset))
+
+
+@router.post(base + '/imports/huggingface', status_code=201, response_model=Envelope[dict])
+def import_huggingface_dataset(workspace_id: str, payload: HfDatasetImport, request: Request, actor: Actor, db: Db):
+    from pathlib import PurePosixPath
+    from ..services.dataset_mapping import normalize_upload
+    from ..services.hf_datasets import fetch_hf_file
+    from ..services.platform_settings import dataset_limits
+
+    workspace_access(db, actor, workspace_id, 'datasets.write')
+    settings = dataset_limits(db, request.app.state.settings)
+    content, source = fetch_hf_file(settings, payload.repo_id, payload.file_path, payload.revision,
+                                    settings.max_upload_bytes)
+    filename = PurePosixPath(payload.file_path).name
+    filename, normalized, mapping, _, _ = normalize_upload(content, payload.task_type, filename,
+                                                             settings.max_samples, payload.column_mapping)
+    provenance = {'operation': 'huggingface_import', 'source': source}
+    if mapping:
+        provenance['column_mapping'] = mapping['columns']
+        provenance['ignored_columns'] = mapping['ignored_columns']
+    dataset = Dataset(id=new_id('dat'), workspace_id=workspace_id, name=payload.name,
+                      task_type=payload.task_type, description=payload.description)
+    db.add(dataset)
+    audit(db, actor, 'datasets.create', dataset.id, workspace_id)
+    db.flush()
+    version = store_versions(db, settings, actor, dataset, [(filename, normalized, provenance)])[0]
+    return response(request, {'dataset': serialize(dataset), 'version': serialize(version)})
+
+
+@router.post("/api/v1/workspaces/{workspace_id}/dataset-imports", status_code=201,
+             response_model=Envelope[DatasetImportOut])
+async def import_dataset(workspace_id: str, request: Request, actor: Actor, db: Db,
+                         name: Annotated[str, Form(min_length=1, max_length=100)],
+                         task_type: Annotated[DatasetTaskType, Form()],
+                         file: Annotated[UploadFile, File()],
+                         description: Annotated[str, Form(max_length=2000)] = "",
+                         column_mapping: Annotated[str | None, Form(max_length=16384)] = None):
+    workspace_access(db, actor, workspace_id, "datasets.write")
+    cleaned_name = name.strip()
+    if not cleaned_name:
+        raise Problem(422, "VALIDATION_ERROR", "数据集名称不能为空")
+    payload = DatasetCreate(name=cleaned_name, task_type=task_type, description=description.strip())
+    from ..services.dataset_mapping import decode_mapping
+    dataset, version = await create_dataset_with_version(
+        db, request.app.state.settings, actor, workspace_id, payload, file, decode_mapping(column_mapping))
+    return response(request, {"dataset": serialize(dataset), "version": serialize(version)})
 
 
 @router.get(base + "/{dataset_id}", response_model=Envelope[DatasetOut])
@@ -118,8 +165,10 @@ def version_report(workspace_id: str, dataset_id: str, version_id: str, request:
     empty_labels = 0
     distribution = []
     if dataset.task_type != "llm_sft":
-        counter = Counter(row.get("label") or "" for row in rows)
-        empty_labels = counter.pop("", 0)
+        counter = (Counter(label for row in rows for label in label_list(row["labels"]))
+                   if dataset.task_type == "text_multilabel" else
+                   Counter(row.get("label") or "" for row in rows))
+        empty_labels = sum(not row["labels"] for row in rows) if dataset.task_type == "text_multilabel" else counter.pop("", 0)
         distribution = [
             {"label": label, "count": count, "ratio": round(count / total, 4) if total else 0}
             for label, count in counter.most_common()

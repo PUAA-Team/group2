@@ -1,5 +1,7 @@
 from dataclasses import replace
 
+from sqlalchemy import update
+
 from ..administration_models import PlatformSetting
 from ..administration_schemas import PlatformConfig
 from ..errors import Problem
@@ -15,6 +17,17 @@ def platform_config(db):
 def config_view(db):
     record = db.get(PlatformSetting, "platform")
     return {**platform_config(db).model_dump(), "revision": record.revision if record else 1}
+
+
+def lock_platform_settings(db):
+    """锁定平台配置行并刷新当前值；提交限流与 Worker 领取使用同一把平台锁。"""
+    record = db.get(PlatformSetting, "platform")
+    if record is None:
+        return None
+    db.execute(update(PlatformSetting).where(PlatformSetting.id == "platform")
+        .values(revision=PlatformSetting.revision).execution_options(synchronize_session=False))
+    db.refresh(record)
+    return record
 
 
 def save_config(db, actor, payload, expected):

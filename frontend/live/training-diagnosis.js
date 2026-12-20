@@ -1,4 +1,4 @@
-import { can, card, e, fieldsInfo, tag } from "./components.js?v=stage20a-2";
+import { can, card, e, fieldsInfo, tag } from "./components.js?v=stage22a-sample-scroll-2";
 
 const stages = new Map([
   ["input_transfer", ["输入传输", "检查数据版本是否可下载，再核对节点网络和可用磁盘空间。"]],
