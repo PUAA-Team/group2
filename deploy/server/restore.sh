@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 从指定备份目录一键恢复 PostgreSQL 应用库 model_platform + runtime/storage，
+# 从指定备份目录一键恢复 PostgreSQL 应用库 model_platform + runtime/app/storage，
 # 并逐表校验行数、校验存储文件数；校验通过后才重启 api/operations。
 # 恢复前先停 api/operations 避免写入；校验失败时服务保持停止，需人工检查。
 # 用法：restore.sh --backup-dir <备份目录> [--root /srv/model-platform] [--yes] [--skip-verify]
@@ -67,11 +67,10 @@ verify_storage() {
 ensure_database() {
   compose exec -T db psql -U "${APP_USER}" -d postgres --set ON_ERROR_STOP=1 <<'SQL'
 \getenv app_password MT_DATABASE_PASSWORD
-DO $$ BEGIN
-  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='model_platform') THEN
-    CREATE ROLE model_platform LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD :'app_password';
-  END IF;
-END $$;
+SELECT NOT EXISTS (SELECT FROM pg_roles WHERE rolname='model_platform') AS need_role \gset
+\if :need_role
+CREATE ROLE model_platform LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD :'app_password';
+\endif
 SQL
   if ! compose exec -T db psql -U "${APP_USER}" -d postgres -At \
       -c "SELECT 1 FROM pg_database WHERE datname='model_platform'" | grep -q 1; then
@@ -115,6 +114,10 @@ main() {
     [ -f "$backup_dir/tables.txt" ] || die "备份目录里没有 tables.txt（旧格式备份请加 --skip-verify）"
   fi
   ROOT="$root"
+  local app_runtime="$ROOT/runtime/app"
+  if [ ! -d "$app_runtime" ] && [ -d "$ROOT/runtime/storage" ]; then
+    app_runtime="$ROOT/runtime"
+  fi
   DEPLOY_DIR="${ROOT}/current/deploy/server"
   [ -f "${DEPLOY_DIR}/compose.yaml" ] || die "找不到 ${DEPLOY_DIR}/compose.yaml，请确认 --root"
   [ -f "${DEPLOY_DIR}/.env" ] || die "找不到 ${DEPLOY_DIR}/.env"
@@ -126,7 +129,7 @@ main() {
     || die "database.dump 摘要与清单不符，备份可能损坏"
 
   if [ "$yes" -ne 1 ]; then
-    echo "将从 $backup_dir 恢复到 $root（数据库 ${APP_DATABASE} 与 runtime/storage）"
+    echo "将从 $backup_dir 恢复到 $root（数据库 ${APP_DATABASE} 与 $app_runtime/storage）"
     echo "恢复会先停 api/operations，校验通过后才重启。继续吗？[y/N]"
     read -r answer || die "已取消"
     [ "$answer" = "y" ] || [ "$answer" = "Y" ] || die "已取消"
@@ -139,13 +142,13 @@ main() {
     --clean --if-exists --exit-on-error < "$backup_dir/database.dump"
 
   if [ -f "$backup_dir/storage.tar.gz" ]; then
-    if [ -d "${ROOT}/runtime/storage" ]; then
+    if [ -d "$app_runtime/storage" ]; then
       stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-      mv "${ROOT}/runtime/storage" "${ROOT}/runtime/storage.bak.${stamp}"
-      echo "原 storage 已移走：runtime/storage.bak.${stamp}"
+      mv "$app_runtime/storage" "$app_runtime/storage.bak.$stamp"
+      echo "原 storage 已移走：$app_runtime/storage.bak.$stamp"
     fi
-    mkdir -p "${ROOT}/runtime"
-    tar -xzf "$backup_dir/storage.tar.gz" -C "${ROOT}/runtime"
+    mkdir -p "$app_runtime"
+    tar -xzf "$backup_dir/storage.tar.gz" -C "$app_runtime"
   fi
 
   if [ "$skip_verify" -eq 0 ]; then
@@ -155,7 +158,7 @@ main() {
     verify_counts "$backup_dir/tables.txt" "$actual_counts" \
       || die "表记录数校验未通过，服务保持停止，请人工检查"
     if [ -f "$backup_dir/storage.tar.gz" ]; then
-      restored_files="$(find "${ROOT}/runtime/storage" -type f 2>/dev/null | wc -l)"
+      restored_files="$(find "$app_runtime/storage" -type f 2>/dev/null | wc -l)"
       verify_storage "$backup_dir/backup.json" "$restored_files" \
         || die "存储文件数校验未通过，服务保持停止，请人工检查"
     fi

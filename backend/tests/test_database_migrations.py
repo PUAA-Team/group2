@@ -1,6 +1,10 @@
 """用真实历史表结构验证迁移，禁止连接开发库。"""
 from datetime import datetime
 import os
+from pathlib import Path
+import secrets
+import subprocess
+import time
 import warnings
 
 import pytest
@@ -28,14 +32,60 @@ INDEX_DEBT = {
 }
 
 
+@pytest.fixture(scope="module")
+def postgres17():
+    """只使用本次启动的容器，不接受外部连接串。"""
+    password = secrets.token_hex(24)
+    docker = ["docker", "--context", "desktop-linux" if os.name == "nt" else "default"]
+    container = subprocess.check_output([
+        *docker, "run", "--rm", "-d",
+        "--tmpfs", "/var/lib/postgresql/data", "-p", "127.0.0.1::5432",
+        "-e", "POSTGRES_PASSWORD", "-e", "POSTGRES_USER=postgres",
+        "-e", "MT_DATABASE_PASSWORD", "postgres:17-bookworm",
+    ], env={**os.environ, "POSTGRES_PASSWORD": secrets.token_hex(24),
+            "MT_DATABASE_PASSWORD": password}, text=True).strip()
+    try:
+        port = subprocess.check_output(
+            [*docker, "port", container, "5432/tcp"], text=True
+        ).strip().split(":")[-1]
+        deadline = time.monotonic() + 60
+        while subprocess.run([*docker, "exec", container, "pg_isready", "-q",
+                              "-h", "127.0.0.1", "-U", "postgres"]).returncode:
+            if time.monotonic() > deadline:
+                pytest.fail("PostgreSQL 17 启动超时")
+            time.sleep(0.5)
+        init = Path(__file__).resolve().parents[2] / "deploy/server/init-database.sh"
+        subprocess.run([*docker, "exec", "-i", container, "sh", "-s"],
+                       input=init.read_text(encoding="utf-8").encode(), check=True)
+        yield docker, container, f"postgresql+psycopg://model_platform:{password}@127.0.0.1:{port}"
+    finally:
+        subprocess.run([*docker, "rm", "-f", container], check=True)
+
+
 @pytest.fixture
-def isolated(tmp_path, monkeypatch):
+def isolated(tmp_path, monkeypatch, request):
     for key in list(os.environ):
         if key.startswith("MT_"):
             monkeypatch.delenv(key)
-    settings = Settings(runtime_dir=tmp_path, database_url=None)
+    url = None
+    if os.getenv("TEST_POSTGRES17") == "1":
+        docker, container, base = request.getfixturevalue("postgres17")
+        database = "migration_" + secrets.token_hex(6)
+        subprocess.run([*docker, "exec", container, "createdb", "-U", "postgres",
+                        "-O", "model_platform", database], check=True)
+        url = f"{base}/{database}"
+    settings = Settings(runtime_dir=tmp_path, database_url=url)
     engine = make_engine(settings.db_url)
     try:
+        if url:
+            with engine.connect() as conn:
+                version = conn.exec_driver_sql("SHOW server_version").scalar_one()
+                assert version.startswith("17."), version
+                assert conn.exec_driver_sql(
+                    "SELECT rolname, rolsuper, rolcreatedb, rolcreaterole "
+                    "FROM pg_roles WHERE rolname = current_user"
+                ).one() == ("model_platform", False, False, False)
+                print(f"PostgreSQL {version}, database={database}")
         yield settings, engine
     finally:
         engine.dispose()
@@ -103,14 +153,21 @@ def test_upgrade_existing_database(isolated):
             with engine.begin() as conn:
                 for name, query in queries.items():
                     assert conn.execute(query).one() == before[name], name
-                assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
+                if conn.dialect.name == "sqlite":
+                    assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
+                else:
+                    conn.exec_driver_sql("SET CONSTRAINTS ALL IMMEDIATE")
+                    assert not conn.exec_driver_sql(
+                        "SELECT conname FROM pg_constraint WHERE contype='f' AND NOT convalidated"
+                    ).all()
                 assert sa.inspect(conn).has_table("workspace_budgets")
-                quota = conn.exec_driver_sql("SELECT quota FROM memberships").scalar_one()
+                members = sa.Table("memberships", sa.MetaData(), autoload_with=conn)
+                quota = conn.scalar(sa.select(members.c.quota))
                 if attempt == 0:
                     assert quota is None
-                    conn.exec_driver_sql("UPDATE memberships SET quota = ?", ('{"gpu_count": 1}',))
+                    conn.execute(members.update().values(quota={"gpu_count": 1}))
                 else:
-                    assert quota == '{"gpu_count": 1}'
+                    assert quota == {"gpu_count": 1}
         with TestClient(app) as client:
             assert client.get("/readyz").status_code == 200
             assert login(client).status_code == 200

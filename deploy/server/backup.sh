@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 每日备份：PostgreSQL 应用库 model_platform（custom 格式）+ runtime/storage，
+# 每日备份：PostgreSQL 应用库 model_platform（custom 格式）+ runtime/app/storage，
 # 并写出清单 backup.json / tables.txt，供 restore.sh 校验表记录数。
 #
 # 注意：db 容器内 POSTGRES_USER/POSTGRES_DB 是 postgres（维护库），
@@ -41,9 +41,9 @@ write_manifest() {
   local backup_dir="$1" dump_sha dump_bytes storage_files storage_bytes
   dump_sha="$(sha256sum "${backup_dir}/database.dump" | awk '{print $1}')"
   dump_bytes="$(stat -c %s "${backup_dir}/database.dump")"
-  if [ -d "${ROOT}/runtime/storage" ]; then
-    storage_files="$(find "${ROOT}/runtime/storage" -type f | wc -l)"
-    storage_bytes="$(du -sb "${ROOT}/runtime/storage" | awk '{print $1}')"
+  if [ -d "$app_runtime/storage" ]; then
+    storage_files="$(find "$app_runtime/storage" -type f | wc -l)"
+    storage_bytes="$(du -sb "$app_runtime/storage" | awk '{print $1}')"
   else
     storage_files=0
     storage_bytes=0
@@ -65,6 +65,9 @@ main() {
     esac
   done
   ROOT="$root"
+  # Compose 将 runtime/app 挂载到 /runtime；兼容旧版平铺目录。
+  app_runtime="$ROOT/runtime/app"
+  if [ ! -d "$app_runtime" ]; then app_runtime="$ROOT/runtime"; fi
   DEPLOY_DIR="${ROOT}/current/deploy/server"
   BACKUP_DIR="${ROOT}/backups/$(date -u +%Y%m%dT%H%M%SZ)"
   [ -f "${DEPLOY_DIR}/compose.yaml" ] || { echo "找不到 ${DEPLOY_DIR}/compose.yaml" >&2; return 1; }
@@ -76,8 +79,8 @@ main() {
   [ -s "${BACKUP_DIR}/database.dump" ] || { echo "数据库备份为空" >&2; return 1; }
   write_table_counts "${BACKUP_DIR}"
 
-  if [ -d "${ROOT}/runtime/storage" ]; then
-    tar -czf "${BACKUP_DIR}/storage.tar.gz" -C "${ROOT}/runtime" storage
+  if [ -d "$app_runtime/storage" ]; then
+    tar -czf "${BACKUP_DIR}/storage.tar.gz" -C "$app_runtime" storage
     tar -tzf "${BACKUP_DIR}/storage.tar.gz" >/dev/null || { echo "存储归档校验失败" >&2; return 1; }
   fi
   write_manifest "${BACKUP_DIR}"
