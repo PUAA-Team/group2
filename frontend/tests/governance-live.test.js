@@ -1,6 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { governanceDialog, historyHtml, saveGovernance } from '../live/governance.js';
+import { governanceDialog, historyHtml, reviewButton, saveGovernance } from '../live/governance.js';
+
+test('只有具备资源管理权限的管理员能核查未结束的执行', () => {
+  const ctx = { session: { user: { is_admin: true }, access: { actions: ['resources.manage'] } } };
+  const execution = { id: 'exec1', finished_at: null };
+  assert.match(reviewButton(ctx, { execution }), /执行核查/);
+  assert.equal(reviewButton(ctx, { execution: { ...execution, finished_at: '2026-12-20T00:00:00Z' } }), '');
+  assert.equal(reviewButton(ctx, {}), '');
+  ctx.session.user.is_admin = false;
+  assert.equal(reviewButton(ctx, { execution }), '');
+  ctx.session.user.is_admin = true;
+  ctx.session.access.actions = [];
+  assert.equal(reviewButton(ctx, { execution }), '');
+});
 
 test('共享预算区分空值与零，保存版本号', async () => {
   let request;
