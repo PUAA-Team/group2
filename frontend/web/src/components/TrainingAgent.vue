@@ -1,0 +1,267 @@
+<script setup lang="ts">
+import { nextTick, ref, watch } from "vue";
+import { ctx } from "@/stores/app";
+import { useTrainingAgent } from "@/stores/trainingAgent";
+
+const { threads, index, thread, model, connections, settingsError, busy, status, canRepair,
+  defaultId, personal, allowPersonal, loadingModels, savingModel, personalError, modelReady, updatePersonal,
+  suggestions, send, stop, visit, loadOptions, addThread, removeThread, apply, generate } = useTrainingAgent();
+const open = ref(false);
+const menu = ref(false);
+const configuring = ref(false);
+const removing = ref(false);
+function settings(show: boolean) {
+  configuring.value = show;
+  menu.value = removing.value = false;
+  personalError.value = "";
+}
+async function saveModel(event?: Event) {
+  if (await updatePersonal(event?.currentTarget as HTMLFormElement | undefined)) settings(false);
+}
+function manage(path: string) {
+  settings(false);
+  visit(path);
+  toggle();
+}
+const feed = ref<HTMLElement>();
+const input = ref<HTMLTextAreaElement>();
+const launcher = ref<HTMLButtonElement>();
+const clock = (time: string) => new Date(time).toLocaleString("zh-CN", { hour12: false });
+function toggle() {
+  if (savingModel.value) return;
+  open.value = !open.value;
+  settings(false);
+  if (open.value) void loadOptions();
+  nextTick(() => (open.value ? input.value : launcher.value)?.focus());
+}
+function go(path: string) {
+  if (busy.value || ctx.loading) return;
+  visit(path);
+  if (matchMedia("(max-width: 1179px)").matches) toggle();
+}
+function enter(event: KeyboardEvent) {
+  if (!event.isComposing && !event.shiftKey) {
+    event.preventDefault();
+    void send(thread.value.input);
+  }
+}
+watch([open, index, status, () => thread.value.turns.length], () => {
+  if (feed.value) feed.value.scrollTop = feed.value.scrollHeight;
+}, { flush: "post" });
+</script>
+
+<template>
+  <button v-if="!open" ref="launcher" class="agent-launch" aria-label="打开训练助手" @click="toggle">
+    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+      <path d="M4 3.5h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H10L5 22v-3.5H4a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2Z"/>
+      <path d="M6 11h3l2-4 2 8 2-4h3" stroke-linejoin="round"/>
+    </svg>训练助手
+  </button>
+  <aside v-else class="training-agent" aria-label="训练助手" @keydown.esc.stop="toggle">
+    <header>
+      <strong>训练助手</strong>
+      <span class="space">{{ ctx.workspace?.name }}</span>
+      <button class="quiet" :disabled="busy || loadingModels || savingModel" @click="settings(!configuring)" :aria-expanded="configuring">{{ configuring ? "返回对话" : "模型设置" }}</button>
+      <button v-if="!configuring" class="quiet" :disabled="busy" @click="menu = !menu" :aria-expanded="menu">会话</button>
+      <button v-if="!configuring" class="quiet" :disabled="busy || threads.length >= 20" @click="addThread(); menu = false" title="新建对话（最多 20 个）">＋ 新建</button>
+      <button class="close" aria-label="关闭训练助手" @click="toggle">×</button>
+    </header>
+    <div v-if="menu" class="threads">
+      <select v-model="index" aria-label="切换对话" :disabled="busy">
+        <option v-for="(t, i) in threads" :key="i" :value="i">{{ i + 1 }} · {{ t.title }}</option>
+      </select>
+      <div class="line">
+        <input v-model="thread.title" maxlength="32" aria-label="重命名对话" />
+        <button class="quiet" :disabled="busy" @click="removeThread()">删除对话</button>
+      </div>
+      <span>仅保留在当前页面，刷新后清空。模型请求记录单独保存。</span>
+    </div>
+    <section v-if="configuring" class="feed settings">
+      <h2>空间默认模型</h2>
+      <p v-if="defaultId">{{ connections.find(c => c.id === defaultId)?.name }} · {{ connections.find(c => c.id === defaultId)?.model }}</p>
+      <p v-else>尚未配置。请管理员添加文本连接，并在空间授权中选择默认模型。</p>
+      <div class="line">
+        <button v-if="defaultId" class="action" @click="model = defaultId; settings(false)">使用默认模型</button>
+        <button v-if="ctx.access.actions.includes('settings.manage')" class="quiet" @click="manage('/admin/settings')">平台连接 ↗</button>
+        <button v-if="ctx.access.actions.includes('members.manage')" class="quiet" @click="manage('/assistants')">空间授权 ↗</button>
+      </div>
+      <hr/>
+      <h2>我的模型</h2>
+      <p v-if="!allowPersonal">此空间暂未开放个人模型，请联系空间管理员。</p>
+      <p v-else>支持 OpenAI 兼容的云端接口。密钥保存在平台服务端，仅供你在本空间使用。费用由你的服务商收取。</p>
+      <form v-if="allowPersonal" autocomplete="off" @submit.prevent.stop="saveModel">
+        <label>API 基础地址
+          <input type="url" name="endpoint" required maxlength="1000" placeholder="https://api.example.com/v1" :value="personal.endpoint" />
+        </label>
+        <small>使用公网 HTTPS，平台会追加 /chat/completions</small>
+        <label>模型名称<input name="model" required maxlength="200" :value="personal.model" placeholder="填写服务商提供的模型 ID" /></label>
+        <label>API 密钥<input type="password" name="secret" required maxlength="512" autocomplete="new-password"
+          :placeholder="personal.id ? '已配置，修改时需重新输入' : '输入 API Key'" /></label>
+        <div class="line">
+          <button class="action" type="submit" :disabled="savingModel || removing">{{ savingModel ? "处理中…" : "保存并使用" }}</button>
+          <button v-if="personal.id" type="button" :disabled="savingModel" @click="model = personal.id; settings(false)">使用已保存的模型</button>
+        </div>
+      </form>
+      <div v-if="personal.id" class="remove">
+        <button v-if="!removing" class="danger" :disabled="savingModel" @click="removing = true">移除个人连接</button>
+        <template v-else>
+          <p>将删除此连接的密钥，保留历史请求记录。</p>
+          <button :disabled="savingModel" @click="removing = false">取消</button>
+          <button class="danger" :disabled="savingModel" @click="saveModel()">确认移除</button>
+        </template>
+      </div>
+      <p v-if="personalError" class="danger" role="alert">{{ personalError }}</p>
+    </section>
+    <div v-else ref="feed" class="feed" aria-live="polite">
+      <section v-if="!modelReady && !loadingModels" class="setup">
+        <h2>连接云端模型</h2>
+        <p>尚无可用的默认模型。{{ allowPersonal ? "可配置个人 API" : "请联系空间管理员" }}，也可以使用本地工具查询任务。</p>
+        <button class="action" @click="settings(true)">配置模型</button>
+        <button class="quiet" @click="model = ''">使用本地工具</button>
+      </section>
+      <section v-else-if="!thread.turns.length && !loadingModels" class="welcome">
+        <div class="emblem" aria-hidden="true">
+          <svg width="30" height="30" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M4 25V6M4 25H29M8 18l5-6 5 4 9-10M21 6h6v6" stroke-linejoin="round" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <h2>想查看哪项训练？</h2>
+        <p>可查询你在本空间创建的训练和获准使用的设备。配置建议由你确认后填入。</p>
+        <button class="prompt" v-for="q in suggestions" :key="q" :disabled="busy || ctx.loading" @click="send(q)">
+          {{ q }} <span aria-hidden="true">↗</span>
+        </button>
+      </section>
+      <article v-for="(turn, i) in thread.turns" :key="i">
+        <p class="question">{{ turn.question }}</p>
+        <p v-if="turn.answer" class="answer"><b>模型回复</b> · {{ turn.answer }}</p>
+        <details v-if="turn.trace">
+          <summary>{{ turn.trace.name }} · 已查询 {{ turn.trace.count }} / {{ turn.trace.total }} 项</summary>
+          {{ turn.trace.scope }}<br/>{{ clock(turn.trace.time) }}
+        </details>
+        <p v-if="turn.text" class="answer">{{ turn.text }}</p>
+        <section class="result" v-for="(row, n) in turn.rows" :key="n">
+          <div class="line">
+            <strong>{{ n + 1 }}. {{ row.name }}</strong>
+            <span :class="{ danger: row.status === 'failed' }">{{ row.id ? row.state : row.accepting ? "接收任务" : "暂不接收" }}</span>
+          </div>
+          <template v-if="row.id">
+            <div class="meta">{{ clock(row.created_at) }} · {{ row.mock ? '模拟 · ' + row.gpu_count + ' 张卡' : row.device_kind === 'cuda' ? 'GPU' : 'CPU' }}</div>
+            <template v-if="row.diagnosis">
+              <b>{{ row.diagnosis.label }}</b> · {{ row.diagnosis.code || "未上报错误码" }}
+              <p>{{ row.diagnosis.advice }}</p>
+              <p class="delta" v-if="row.diagnosis.batch">Batch size　{{ row.config.batch_size }} → {{ row.diagnosis.batch }}</p>
+            </template>
+            <p v-if="row.queue_reason">{{ row.queue_reason }}</p>
+            <div class="line actions">
+              <button class="quiet" @click="go('/runs/' + row.id + (row.diagnosis ? '?tab=logs' : ''))">{{ row.diagnosis ? "查看日志" : "查看任务" }}</button>
+              <button v-if="row.diagnosis?.batch && canRepair" class="action" @click="go('/train/new?copy=' + row.id + '&repair=oom')">预览配置副本</button>
+            </div>
+          </template>
+          <p v-else>{{ row.mock ? "模拟 GPU" : "真实 GPU" }} 空闲 {{ row.idle_gpu }} / {{ row.gpu }} 张<span v-if="!row.mock"> · CPU {{ row.cpu }} 个</span></p>
+        </section>
+        <button v-if="turn.link === '/train/new' && ctx.path === '/train/new'" class="action"
+          :disabled="busy || ctx.loading" @click="generate(turn)">按当前表单生成建议</button>
+        <button v-else-if="turn.link" class="action" @click="go(turn.link)">{{ turn.caption }}</button>
+        <section v-if="turn.proposal" class="result">
+          <p v-for="change in turn.proposal.changes" :key="change.field">{{ change.label }}　{{ change.before }} → {{ change.value }}</p>
+          <button v-if="!turn.applied && !turn.error" class="action" :disabled="busy || ctx.loading" @click="apply(turn)">确认填入表单</button>
+          <b v-if="turn.applied">已应用</b>
+        </section>
+        <button v-if="turn.requestId" class="quiet" @click="go('/assistants/' + turn.requestId)">查看模型请求</button>
+        <p v-if="turn.error" role="alert" class="danger">{{ turn.error }}</p>
+        <button v-if="turn.error && !busy" class="quiet" @click="send(turn.question)">重新提问</button>
+      </article>
+      <div v-if="busy" class="line" role="status">{{ status }}… <button v-if="status !== '正在取消'" class="quiet" @click="stop()">停止</button></div>
+    </div>
+    <footer v-if="!configuring">
+      <div v-if="thread.turns.length && modelReady && !busy" class="shortcuts">
+        <button v-for="q in suggestions.slice(0, 2)" :key="q" @click="send(q)">{{ q }}</button>
+      </div>
+      <div class="composer">
+        <textarea v-model="thread.input" ref="input" rows="2" maxlength="1200" aria-label="向训练助手提问"
+          placeholder="输入问题，Shift + Enter 换行" @keydown.enter="enter" />
+        <div class="line">
+          <select v-model="model" :disabled="busy || loadingModels" aria-label="选择助手模式">
+            <option v-if="!defaultId" value="default" disabled>{{ loadingModels ? "读取模型中…" : "默认模型 · 未配置" }}</option>
+            <option v-for="c in connections" :key="c.id" :value="c.id">{{ c.id === defaultId ? '默认 · ' : '' }}{{ c.name }} · {{ c.model }}</option>
+            <option value="">本地工具 · 不外发</option>
+          </select>
+          <button class="action" :disabled="!modelReady || busy || !thread.input.trim() || ctx.loading" @click="send(thread.input)">发送</button>
+        </div>
+      </div>
+      <div v-if="model && modelReady" class="hint">直接发送至所选模型，可能计费。管理员可查看请求记录。</div>
+      <div v-if="settingsError" class="danger">{{ settingsError }}</div>
+    </footer>
+  </aside>
+</template>
+
+<style scoped>
+.agent-launch,.training-agent { position:fixed; z-index:55; right:0; font-size:14px; }
+.agent-launch { right:22px; bottom:78px; background:var(--blue); color:white; box-shadow:0 4px 14px #173f362a; padding:12px 16px; border:0; border-radius:22px; display:flex; gap:8px; align-items:center; }
+.training-agent { top:50px; bottom:0; width:min(438px,100vw); display:flex; flex-direction:column; background:white; border-left:1px solid var(--line); box-shadow:-8px 6px 30px #1b334014; line-height:1.65; overflow-wrap:anywhere; }
+.training-agent button { background:none; border:none; color:var(--blue); padding:5px 7px; border-radius:6px; flex-shrink:0; }
+.training-agent button:hover { background:var(--blue-light); }
+.training-agent button:disabled { opacity:.52; cursor:default; }
+.training-agent .action { color:#fff; background:var(--blue); padding:6px 13px; }
+.training-agent .action:hover,.agent-launch:hover { background:var(--blue-dark); }
+.training-agent header,.line,.shortcuts { display:flex; align-items:center; gap:8px; }
+.training-agent header { padding:13px 14px 13px 20px; border-bottom:1px solid var(--line); gap:4px; }
+.training-agent header strong { font-size:16px; flex-shrink:0; }
+.training-agent .close { font-size:23px; line-height:1; color:var(--muted); }
+.space { flex:1; text-overflow:ellipsis; white-space:nowrap; overflow:hidden; margin-left:6px; color:var(--muted); }
+.line { justify-content:space-between; }
+.line span { flex-shrink:0; color:var(--muted); }
+.feed { flex:1; min-height:0; padding:20px; overflow-y:auto; overscroll-behavior:contain; }
+.setup { background:var(--blue-light); padding:20px; border-radius:12px; margin-top:20px; }
+.setup h2,.settings h2 { font-size:17px; }
+.setup p,.settings p { margin:6px 0 12px; color:var(--muted); }
+.settings hr { margin:18px 0; border:0; border-top:1px solid var(--line); }
+.settings label { display:block; margin:10px 0 4px; font-weight:500; }
+.settings input { display:block; width:100%; font:inherit; font-weight:400; margin-top:4px; padding:8px 10px; border:1px solid #c9d1d7; border-radius:6px; }
+.settings small { color:var(--muted); font-size:14px; }
+.settings .line { flex-wrap:wrap; justify-content:flex-start; }
+.settings form .line,.remove { margin-top:14px; }
+.setup .quiet { margin-left:8px; }
+.welcome { padding-top:clamp(8px,6vh,60px); }
+.emblem { width:52px; height:52px; display:grid; place-items:center; border-radius:14px; color:var(--blue); background:var(--blue-light); margin-bottom:18px; }
+.welcome h2 { font-size:21px; margin-bottom:8px; }
+.welcome p,.meta,.hint,.threads { color:var(--muted); }
+.welcome .prompt { display:flex; width:100%; align-items:center; justify-content:space-between; border:1px solid var(--line); margin-top:10px; padding:12px 14px; color:var(--ink); text-align:left; }
+.prompt span { color:var(--blue); font-size:17px; }
+article { margin-bottom:22px; }
+.question,.answer { white-space:pre-wrap; margin-bottom:12px; }
+.question { background:var(--blue-light); width:fit-content; max-width:92%; margin-left:auto; padding:9px 14px; border-radius:12px 12px 2px 12px; }
+details { color:var(--muted); margin:9px 0; }
+summary { cursor:pointer; color:var(--blue); }
+.result { padding:14px; border:1px solid var(--line); border-radius:8px; margin:10px 0; }
+.result p { margin:6px 0; }
+.meta { margin:3px 0 9px; }
+.delta { color:var(--blue-dark); font-weight:600; }
+.actions { margin-top:12px; flex-wrap:wrap; }
+.training-agent .danger { color:var(--red); }
+.threads { display:grid; gap:8px; padding:12px 18px; background:var(--bg); }
+.threads input,.threads select,.composer { padding:9px; border:1px solid #c9d1d7; border-radius:8px; min-width:0; width:100%; background:white; }
+.training-agent footer { padding:10px 16px 15px; }
+.composer:focus-within { border-color:var(--blue); }
+.composer textarea,.composer select { background:white; width:100%; border:none; color:var(--ink); resize:vertical; max-height:130px; }
+.composer textarea { outline:none; }
+.composer select { width:auto; max-width:70%; color:var(--muted); }
+.shortcuts { overflow-x:auto; margin-bottom:8px; }
+.shortcuts button { white-space:nowrap; background:var(--bg); }
+@media (min-width:1180px) {
+  :global(.main-area:has(.training-agent)) { margin-right:438px; }
+}
+@media (min-width:1180px) and (max-width:1439px) {
+  :global(.content:has(.training-agent) [data-form="training-wizard"] .live-field-grid) {
+    grid-template-columns:repeat(auto-fit, minmax(min(250px,100%),1fr));
+  }
+}
+@media (max-width:480px) {
+  .feed { padding:14px; }
+  .agent-launch { right:12px; bottom:84px; }
+  .training-agent header { padding:10px; }
+  .training-agent footer { padding:8px 12px; }
+  .space { display:none; }
+  header strong { margin-right:auto; }
+}
+</style>

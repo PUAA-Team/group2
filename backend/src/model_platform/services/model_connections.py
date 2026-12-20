@@ -42,7 +42,7 @@ def store_secret(settings, secret):
 
 def get_connection(db, connection_id):
     connection = db.get(ModelConnection, connection_id)
-    if connection is None:
+    if connection is None or connection.personal_workspace_id is not None:
         raise Problem(404, "NOT_FOUND", "模型连接不存在")
     return connection
 

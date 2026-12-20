@@ -228,7 +228,8 @@ def queue_reason(db, job, settings):
         workspace_access(db, owner, job.workspace_id, action_for(job.kind, True))
     except Problem:
         return "waiting", "等待可用资源或执行额度"
-    configured = job_devices(db, job, owner)
+    configured = [(node, device, purpose) for node, device, purpose in job_devices(db, job, owner)
+                  if bool((node.inventory or {}).get("is_mock")) == job.mock]
     matching = [(node, device) for node, device, purpose in configured if purpose_matches(purpose, job.kind)]
     if configured and not matching:
         return "no_matching_purpose", "等待用途匹配的设备"
@@ -236,6 +237,7 @@ def queue_reason(db, job, settings):
     reason = "等待可见且规格匹配的设备"
     progress = 0
     slots_used = {}
+    matching_idle = Counter()
     for node, device in matching:
         runtime = node.inventory.get("runtime", {})
         if not device_fits(job, device, runtime):
@@ -253,12 +255,16 @@ def queue_reason(db, job, settings):
                 slots_used[node.id] = db.scalar(select(func.count()).select_from(Execution).where(
                     Execution.node_id == node.id, Execution.finished_at.is_(None)))
             if slots_used[node.id] < node.slots:
-                break
+                matching_idle[node.id] += 1
+                if matching_idle[node.id] >= job.gpu_count:
+                    break
         if progress < 3:
             progress, reason = 3, "等待设备或节点槽位释放"
     else:
         return "no_available_device", reason
-    active = select(func.count()).select_from(Job).where(Job.status.in_(ACTIVE))
+    if job.mock:
+        return "waiting", "等待模拟调度"
+    active = select(func.count()).select_from(Job).where(Job.status.in_(ACTIVE), Job.mock.is_(False))
     if (db.scalar(active) >= platform_config(db).global_concurrent_jobs
             or not personal_capacity_available(db, owner, job.device_kind, job.workspace_id)
             or not allocation_allowed(db, owner, job.device_kind, lock=False)

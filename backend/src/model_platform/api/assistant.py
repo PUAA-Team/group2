@@ -1,16 +1,19 @@
 from fastapi import APIRouter, Request
 from sqlalchemy import func, select
 
+from ..administration_schemas import PersonalModelInput
 from ..assistant_models import AssistantRequest
-from ..assistant_schemas import AIPolicyInput, AssistantApply, AssistantConfirm, AssistantPrepare
+from ..assistant_schemas import AIPolicyInput, AgentQuery, AssistantApply, AssistantConfirm, AssistantPrepare
+from ..services.agent_tools import query_tool
 from ..errors import Problem, response
 from ..outputs import Envelope
 from ..permissions import workspace_access, effective_policy
-from ..services.assistant_policy import policy_view, public_connections, save_policy
+from ..services.assistant_policy import agent_default, policy_view, public_connections, save_policy
+from ..services.personal_agent import change_personal, own_connection, personal_view
 from ..services.assistant_requests import cancel, confirm, find_request, prepare, request_view, visible
 from ..services.assistant_requests import apply as apply_result
 from ..services.assistant_sources import permission
-from .deps import Actor, Db, Page, PageSize
+from .deps import Actor, Db, Expected, Page, PageSize
 
 router = APIRouter(tags=["智能辅助"])
 base = "/api/v1/workspaces/{workspace_id}"
@@ -30,13 +33,30 @@ def update_policy(workspace_id: str, payload: AIPolicyInput, request: Request, a
 
 @router.get(base + "/assistant-options", response_model=Envelope[dict])
 def options(workspace_id: str, request: Request, actor: Actor, db: Db):
-    workspace_access(db, actor, workspace_id, "assistants.use")
-    policy = policy_view(db, workspace_id)
     space = workspace_access(db, actor, workspace_id, "assistants.use")
+    policy = policy_view(db, workspace_id)
     manager = (actor.is_admin or space.owner_id == actor.id) and "members.manage" in effective_policy(db, actor)[0]
     return response(request, {"policy": policy, "connections": public_connections(db, None if manager else policy["connection_ids"]),
+        "agent_default_id": agent_default(db, policy), "personal_agent": personal_view(own_connection(db, actor, workspace_id)),
         "purposes": [{"key": "annotation", "name": "智能标注"}, {"key": "parameters", "name": "智能参数"},
-                     {"key": "logs", "name": "智能解释"}]})
+                     {"key": "logs", "name": "智能解释"}, {"key": "agent", "name": "训练助手"}]})
+
+
+@router.post(base + "/personal-agent", response_model=Envelope[dict])
+def save_personal(workspace_id: str, payload: PersonalModelInput, request: Request, actor: Actor, db: Db):
+    workspace_access(db, actor, workspace_id, "assistants.use")
+    return response(request, change_personal(db, request.app.state.settings, actor, workspace_id, payload.revision, payload))
+
+
+@router.post(base + "/personal-agent/remove", response_model=Envelope[dict])
+def remove_personal(workspace_id: str, request: Request, actor: Actor, db: Db, expected: Expected):
+    workspace_access(db, actor, workspace_id, "assistants.use")
+    return response(request, change_personal(db, request.app.state.settings, actor, workspace_id, expected))
+
+
+@router.post(base + "/agent-tools", response_model=Envelope[dict])
+def agent_tools(workspace_id: str, payload: AgentQuery, request: Request, actor: Actor, db: Db):
+    return response(request, query_tool(db, request.app.state.settings, actor, workspace_id, payload))
 
 
 @router.get(base + "/assistant-requests")
@@ -47,7 +67,7 @@ def requests_list(workspace_id: str, request: Request, actor: Actor, db: Db,
     query = select(AssistantRequest).where(AssistantRequest.workspace_id == workspace_id)
     actions = effective_policy(db, actor)[0]
     purposes = (["annotation"] if "datasets.read" in actions else []) + (["parameters", "logs"] if "training.read" in actions else [])
-    query = query.where(AssistantRequest.purpose.in_(purposes))
+    query = query.where(AssistantRequest.purpose.in_([*purposes, "agent"]))
     if not actor.is_admin:
         # 普通成员只看到自己的请求，避免跨成员读取他人预览与结果。
         query = query.where(AssistantRequest.created_by == actor.id)

@@ -19,19 +19,17 @@ class PlatformConfig(Input):
     inference_reserved_jobs: int = Field(default=2, ge=0, le=100)
 
 
-class ConnectionInput(Input):
-    name: str = Field(min_length=1, max_length=100)
+class CloudModelInput(Input):
     endpoint: str = Field(min_length=1, max_length=1000)
     model: str = Field(min_length=1, max_length=200)
-    capabilities: list[Literal["text", "vision", "json"]] = Field(default_factory=lambda: ["text"], min_length=1, max_length=3)
     secret: str | None = Field(default=None, min_length=1, max_length=512)
-    active: bool = True
 
     @field_validator("endpoint")
     @classmethod
     def endpoint_format(cls, value):
         url = urlsplit(value)
-        if url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment:
+        if (url.scheme != "https" or not url.hostname or url.username is not None or url.password is not None
+                or url.query or url.fragment or url.port == 0 or any(c.isspace() for c in value) or "\\" in value):
             raise ValueError("模型地址需要不含凭据、查询参数与片段的HTTPS地址")
         return value.rstrip("/")
 
@@ -41,6 +39,17 @@ class ConnectionInput(Input):
         if value is not None and any(ord(char) < 33 or ord(char) > 126 for char in value):
             raise ValueError("密钥包含无效字符")
         return value
+
+
+class ConnectionInput(CloudModelInput):
+    name: str = Field(min_length=1, max_length=100)
+    capabilities: list[Literal["text", "vision", "json"]] = Field(default_factory=lambda: ["text"], min_length=1, max_length=3)
+    active: bool = True
+
+
+class PersonalModelInput(CloudModelInput):
+    secret: str = Field(min_length=1, max_length=512)
+    revision: int = Field(ge=0)
 
 
 class InviteInput(Input):

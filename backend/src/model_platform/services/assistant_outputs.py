@@ -7,7 +7,7 @@ import json
 
 from pydantic import ValidationError
 
-from ..assistant_schemas import AnnotationOutput, LogOutput, ParameterOutput
+from ..assistant_schemas import AgentOutput, AnnotationOutput, LogOutput, ParameterOutput
 from ..errors import Problem
 from ..job_schemas import TrainConfig
 
@@ -68,6 +68,8 @@ def _logs(output, binding):
     evidence = set(binding["evidence"])
     causes = []
     for cause in output.causes:
+        if len(set(cause.evidence)) != len(cause.evidence):
+            raise Problem(502, "INVALID_OUTPUT", "同一原因重复引用了日志证据，请重新生成")
         if set(cause.evidence) - evidence:
             raise Problem(502, "INVALID_OUTPUT", "模型引用了不存在的日志证据，请重新生成")
         causes.append({"reason": cause.reason, "evidence": cause.evidence, "steps": cause.steps})
@@ -81,12 +83,14 @@ def _logs(output, binding):
 def normalize(purpose, text, binding):
     data = _object(text)
     schemas = {"annotation": (AnnotationOutput, _annotation), "parameters": (ParameterOutput, None),
-               "logs": (LogOutput, _logs)}
+               "logs": (LogOutput, _logs), "agent": (AgentOutput, None)}
     schema, resolve = schemas[purpose]
     try:
         output = schema.model_validate(data)
     except ValidationError:
         raise Problem(502, "INVALID_OUTPUT", "模型输出不符合约定结构，请重新生成") from None
+    if purpose == "agent":
+        return output.model_dump()
     if purpose == "parameters":
         return _parameters(output, binding["job"]["config"])
     return resolve(output, binding)

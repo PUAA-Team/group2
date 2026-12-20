@@ -48,7 +48,8 @@ def prepare(db, settings, actor, workspace_id, payload: AssistantPrepare):
     """读取有权访问的源对象，生成固定预览；此阶段不调用供应商。"""
     policy = policy_view(db, workspace_id)
     source, context, images = collect_source(db, settings, actor, workspace_id, payload, policy)
-    _, connection = usable_connection(db, workspace_id, payload.connection_id, source["scopes"], vision=bool(images))
+    _, connection = usable_connection(db, workspace_id, payload.connection_id, source["scopes"],
+                                      actor_id=actor.id, vision=bool(images))
     messages, preview = build_messages(payload.purpose, context, images, policy)
     digest = hashlib.sha256(json.dumps({"workspace_id": workspace_id, "created_by": actor.id,
         "purpose": payload.purpose, "connection_id": connection.id, "connection_revision": connection.revision,
@@ -58,7 +59,8 @@ def prepare(db, settings, actor, workspace_id, payload: AssistantPrepare):
         purpose=payload.purpose, connection_id=connection.id, connection_revision=connection.revision,
         policy_revision=policy["revision"], source=source, messages=messages,
         preview={**preview, "image_indices": [image["index"] for image in images], "image_count": len(images),
-            "connection": {"id": connection.id, "name": connection.name, "model": connection.model},
+            "connection": {"id": connection.id, "name": connection.name, "model": connection.model,
+                           **({"endpoint": connection.endpoint} if payload.purpose == "agent" else {})},
             "max_tokens": policy["max_tokens"]},
         input_digest=digest, max_tokens=policy["max_tokens"],
         expires_at=utcnow() + timedelta(minutes=10), status="preview", result={}, usage={}, error={})
@@ -79,7 +81,7 @@ def current_day_count(db, workspace_id, actor_id):
 def revalidate(db, actor, request, settings=None):
     permission(db, actor, request.workspace_id, request.purpose)
     policy, connection = usable_connection(db, request.workspace_id, request.connection_id,
-        request.source["scopes"], vision=request.preview.get("image_count", 0) > 0)
+        request.source["scopes"], actor_id=actor.id, vision=request.preview.get("image_count", 0) > 0)
     if policy["revision"] != request.policy_revision or connection.revision != request.connection_revision:
         raise Problem(409, "PREVIEW_STALE", "空间授权或模型连接已变化，请重新生成预览")
     if request.purpose == "annotation":
@@ -97,7 +99,7 @@ def revalidate(db, actor, request, settings=None):
         if settings:
             dataset, version = source(db, request.workspace_id, batch.version_id)
             read_source(settings, dataset, version)
-    else:
+    elif request.purpose in {"logs", "parameters"}:
         inputs(db, request.workspace_id, JobInput(**request.source["job"]))
     return policy, connection
 
