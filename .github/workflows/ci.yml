@@ -79,10 +79,20 @@ jobs:
           path: test-results/frontend/
           retention-days: 14
 
+  database:
+    name: Database checks
+    uses: ./.github/workflows/postgres-drills.yml
+
   build-and-push:
     name: Build and validate control image
-    needs: [backend, frontend]
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    needs: [backend, frontend, database]
+    if: >-
+      success() &&
+      needs.backend.result == 'success' &&
+      needs.frontend.result == 'success' &&
+      needs.database.result == 'success' &&
+      (github.event_name == 'pull_request' ||
+       (github.event_name == 'push' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     permissions:
       contents: read

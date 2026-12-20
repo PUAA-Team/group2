@@ -47,17 +47,20 @@ npm.cmd run build --prefix frontend/web
 | 数据集导入 | `api/datasets.py`、`services/datasets.py`、`services/dataset_files.py`、`services/dataset_mapping.py` |
 | 训练作业与调度 | `api/jobs.py`、`services/jobs.py`、`services/scheduler.py` |
 
-在 GitHub 的 Actions 中选择 [Test and release control image](../../.github/workflows/ci.yml)，按提交 SHA 查找运行。推送分支、向 main 发起或更新 PR 均会触发测试。只有 main 的推送会在前后端测试都成功后构建并推送镜像。手动触发只运行测试。检查摘要列出统计结果，Artifacts 保留 14 天。
+在 GitHub Actions 中打开 [Test and release control image](../../.github/workflows/ci.yml)，按提交 SHA 查找运行。分支推送、面向 main 的 PR 和手动触发均并行运行前端、后端和 Database checks。主流程直接调用同一提交的 [PostgreSQL 专项工作流](../../.github/workflows/postgres-drills.yml)，每个事件只执行一组专项测试。也可以单独手动运行专项工作流排查问题。手动运行不发布镜像。检查摘要列出统计结果，Artifacts 保留 14 天。
 
 | 下载包 | 本地对应目录 | 查看内容 |
 | --- | --- | --- |
 | backend-reports | `test-results/backend/` | `junit.xml` 用例结果、`summary.md` 模块统计、`html/index.html` 逐行报告、`coverage.xml` 与 `coverage.json` |
 | frontend-reports | `test-results/frontend/` | `junit.xml` 用例结果、`summary.md` 前端统计、`lcov.info` 逐行记录 |
+| postgres17-专项名-运行次数 | `test-results/postgres/` | migration、backup、rollback 各自的 JUnit XML |
 
 ## 合入与发布边界
 
-先查看失败步骤的日志和对应提交的报告。测试失败时修复用例或业务后重跑，覆盖率不足时根据逐行报告补充业务场景。由仓库维护者决定是否在 main 规则中要求 `Backend tests and coverage` 和 `Frontend tests and Vue build` 两项检查通过。
+先查看失败步骤的日志和对应提交的报告。测试失败时修复用例或业务后重跑，覆盖率不足时根据逐行报告补充业务场景。PR 合并所需的检查由仓库分支规则另行配置。
 
-`Build and validate control image` 使用 `needs: [backend, frontend]`，任何一个测试 job 失败或跳过时均不会构建或推送镜像。该 job 在 PR 和 main 推送时运行。它先构建本地镜像，使用临时 PostgreSQL 17 执行迁移并启动同一个镜像，检查 `/readyz` 和编译后的 Vue 首页。仅 main 推送检查通过后，将完整提交 SHA、`main` 和 `latest` 标签推送到 GHCR。旧版独立发布工作流已删除，以免绕过测试。推送镜像不等于服务器部署，服务器更新仍由现有部署流程控制。带数据升级、备份恢复和真实训练仍需独立验收。
+`Build and validate control image` 依赖 `[backend, frontend, database]`。任一前置任务失败、取消或跳过，均不会构建发布镜像。数据库迁移、备份恢复、联合回滚必须全部通过，专项用例跳过或缺少报告也会导致检查失败。单独手动运行成功不能替代本次 CI 的结果。
 
-容器测试与 Dockerfile 共用基础镜像和依赖锁文件。后端测试额外安装覆盖率工具，前端测试容器额外安装 Python 以汇总报告。单元与接口用例继续使用临时 SQLite，故 PostgreSQL 的迁移、并发和上线验收尚未被本工作流覆盖。
+PR 和 main 推送通过前置检查后，构建本地镜像，使用临时 PostgreSQL 17 执行迁移并启动同一镜像，检查 `/readyz` 和编译后的 Vue 首页。仅 main 推送通过镜像检查后，将完整提交 SHA、`main` 和 `latest` 标签推送到 GHCR。服务器更新仍由现有部署流程控制。
+
+单元与接口用例使用临时 SQLite。专项测试使用隔离 PostgreSQL 17，迁移检查保留已知索引差异告警。联合回滚构建固定历史版本和当前提交的本地演练镜像，不上传到 GHCR。生产并发和真实训练仍需独立验收。

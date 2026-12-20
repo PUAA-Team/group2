@@ -1,0 +1,101 @@
+name: PostgreSQL 17 migration and recovery
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  postgres:
+    name: PostgreSQL 17 / ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: migration
+            name: Migrations and schema
+            test: test_database_migrations
+          - suite: backup
+            name: Backup and restore
+            test: test_pg_backup_drill
+          - suite: rollback
+            name: Application and database rollback
+            test: test_stage_rollback
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.lock.txt
+
+      - name: Check Docker and install locked dependencies
+        run: |
+          docker --context default info --format '{{.ServerVersion}}'
+          docker compose version
+          python -m pip install -r backend/requirements.lock.txt
+          python -m pip check
+
+      - name: Build the historical and checked-out application images locally
+        if: matrix.suite == 'rollback'
+        run: python -B scripts/local_stage_build.py
+
+      - name: Run isolated PostgreSQL tests
+        env:
+          TEST_POSTGRES17: "1"
+          RUN_PG_DRILL: "1"
+          RUN_STAGE_ROLLBACK: "1"
+        run: |
+          python -B -m pytest -q -s --tb=short backend/tests/${{ matrix.test }}.py \
+            --junitxml=test-results/postgres/${{ matrix.suite }}.xml
+
+      - name: Summarize results and reject skipped drills
+        if: always()
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          suite = os.environ["SUITE"]
+          report = Path("test-results/postgres") / f"{suite}.xml"
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+              print(f"## PostgreSQL 17 / {suite}\n", file=out)
+              if not report.is_file():
+                  print("未生成 JUnit 报告，请检查环境准备、镜像构建和测试日志。", file=out)
+                  raise SystemExit(1)
+              cases = ET.parse(report).findall(".//testcase")
+              print("| 测试 | 结果 | 耗时 (s) |\n| --- | --- | ---: |", file=out)
+              passed = 0
+              for case in cases:
+                  result = next((tag for tag in ("error", "failure", "skipped")
+                                 if case.find(tag) is not None), "passed")
+                  passed += result == "passed"
+                  print(f"| {case.get('name')} | {result} | {case.get('time')} |", file=out)
+              if suite == "migration":
+                  print("\n普通模式允许 0017 的 12 个已知索引差异，实际警告见测试日志。", file=out)
+              if suite == "rollback":
+                  print("\n联合回滚：a678db8 / 0016 → 当前提交 / 当前迁移 head → 还原 a678db8 / 0016 的备份。", file=out)
+              if not cases or passed != len(cases):
+                  raise SystemExit(1)
+          PY
+
+      - name: Upload JUnit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: postgres17-${{ matrix.suite }}-${{ github.run_attempt }}
+          path: test-results/postgres/${{ matrix.suite }}.xml
+          if-no-files-found: warn
+          retention-days: 14
