@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from model_platform.config import Settings
 from model_platform.errors import Problem
 from model_platform.services.hf_datasets import fetch_hf_file, source_url
 
@@ -41,3 +42,27 @@ def test_fetch_hf_file_reports_missing_file_and_network_failure():
     with pytest.raises(Problem) as error:
         fetch_hf_file(settings, 'team/samples', 'train.csv', 'main', 100, transport=broken)
     assert error.value.code == 'HF_CONNECTION_ERROR'
+
+@pytest.mark.parametrize("configured", [None, "", "http://127.0.0.1:7890"])
+def test_import_client_uses_only_the_explicit_hf_proxy(monkeypatch, tmp_path, configured):
+    from model_platform.services import hf_datasets
+
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:7891")
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:7891")
+    if configured is None:
+        monkeypatch.delenv("MT_HF_PROXY_URL", raising=False)
+    else:
+        monkeypatch.setenv("MT_HF_PROXY_URL", configured)
+    content = b"text,label\nhello,yes\n"
+    client = httpx.Client
+    options = []
+
+    def make_client(**kwargs):
+        options.append((kwargs.pop("proxy"), kwargs["trust_env"]))
+        return client(**kwargs, transport=httpx.MockTransport(lambda request:
+            httpx.Response(200, content=content)))
+
+    monkeypatch.setattr(hf_datasets.httpx, "Client", make_client)
+    data, _ = fetch_hf_file(Settings(runtime_dir=tmp_path, database_url=None), "team/samples", "train.csv", "main", 100)
+    assert data == content
+    assert options == [(configured or None, False)]

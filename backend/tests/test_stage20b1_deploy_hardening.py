@@ -76,6 +76,16 @@ def test_compose_control_services_drop_capabilities():
         assert "<<: *control" in service_block(text, name), name
 
 
+def test_compose_hf_proxy_is_explicitly_opt_in_and_api_only():
+    text = read(DEPLOY / "compose.yaml")
+    api = service_block(text, "api")
+    assert "environment: &control_environment" in top_block(text, "x-control")
+    assert "<<: *control_environment" in api
+    assert "MT_HF_PROXY_URL: ${MT_HF_PROXY_URL:-}" in api
+    assert len(re.findall(r"^\s*MT_HF_PROXY_URL:", text, re.M)) == 1
+    assert re.search(r"^MT_HF_PROXY_URL=$", read(DEPLOY / ".env.example"), re.M)
+
+
 def test_compose_db_and_gateway_drop_capabilities_with_minimal_add():
     text = read(DEPLOY / "compose.yaml")
     for name in ("db", "gateway"):

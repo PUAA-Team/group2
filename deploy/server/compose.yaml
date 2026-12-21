@@ -5,7 +5,7 @@ x-control: &control
   build:
     context: ../..
     dockerfile: deploy/server/Dockerfile
-  environment:
+  environment: &control_environment
     MT_DATABASE_PASSWORD: ${MT_DATABASE_PASSWORD:?set application database password}
     MT_ALLOWED_ORIGINS: ${MT_PUBLIC_ORIGIN:?set public origin}
     MT_SECURE_COOKIE: ${MT_SECURE_COOKIE:?set cookie policy}
@@ -57,6 +57,9 @@ services:
   api:
     <<: *control
     command: [serve]
+    environment:
+      <<: *control_environment
+      MT_HF_PROXY_URL: ${MT_HF_PROXY_URL:-}
     restart: unless-stopped
     ports:
       - "127.0.0.1:18000:8000"
