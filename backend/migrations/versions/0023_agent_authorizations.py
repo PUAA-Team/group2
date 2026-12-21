@@ -1,5 +1,5 @@
 """按工作空间、本人能力及目标持久化助手授权。"""
-from alembic import op
+from alembic import context, op
 import sqlalchemy as sa
 
 revision = "0023_agent_authorizations"
@@ -27,4 +27,11 @@ def upgrade():
 
 
 def downgrade():
+    conn = op.get_bind()
+    if conn.execute(sa.text("SELECT 1 FROM agent_authorizations WHERE state IN ('active', 'pending') "
+                            "AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP) LIMIT 1")).first():
+        raise RuntimeError("请先撤销未结束的助手授权，避免旧版本忽略授权边界")
+    if context.get_revision_argument() not in (down_revision, "-1"):
+        # SQLite 的 DDL 不能依赖事务回滚：先核对更早的权限边界，再删除此表。
+        op.get_context().script.get_revision(down_revision).module.assert_can_downgrade()
     op.drop_table("agent_authorizations")

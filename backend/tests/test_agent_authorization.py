@@ -158,3 +158,26 @@ def test_evaluation_and_service_use_public_draft_and_owned_assistant_queue(app, 
         response = admin.post(base + '/agent-submissions/confirm', json={'grant_id': view['id'], 'nonce': view['nonce']})
         assert response.status_code == 200, response.text
         assert response.json()['data']['status'] == 'queued'
+
+
+def test_consent_downgrade_does_not_remove_active_authorizations(app, admin, workspace):
+    import pytest
+    from alembic import command
+    from sqlalchemy import inspect, text
+    from model_platform.cli import alembic_config
+
+    base = f"/api/v1/workspaces/{workspace}"
+    permission = admin.post(base + "/agent-authorizations", json={"tool": "workspace", "mode": "always"}).json()["data"]
+    with pytest.raises(RuntimeError, match="撤销未结束的助手授权"):
+        with app.state.engine.begin() as conn:
+            command.downgrade(alembic_config(conn), "0022_job_device_selection")
+    with app.state.engine.begin() as conn:
+        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0023_agent_authorizations"
+        assert "agent_authorizations" in inspect(conn).get_table_names()
+    assert admin.post(base + f"/agent-authorizations/{permission['id']}/revoke").is_success
+    with app.state.engine.begin() as conn:
+        command.downgrade(alembic_config(conn), "0022_job_device_selection")
+        assert "agent_authorizations" not in inspect(conn).get_table_names()
+    with app.state.engine.begin() as conn:
+        command.upgrade(alembic_config(conn), "head")
+        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0023_agent_authorizations"

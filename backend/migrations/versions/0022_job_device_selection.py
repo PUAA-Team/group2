@@ -21,7 +21,7 @@ def upgrade():
     op.create_index("ix_jobs_device_id", "jobs", ["device_id"])
 
 
-def downgrade():
+def assert_can_downgrade():
     # Older code cannot preserve explicit routing for a queued job.
     if op.get_bind().execute(sa.text(
         "SELECT 1 FROM jobs WHERE device_id IS NOT NULL AND status IN ('draft', 'queued') LIMIT 1"
@@ -37,6 +37,10 @@ def downgrade():
             scope = type_rules.intersection(allow or [])
             if type_rules.intersection(deny or []) or (scope and scope != type_rules):
                 raise RuntimeError("旧版本不能执行训练类型授权，请按预部署快照方案恢复，不可静默扩大权限")
+
+
+def downgrade():
+    assert_can_downgrade()
     op.drop_index("ix_jobs_device_id", table_name="jobs")
     if op.get_bind().dialect.name != "sqlite":
         op.drop_constraint("fk_jobs_device_id", "jobs", type_="foreignkey")

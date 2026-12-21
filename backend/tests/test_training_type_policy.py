@@ -73,8 +73,10 @@ def test_downgrade_rejects_dropping_active_training_restrictions(app, admin):
     from model_platform.cli import alembic_config
 
     create_group(admin, name="不可静默放宽的限制", allow_actions=["training.write", TEXT])
+    with app.state.engine.begin() as conn:
+        before = conn.scalar(text("SELECT version_num FROM alembic_version"))
     with pytest.raises(RuntimeError, match="训练类型授权"):
         with app.state.engine.begin() as conn:
             command.downgrade(alembic_config(conn), "0021_agent_connections")
     with app.state.engine.begin() as conn:
-        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0022_job_device_selection"
+        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == before
