@@ -62,6 +62,7 @@ class JobInput(Input):
     device_kind: Literal["cpu", "cuda"] = "cpu"
     min_memory_mb: int = Field(default=0, ge=0, le=1048576)
     node_id: str | None = None
+    device_id: str | None = Field(default=None, min_length=1, max_length=40)
     priority: int = Field(default=0, ge=0, le=10)
     gpu_count: int = Field(default=1, ge=1, le=8)
     mock: bool = False

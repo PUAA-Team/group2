@@ -194,7 +194,7 @@ def finish(db, node, execution_id, payload, settings=None):
             id=new_id("job"), workspace_id=job.workspace_id, created_by=job.created_by, project_id=job.project_id,
             name=(job.name[:84] + " · 抢占重排")[:100], kind=job.kind, status="queued",
             model_version_id=job.model_version_id, dataset_version_id=job.dataset_version_id,
-            device_kind=job.device_kind, min_memory_mb=job.min_memory_mb, node_id=job.node_id,
+            device_kind=job.device_kind, min_memory_mb=job.min_memory_mb, node_id=job.node_id, device_id=job.device_id,
             priority=job.priority, gpu_count=job.gpu_count, mock=job.mock,
             config=dict(job.config or {}), snapshot=dict(job.snapshot or {}),
         )

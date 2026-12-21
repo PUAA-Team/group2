@@ -8,13 +8,13 @@ from ..database import new_id
 from ..errors import Problem, response
 from ..job_models import Execution, ExecutionEvent, Job, Project
 from ..job_schemas import JobInput, JobPriorityInput, ProjectInput
-from ..models import Dataset, DatasetVersion, ModelAsset, ModelVersion
+from ..models import Dataset, DatasetVersion, ModelAsset, ModelVersion, User
 from ..permissions import workspace_access
 from ..schemas import Input, TaskType
 from pydantic import Field
 from ..services.common import audit, commit, find_asset, page_data, revision_update, search_query, serialize
 from ..services.dataset_files import controlled_path
-from ..services.jobs import TERMINAL, action_for, create_job, get_job, inputs, job_view, stop_job, submit_job, update_job_priority
+from ..services.jobs import TERMINAL, action_for, create_job, get_job, inputs, job_view, requested_device, stop_job, submit_job, update_job_priority
 from ..services.presets import seed_presets
 from ..services.inference_contracts import inference_suggestion
 from ..services.console import job_summary
@@ -102,6 +102,7 @@ def edit_job(workspace_id: str, job_id: str, payload: JobInput, request: Request
     if job.status != "draft":
         raise Problem(409, "INVALID_STATE", "只有草稿可以修改")
     inputs(db, workspace_id, payload)
+    requested_device(db, workspace_id, payload, actor, db.get(User, job.created_by), lock=True)
     revision_update(db, job, payload.model_dump(mode="json"), expected)
     audit(db, actor, "jobs.update", job.id, workspace_id); commit(db)
     return response(request, job_view(db, job))

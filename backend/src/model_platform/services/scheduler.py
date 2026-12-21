@@ -2,7 +2,7 @@ from datetime import timedelta
 
 from sqlalchemy import and_, func, or_, select, update
 
-from ..compute_models import ComputeDevice
+from ..compute_models import ComputeDevice, ComputeNode
 from ..administration_models import PlatformSetting
 from ..database import new_id, utcnow
 from ..errors import Problem
@@ -40,6 +40,7 @@ def candidates_for_node(db, node, runtime, devices):
     query = (select(Job).where(Job.workspace_id == node.workspace_id, Job.status == "queued",
              Job.mock.is_(mock_mode),
              or_(Job.node_id.is_(None), Job.node_id == node.id),
+             or_(Job.device_id.is_(None), Job.device_id.in_([device.id for device, _ in devices])),
              Job.snapshot["trainer_id"].as_string().in_(trainers), or_(*possible))
              .order_by(Job.priority.desc(), Job.created_at, Job.id).limit(CLAIM_BATCH))
     page = query
@@ -76,6 +77,18 @@ def fair_candidates(db, candidates, mock=False):
         same_priority.sort(key=lambda job: (active.get(job.created_by, 0), job.created_at, job.id))
         yield from same_priority
     yield from iterator
+
+
+def occupied_sibling_gpus(db, node):
+    """Workers on one known host can advertise the same physical NVIDIA device."""
+    inventory = node.inventory or {}
+    host_id = inventory.get("host_id")
+    if not host_id or inventory.get("is_mock"):
+        return set()
+    return set(db.scalars(select(ComputeDevice.hardware_id).join(ComputeNode)
+        .where(ComputeNode.id != node.id, ComputeNode.inventory["host_id"].as_string() == host_id,
+            func.coalesce(ComputeNode.inventory["is_mock"].as_boolean(), False).is_(False),
+            ComputeDevice.kind == "cuda", ComputeDevice.reserved_execution_id.is_not(None))))
 
 
 def reserved_inference_active(db):
@@ -136,7 +149,8 @@ def try_preempt(db, node, settings):
             continue
         possible = []
         for job, device, rule in victims:
-            if job.priority >= candidate.priority or job.device_kind != candidate.device_kind:
+            if (job.priority >= candidate.priority or job.device_kind != candidate.device_kind
+                    or (candidate.device_id and candidate.device_id != device.id)):
                 continue
             if not device_fits(candidate, device, runtime) or not device_allowed(rule, actor, candidate.kind):
                 continue
@@ -248,6 +262,10 @@ def claim(db, node, settings, known):
                ComputeDevice.reserved_execution_id.is_(None)).order_by(ComputeDevice.id))
     devices = [(item, rule or {}) for item, rule in rows if (rule or {}).get("enabled", True)
                and (item.kind != "cuda" or runtime.get("cuda_available"))]
+    # The global policy row is already locked, so a different worker on the
+    # same physical host cannot reserve the same GPU concurrently.
+    sibling_gpus = occupied_sibling_gpus(db, node)
+    devices = [(device, rule) for device, rule in devices if device.hardware_id not in sibling_gpus]
     actors = {}
     capacities = {}
     reserved_services = None
@@ -301,6 +319,8 @@ def claim(db, node, settings, known):
             selected_devices = [item for item, _ in matching[:job.gpu_count]]
         else:
             for item, rule in devices:
+                if job.device_id and item.id != job.device_id:
+                    continue
                 if not device_fits(job, item, runtime) or not device_allowed(rule, actor, job.kind):
                     continue
                 if job.kind == "service" and rule.get("purpose", "shared") == "inference":

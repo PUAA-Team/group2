@@ -32,6 +32,7 @@ class Job(Timestamp, Revision, Base):
     device_kind: Mapped[str] = mapped_column(String(16), default="cpu")
     min_memory_mb: Mapped[int] = mapped_column(Integer, default=0)
     node_id: Mapped[str | None] = mapped_column(ForeignKey("compute_nodes.id"))
+    device_id: Mapped[str | None] = mapped_column(ForeignKey("compute_devices.id", name="fk_jobs_device_id"), index=True)
     priority: Mapped[int] = mapped_column(Integer, default=0)
     config: Mapped[dict] = mapped_column(JSON, default=dict)
     snapshot: Mapped[dict] = mapped_column(JSON, default=dict)

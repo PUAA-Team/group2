@@ -5,7 +5,7 @@ import json
 
 from sqlalchemy import delete, func, select, update
 
-from ..compute_models import ComputeNode
+from ..compute_models import ComputeDevice, ComputeNode
 from ..database import new_id, utcnow
 from ..errors import Problem
 from ..job_models import Execution, Job, JobSubmission, Project
@@ -19,7 +19,7 @@ from .file_storage import read_verified, resolve_key
 from .asset_lifecycle import ensure_active, lock_active
 from .budgets import allocation_allowed, workspace_allocation_allowed
 from .platform_settings import lock_platform_settings, platform_config
-from .resource_policies import configured_devices, device_fits, node_accepts_tasks, purpose_matches, runtime_fits
+from .resource_policies import configured_devices, device_allowed, device_fits, device_policy, node_accepts_tasks, purpose_matches, runtime_fits
 
 ACTIVE = {"preparing", "running", "ready", "stopping"}
 TERMINAL = {"succeeded", "failed", "stopped", "cancelled"}
@@ -72,9 +72,41 @@ def inputs(db, workspace_id, payload):
     return model, version, data, dataset
 
 
+def requested_device(db, workspace_id, payload, *actors, lock=False):
+    """Validate a pinned device for the submitting actor and eventual execution owner."""
+    if not payload.device_id:
+        return
+    if payload.kind != "train" or payload.mock or payload.device_kind != "cuda":
+        raise Problem(422, "DEVICE_REQUIRES_REAL_GPU_TRAINING", "指定显卡只用于真实 GPU 训练")
+    # Scope before locking and before disclosing any hardware information.
+    target = db.execute(select(ComputeNode, ComputeDevice).join(ComputeDevice, ComputeDevice.node_id == ComputeNode.id)
+        .where(ComputeNode.workspace_id == workspace_id, ComputeDevice.id == payload.device_id)).first()
+    if target is None:
+        raise Problem(404, "NOT_FOUND", "本空间未找到指定显卡")
+    node, device = target
+    if lock:
+        lock_node(db, node)
+        db.refresh(device)
+    if (node.workspace_id != workspace_id or device.node_id != node.id
+            or (payload.node_id and payload.node_id != node.id)
+            or (node.inventory or {}).get("is_mock") or device.kind != "cuda"):
+        raise Problem(422, "DEVICE_NODE_MISMATCH", "所选显卡不属于本空间指定的真实节点")
+    if not node.approved or not node.enabled or node.revoked or not device.present:
+        raise Problem(409, "PINNED_DEVICE_UNAVAILABLE", "指定显卡当前不可用，请重新选择")
+    policy = device_policy(db, device.id)
+    if any(not actor or not actor.active or not device_allowed(policy, actor, payload.kind) for actor in actors):
+        raise Problem(403, "PINNED_DEVICE_FORBIDDEN", "无权在指定显卡上启动训练，或设备用途不匹配")
+    if device.memory_mb < payload.min_memory_mb:
+        raise Problem(422, "PINNED_DEVICE_MEMORY", "指定显卡不符合最低显存要求")
+    # Persist the node together with the stable device ID, so node movement and retirement
+    # follow the existing queued-task guard; never fall back to another card.
+    payload.node_id = node.id
+
+
 def create_job(db, actor, workspace_id, payload):
     workspace_access(db, actor, workspace_id, action_for(payload.kind, True))
     inputs(db, workspace_id, payload)
+    requested_device(db, workspace_id, payload, actor, lock=True)
     values = payload.model_dump(mode="json")
     job = Job(id=new_id("job"), workspace_id=workspace_id, created_by=actor.id, **values)
     db.add(job); audit(db, actor, "jobs.create", job.id, workspace_id); commit(db)
@@ -91,7 +123,7 @@ def source_job(db, workspace_id, version):
 
 
 def job_devices(db, job, owner):
-    return configured_devices(db, job.workspace_id, owner, device_kind=job.device_kind, node_id=job.node_id)
+    return configured_devices(db, job.workspace_id, owner, device_kind=job.device_kind, node_id=job.node_id, device_id=job.device_id)
 
 
 def submit_job(db, settings, actor, job, expected):
@@ -101,7 +133,8 @@ def submit_job(db, settings, actor, job, expected):
         raise Problem(409, "INVALID_STATE", "只有草稿可以提交")
     payload = JobInput(**{key: getattr(job, key) for key in JobInput.model_fields})
     model, version, data, dataset = inputs(db, job.workspace_id, payload)
-    if job.node_id:
+    requested_device(db, job.workspace_id, payload, actor, db.get(User, job.created_by), lock=True)
+    if job.node_id and not job.device_id:
         target = find_asset(db, ComputeNode, job.workspace_id, job.node_id)
         lock_node(db, target)
         if (target.workspace_id != job.workspace_id or target.revoked or
@@ -231,6 +264,8 @@ def queue_reason(db, job, settings):
     configured = [(node, device, purpose) for node, device, purpose in job_devices(db, job, owner)
                   if bool((node.inventory or {}).get("is_mock")) == job.mock]
     matching = [(node, device) for node, device, purpose in configured if purpose_matches(purpose, job.kind)]
+    if job.device_id and not matching:
+        return "pinned_device_unavailable", "等待指定显卡恢复或授权；不会自动换卡"
     if configured and not matching:
         return "no_matching_purpose", "等待用途匹配的设备"
     now = utcnow()
