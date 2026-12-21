@@ -17,9 +17,10 @@ export async function sendAgentQuestion(api, requests, selected, turn, signal) {
 export const toolNames = {
   recent: "最近的训练", active: "未结束的训练", failed: "失败诊断", queued: "排队原因",
   succeeded: "已完成的训练", resources: "训练资源", detail: "单项诊断",
+  datasets: "可用数据版本", models: "模型版本", evaluations: "实验评估", services: "推理服务",
 };
 const statuses = {
-  draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中",
+  ready: "已就绪", draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中",
   stopping: "停止中", stopped: "已停止", cancelled: "已取消", succeeded: "已完成", failed: "失败",
 };
 
@@ -33,12 +34,17 @@ export function planQuestion(text, previous = [], currentId = "") {
   const count = q.match(/(\d+|[一二三四五六七八九十两])\s*(?:个|条|次|项|份)/)?.[1];
   const limit = count ? Math.min(10, Math.max(1, countNumber(count))) : 5;
   if (/删除|停止|终止|取消|提交|重跑|重启|执行命令/.test(q) && !/如何|怎么|怎样/.test(q)) return { tool: "blocked" };
+  if (/实验流程|实验向导|完整实验|从数据到模型|端到端实验/.test(q)) return { tool: "workflow" };
   if (/填表|配置|参数|学习率|批量|轮数|batch|epoch|learning_rate|\blr\b|短训练|试跑|快速验证|新建训练|创建训练/.test(q) && !/失败|诊断/.test(q)) return { tool: "configure" };
   const ordinal = q.match(/第\s*(\d+|[一二三四五六七八九十两])/);
   if (ordinal || /这个|当前任务|当前训练|这条|刚才那个|它为什么|怎么修/.test(q)) {
     const id = ordinal ? previous[countNumber(ordinal[1]) - 1]?.id : currentId || previous[0]?.id;
     return id ? { tool: "detail", job_id: id, limit: 1 } : { tool: "unknownJob" };
   }
+  if (/评估|混淆矩阵|错误样本/.test(q)) return { tool: "evaluations", limit };
+  if (/推理服务|在线服务|服务部署|推理调用/.test(q)) return { tool: "services", limit };
+  if (/数据集|数据版本|训练数据/.test(q) && !/标注/.test(q)) return { tool: "datasets", limit };
+  if (/模型版本|模型仓库|可选模型|模型产物/.test(q)) return { tool: "models", limit };
   if (/排队|等待|调度|卡住/.test(q)) return { tool: "queued", limit };
   if (/失败|诊断|报错|异常|oom|显存不足|内存不足/.test(q)) return { tool: "failed", limit };
   if (/节点|资源|显卡|gpu|cpu|设备/.test(q)) return { tool: "resources", limit };
@@ -52,10 +58,12 @@ export function planQuestion(text, previous = [], currentId = "") {
 
 export function describeQuery(data) {
   const { rows, total, tool } = data;
-  const scope = tool === "resources" ? "当前空间可用于训练的授权节点" : "当前空间中本人创建的训练";
+  const scope = { resources:"当前空间可用于训练的授权节点", datasets:"当前空间的可用数据版本",
+    models:"当前空间的未归档模型版本", evaluations:"本人在当前空间创建的评估", services:"本人在当前空间创建的服务" }[tool]
+    || "当前空间中本人创建的训练";
   const trace = { name: toolNames[tool], scope, time: data.observed_at, count: rows.length, total };
   if (!rows.length) return { trace, text: tool === "detail" ? "未找到本人可查询的这项训练。" :
-    tool === "resources" ? "当前没有授权给你的训练设备。" : "当前范围内没有符合条件的训练。", rows: [] };
+    tool === "resources" ? "当前没有授权给你的训练设备。" : "当前范围内没有符合条件的记录。", rows: [] };
   if (tool === "resources") {
     const sum = (key, mock) => rows.filter(row => Boolean(row.mock) === mock)
       .reduce((n, row) => n + row[key], 0);
@@ -65,10 +73,12 @@ export function describeQuery(data) {
       sum("idle_gpu", false) + " / " + sum("gpu", false) + " 张" + simulated +
       "。实际分配还取决于工作空间授权、节点与训练环境。", rows };
   }
-  const jobs = rows.map(job => ({ ...job, state: statuses[job.status] || job.status,
-    diagnosis: job.status === "failed" ? explainFailure(job) : null }));
-  const batch = jobs.filter(job => job.diagnosis?.batch).length;
   const info = total > rows.length ? "找到 " + total + " 项，列出最近 " + rows.length + " 项。" : "共 " + total + " 项。";
+  if (tool === "datasets" || tool === "models")
+    return { trace, text: toolNames[tool] + " · " + info, rows: rows.map(row => ({ ...row, asset: tool })) };
+  const jobs = rows.map(job => ({ ...job, state: statuses[job.status] || job.status,
+    diagnosis: job.kind === "train" && job.status === "failed" ? explainFailure(job) : null }));
+  const batch = jobs.filter(job => job.diagnosis?.batch).length;
   return { trace, text: toolNames[tool] + " · " + info + (batch ? "其中 " + batch + " 项可尝试减小批量。" : ""), rows: jobs };
 }
 
@@ -111,4 +121,48 @@ export function applyConfig(proposal, original, current) {
   for (const edit of proposal.changes) current.values[edit.field] = edit.value;
   current.dirty = true;
   current.templateId = "";
+}
+
+const experimentSteps = [
+  { label: "导入数据", path: "/datasets/new", requires: ["datasets.write"] },
+  { label: "浏览数据", path: "/datasets", requires: ["datasets.read"] },
+  { label: "选择模型", path: "/models", requires: ["models.read"] },
+  { label: "配置训练", path: "/train/new", requires: ["training.write", "datasets.read", "models.read"] },
+  { label: "监控训练", path: "/runs", requires: ["training.read"] },
+  { label: "查看评估", path: "/evaluation", requires: ["training.read"] },
+  { label: "查看推理服务", path: "/services", requires: ["services.read"] },
+];
+
+export function allowedExperimentSteps(actions) {
+  return experimentSteps.filter(step => step.requires.every(action => actions.includes(action)));
+}
+
+export function experimentRowLinks(row, actions) {
+  if (!row.id) return [];
+  const link = (label, path) => ({ label, path });
+  const id = encodeURIComponent(row.id);
+  if (row.asset) {
+    const links = [link("查看版本", "/" + row.asset + "/" + id)];
+    if (row.training_ready && row.version_id && actions.includes("training.write") &&
+        actions.includes("datasets.read") && actions.includes("models.read"))
+      links.push(link("去训练向导", "/train/new?" + new URLSearchParams({
+        [row.asset === "models" ? "model_version" : "dataset_version"]: row.version_id,
+      })));
+    return links;
+  }
+  if (row.kind === "evaluate")
+    return [link("查看评估结果", "/runs/" + id)];
+  if (row.kind === "service")
+    return [link(row.status === "ready" ? "打开服务与调用测试" : "查看服务", "/runs/" + id)];
+  return [link(row.diagnosis ? "查看日志" : row.has_output_model ? "查看产物与后续操作" : "查看任务",
+    "/runs/" + id + (row.diagnosis ? "?tab=logs" : ""))];
+}
+
+export function downstreamDraft(kind, job, options, actions) {
+  const action = kind === "evaluate" ? "training.write" : kind === "service" ? "services.write" : "";
+  if (!action || !actions.includes(action) || !job || job.kind !== "train" || job.mock || job.status !== "succeeded" ||
+      !job.output_model_version_id ||
+      !options?.models?.some(model => model.id === job.output_model_version_id && model.status === "available")) return null;
+  return { kind, model_version_id: job.output_model_version_id, dataset_version_id: "",
+    device_kind: job.device_kind, assistant_draft: true };
 }

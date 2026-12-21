@@ -2,10 +2,12 @@
 import { nextTick, ref, watch } from "vue";
 import { ctx } from "@/stores/app";
 import { useTrainingAgent } from "@/stores/trainingAgent";
+import { experimentRowLinks } from "@live/agent-tools.js";
+import { DATASET_TASKS } from "@live/components.js";
 
 const { threads, index, thread, model, connections, settingsError, busy, status, canRepair,
   defaultId, personal, allowPersonal, loadingModels, savingModel, personalError, modelReady, updatePersonal,
-  suggestions, send, stop, visit, loadOptions, addThread, removeThread, apply, generate } = useTrainingAgent();
+  suggestions, send, stop, visit, loadOptions, addThread, removeThread, apply, generate, experimentDrafts, openExperimentDraft } = useTrainingAgent();
 const open = ref(false);
 const menu = ref(false);
 const configuring = ref(false);
@@ -26,6 +28,7 @@ function manage(path: string) {
 const feed = ref<HTMLElement>();
 const input = ref<HTMLTextAreaElement>();
 const launcher = ref<HTMLButtonElement>();
+const taskName = (kind: string) => (DATASET_TASKS as Record<string, string>)[kind] || kind;
 const clock = (time: string) => new Date(time).toLocaleString("zh-CN", { hour12: false });
 function toggle() {
   if (savingModel.value) return;
@@ -38,6 +41,9 @@ function go(path: string) {
   if (busy.value || ctx.loading) return;
   visit(path);
   if (matchMedia("(max-width: 1179px)").matches) toggle();
+}
+function draft(kind: string) {
+  if (openExperimentDraft(kind)) toggle();
 }
 function enter(event: KeyboardEvent) {
   if (!event.isComposing && !event.shiftKey) {
@@ -113,6 +119,11 @@ watch([open, index, status, () => thread.value.turns.length], () => {
       <p v-if="personalError" class="danger" role="alert">{{ personalError }}</p>
     </section>
     <div v-else ref="feed" class="feed" aria-live="polite">
+      <div v-if="experimentDrafts.length" class="experiment-actions" aria-label="从当前训练产物继续">
+        <button v-for="option in experimentDrafts" :key="option.kind" type="button" class="quiet" :disabled="busy" @click="draft(option.kind)">
+          {{ option.kind === "evaluate" ? "预填评估草稿" : "预填服务草稿" }}
+        </button>
+      </div>
       <section v-if="!modelReady && !loadingModels" class="setup">
         <h2>连接云端模型</h2>
         <p>尚无可用的默认模型。{{ allowPersonal ? "可配置个人 API" : "请联系空间管理员" }}，也可以使用本地工具查询任务。</p>
@@ -125,8 +136,8 @@ watch([open, index, status, () => thread.value.turns.length], () => {
             <path d="M4 25V6M4 25H29M8 18l5-6 5 4 9-10M21 6h6v6" stroke-linejoin="round" stroke-linecap="round"/>
           </svg>
         </div>
-        <h2>想查看哪项训练？</h2>
-        <p>可查询你在本空间创建的训练和获准使用的设备。配置建议由你确认后填入。</p>
+        <h2>从哪一步开始实验？</h2>
+        <p>查找数据和模型，配置训练，再查看评估和推理。涉及资源的任务由你提交。</p>
         <button class="prompt" v-for="q in suggestions" :key="q" :disabled="busy || ctx.loading" @click="send(q)">
           {{ q }} <span aria-hidden="true">↗</span>
         </button>
@@ -142,9 +153,13 @@ watch([open, index, status, () => thread.value.turns.length], () => {
         <section class="result" v-for="(row, n) in turn.rows" :key="n">
           <div class="line">
             <strong>{{ n + 1 }}. {{ row.name }}</strong>
-            <span :class="{ danger: row.status === 'failed' }">{{ row.id ? row.state : row.accepting ? "接收任务" : "暂不接收" }}</span>
+            <span :class="{ danger: row.status === 'failed' }">{{ row.asset ? row.version : row.id ? row.state : row.accepting ? "接收任务" : "暂不接收" }}</span>
           </div>
-          <template v-if="row.id">
+          <p v-if="row.asset" class="meta">
+            {{ taskName(row.task_type) }}<template v-if="row.asset === 'datasets'"> · {{ row.samples }} 条</template>
+            <template v-if="row.asset === 'models' && row.available"> · 可用于评估和服务</template>
+          </p>
+          <template v-else-if="row.id">
             <div class="meta">{{ clock(row.created_at) }} · {{ row.mock ? '模拟 · ' + row.gpu_count + ' 张卡' : row.device_kind === 'cuda' ? 'GPU' : 'CPU' }}</div>
             <template v-if="row.diagnosis">
               <b>{{ row.diagnosis.label }}</b> · {{ row.diagnosis.code || "未上报错误码" }}
@@ -152,13 +167,19 @@ watch([open, index, status, () => thread.value.turns.length], () => {
               <p class="delta" v-if="row.diagnosis.batch">Batch size　{{ row.config.batch_size }} → {{ row.diagnosis.batch }}</p>
             </template>
             <p v-if="row.queue_reason">{{ row.queue_reason }}</p>
-            <div class="line actions">
-              <button class="quiet" @click="go('/runs/' + row.id + (row.diagnosis ? '?tab=logs' : ''))">{{ row.diagnosis ? "查看日志" : "查看任务" }}</button>
-              <button v-if="row.diagnosis?.batch && canRepair" class="action" @click="go('/train/new?copy=' + row.id + '&repair=oom')">预览配置副本</button>
-            </div>
+            <p v-if="row.metrics?.accuracy != null">准确率 {{ (row.metrics.accuracy * 100).toFixed(1) }}%</p>
+            <p v-if="row.metrics?.macro_f1 != null">Macro F1 {{ row.metrics.macro_f1.toFixed(3) }}</p>
+            <p v-if="row.metrics?.loss != null">Loss {{ row.metrics.loss.toFixed(3) }}</p>
           </template>
           <p v-else>{{ row.mock ? "模拟 GPU" : "真实 GPU" }} 空闲 {{ row.idle_gpu }} / {{ row.gpu }} 张<span v-if="!row.mock"> · CPU {{ row.cpu }} 个</span></p>
+          <div v-if="row.id" class="experiment-actions">
+            <button v-for="link in experimentRowLinks(row, ctx.access.actions)" :key="link.path + link.label" class="quiet" @click="go(link.path)">{{ link.label }}</button>
+            <button v-if="row.diagnosis?.batch && canRepair" class="action" @click="go('/train/new?copy=' + encodeURIComponent(row.id) + '&repair=oom')">预览配置副本</button>
+          </div>
         </section>
+        <nav v-if="turn.steps?.length" class="experiment-actions" aria-label="实验步骤">
+          <button v-for="step in turn.steps" :key="step.path" class="quiet" @click="go(step.path)">{{ step.label }} ↗</button>
+        </nav>
         <button v-if="turn.link === '/train/new' && ctx.path === '/train/new'" class="action"
           :disabled="busy || ctx.loading" @click="generate(turn)">按当前表单生成建议</button>
         <button v-else-if="turn.link" class="action" @click="go(turn.link)">{{ turn.caption }}</button>
@@ -189,7 +210,7 @@ watch([open, index, status, () => thread.value.turns.length], () => {
           <button class="action" :disabled="!modelReady || busy || !thread.input.trim() || ctx.loading" @click="send(thread.input)">发送</button>
         </div>
       </div>
-      <div v-if="model && modelReady" class="hint">直接发送至所选模型，可能计费。管理员可查看请求记录。</div>
+      <div v-if="model && modelReady" class="hint">本地工具不外发；其他问题发送至所选模型，可能计费。</div>
       <div v-if="settingsError" class="danger">{{ settingsError }}</div>
     </footer>
   </aside>
@@ -237,7 +258,7 @@ summary { cursor:pointer; color:var(--blue); }
 .result p { margin:6px 0; }
 .meta { margin:3px 0 9px; }
 .delta { color:var(--blue-dark); font-weight:600; }
-.actions { margin-top:12px; flex-wrap:wrap; }
+.experiment-actions { display:flex; flex-wrap:wrap; gap:5px 7px; margin:6px 0 4px; }
 .training-agent .danger { color:var(--red); }
 .threads { display:grid; gap:8px; padding:12px 18px; background:var(--bg); }
 .threads input,.threads select,.composer { padding:9px; border:1px solid #c9d1d7; border-radius:8px; min-width:0; width:100%; background:white; }

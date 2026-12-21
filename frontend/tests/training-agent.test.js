@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyConfig, describeQuery, planQuestion, proposeConfig, sendAgentQuestion } from "../live/agent-tools.js";
+import { applyConfig, describeQuery, planQuestion, proposeConfig, sendAgentQuestion, allowedExperimentSteps, experimentRowLinks, downstreamDraft } from "../live/agent-tools.js";
 
 test("默认与个人模型均一次发送，只提交当前问题并使用本次摘要", async () => {
   for (const id of ["shared", "personal"]) {
@@ -92,4 +92,46 @@ test("助手的空闲卡数不把模拟 GPU 计入真实 GPU", () => {
   ]});
   assert.match(result.text, /真实空闲 GPU 1 \/ 2/);
   assert.match(result.text, /模拟 GPU 4 \/ 8/);
+});
+
+
+test("实验助手本地可分派数据、模型、评估、服务和实验向导", () => {
+  const questions = [
+    ["完整实验怎么做", "workflow"], ["有哪些数据集", "datasets"], ["最近三个模型版本", "models"],
+    ["查看评估和混淆矩阵", "evaluations"], ["查询推理服务", "services"],
+  ];
+  for (const [question, tool] of questions) assert.equal(planQuestion(question).tool, tool);
+  assert.deepEqual(allowedExperimentSteps(["datasets.read", "training.read"]).map(x => x.path),
+    ["/datasets", "/runs", "/evaluation"]);
+  const summary = describeQuery({ tool:"datasets", rows: [{ id:"ds", version_id:"v", training_ready:true }], total:1 });
+  const row = summary.rows[0];
+  assert.deepEqual(experimentRowLinks(row, ["training.write"]).map(x => x.path), ["/datasets/ds"]);
+  assert.deepEqual(experimentRowLinks(row, ["training.write", "models.read", "datasets.read"]).map(x => x.path),
+    ["/datasets/ds", "/train/new?dataset_version=v"]);
+  assert.equal(experimentRowLinks({ id:"svc", kind:"service", status:"ready" }, [])[0].path, "/runs/svc");
+});
+
+test("助手从真实完成任务生成下游草稿，评估数据由操作者选择", async () => {
+  const { workflowDialog, saveWorkflow } = await import("../live/workflows.js");
+  const job = { kind:"train", status:"succeeded", mock:false, output_model_version_id:"m", dataset_version_id:"d", device_kind:"cpu" };
+  const models = [{ id:"m", status:"available", task_type:"text_classification", name:"模型", version:"v1" }];
+  const datasets = [{ id:"d", name:"训练集", number:1, task_type:"text_classification" }];
+  const options = { models, datasets };
+  const item = downstreamDraft("evaluate", job, options, ["training.write"]);
+  assert.equal(item.model_version_id, "m");
+  assert.equal(item.dataset_version_id, "");
+  assert.equal(downstreamDraft("evaluate", {...job, mock:true}, options, ["training.write"]), null);
+  assert.equal(downstreamDraft("service", job, options, ["training.write"]), null);
+  assert.equal(downstreamDraft("service", job, { models:[] }, ["services.write"]), null);
+  const modal = { kind:"job-new", workspaceId:"space", item };
+  const dialog = workflowDialog(modal, { data:{ options } });
+  assert.match(dialog.fields, /选择独立的评估数据版本/);
+  assert.match(dialog.fields, /name="submit_now"\s*\/>/);
+  const calls = [];
+  const form = new FormData(); form.set("model_version_id", "m"); form.set("dataset_version_id", "held-out");
+  const destination = await saveWorkflow({ async request(path, request) {
+    calls.push([path, request.method]); return { data:{ id:"new" } };
+  } }, modal, form, {});
+  assert.deepEqual(calls, [["/workspaces/space/jobs", "POST"]]);
+  assert.equal(destination.destination, "/runs/new");
 });

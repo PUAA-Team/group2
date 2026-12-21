@@ -1,13 +1,13 @@
 import { computed, onBeforeUnmount, reactive, ref } from "vue";
-import { api, ctx, navigate, triggerRender } from "@/stores/app";
+import { api, ctx, navigate, openModal, triggerRender } from "@/stores/app";
 import { errorMessage } from "@/api/client";
-import { sendAgentQuestion, applyConfig, describeQuery, planQuestion, proposeConfig, toolNames } from "@live/agent-tools.js";
+import { sendAgentQuestion, applyConfig, describeQuery, planQuestion, proposeConfig, toolNames, allowedExperimentSteps, downstreamDraft } from "@live/agent-tools.js";
 import { captureDraft } from "@live/training-wizard.js";
 
 type Turn = {
   question: string; text?: string; error?: string; answer?: string; rows?: any[]; trace?: any;
   requestId?: string; proposal?: ReturnType<typeof proposeConfig>; applied?: boolean;
-  link?: string; caption?: string;
+  link?: string; caption?: string; steps?: ReturnType<typeof allowedExperimentSteps>;
 };
 type Thread = { title: string; turns: Turn[]; input: string };
 type Personal = { id?: string; model?: string; endpoint?: string; revision: number };
@@ -28,7 +28,7 @@ export function useTrainingAgent() {
   const loadingModels = ref(false);
   const savingModel = ref(false);
   const personalError = ref("");
-  const modelReady = computed(() => !loadingModels.value && model.value !== "default");
+  const modelReady = computed(() => !loadingModels.value);
   const status = ref("");
   const settingsError = ref("");
   const busy = computed(() => Boolean(status.value));
@@ -38,7 +38,9 @@ export function useTrainingAgent() {
   const suggestions = computed(() => [
     ...(currentJob.value ? ["诊断当前任务"] : []),
     ...(ctx.path === "/train/new" ? ["给我一份短训练配置建议"] : []),
-    "分析最近 5 个失败任务", "我的训练为什么在排队？", "还有多少空闲 GPU？", "查看最近的训练",
+    "打开实验向导", ...(ctx.access.actions.includes("datasets.read") ? ["有哪些可用数据集？"] : []),
+    ...(ctx.access.actions.includes("models.read") ? ["有哪些模型版本？"] : []),
+    "分析最近 5 个失败任务", "还有多少空闲 GPU？",
   ]);
   let controller: AbortController | null = null;
   let optionsRequest: AbortController | null = null;
@@ -76,12 +78,12 @@ export function useTrainingAgent() {
       const own = allowPersonal.value && personal.value.id;
       if (own) connections.value.push({ id: own, name: "个人模型", model: personal.value.model!, endpoint: personal.value.endpoint! });
       if (usingDefault || (model.value && !connections.value.some(c => c.id === model.value)))
-        model.value = defaultId.value || own || "default";
+        model.value = defaultId.value || own || "";
       settingsError.value = "";
     } catch (err) {
       if (request.signal.aborted) return;
       connections.value = []; defaultId.value = ""; allowPersonal.value = false;
-      if (model.value) model.value = "default";
+      model.value = "";
       settingsError.value = errorMessage(err);
     } finally {
       if (!request.signal.aborted) loadingModels.value = false;
@@ -155,13 +157,18 @@ export function useTrainingAgent() {
   }
 
   async function runTool(turn: Turn, signal: AbortSignal, override?: string) {
-    const previous = thread.value.turns.slice(0, -1).reverse().find(row => row.rows?.[0]?.id)?.rows ?? [];
+    const previous = thread.value.turns.slice(0, -1).reverse().find(row => row.rows?.[0]?.kind === "train")?.rows ?? [];
     const local = planQuestion(turn.question, previous, currentJob.value);
     const tool = override || local.tool;
     if (tool === "none") return;
+    if (tool === "workflow") {
+      turn.steps = allowedExperimentSteps(ctx.access.actions);
+      turn.text = "按数据、模型、训练、评估和推理顺序完成实验。助手只打开页面或草稿，不会自动导入、提交训练或发布服务。";
+      return;
+    }
     if (tool === "configure") return configure(turn);
     if (tool === "blocked") { turn.text = "助手不能提交、重跑或停止任务。你可以先查看任务，再自行决定。"; return; }
-    if (tool === "unknownJob") { turn.text = "找不到对应任务，请先查最近的训练，再指定第几项。"; return; }
+    if (tool === "unknownJob" || tool === "detail" && !(local.job_id || currentJob.value)) { turn.text = "找不到对应任务，请先查最近的训练，再指定第几项。"; return; }
     if (tool === "annotation") {
       turn.text = "打开标注批次，选择智能标注，核对样本和预览。采纳后仍需复核。";
       turn.link = "/annotation"; turn.caption = "打开在线标注"; return;
@@ -172,12 +179,12 @@ export function useTrainingAgent() {
       turn.caption = currentJob.value ? "查看日志" : "查看训练任务"; return;
     }
     if (!Object.hasOwn(toolNames, tool)) {
-      turn.text = "我能查询你的训练和设备、分析失败或排队原因。打开训练向导后，可以试试“批量设为 4，学习率 0.001”。";
+      turn.text = "可以查询本空间的数据和模型、本人训练和评估、推理服务、训练设备，也可以打开实验向导或在训练向导生成参数建议。";
       return;
     }
     status.value = "正在查询工作空间";
     const { data } = await api.request(base + "/agent-tools", { method: "POST", signal,
-      body: { tool, limit: local.limit ?? 5, ...(tool === "detail" ? { job_id: local.job_id } : {}) } });
+      body: { tool, limit: local.limit ?? 5, ...(tool === "detail" ? { job_id: local.job_id || currentJob.value } : {}) } });
     if (signal.aborted) return;
     Object.assign(turn, describeQuery(data));
     if (tool === "resources") { turn.link = "/monitor"; turn.caption = "查看资源监控"; }
@@ -203,7 +210,10 @@ export function useTrainingAgent() {
     const turn = reactive<Turn>({ question });
     thread.value.turns.push(turn);
     await execute(turn, async signal => {
-      if (!model.value) return runTool(turn, signal);
+      const earlier = thread.value.turns.slice(0, -1).reverse().find(row => row.rows?.[0]?.kind === "train")?.rows;
+      // 结构化业务查询留在平台；只有无法在本地解答的文本才发给所选模型。
+      if (!model.value || planQuestion(question, earlier, currentJob.value).tool !== "help")
+        return runTool(turn, signal);
       const selected = connections.value.find(connection => connection.id === model.value);
       if (!selected) throw new Error("请重新选择模型。");
       status.value = "正在发送";
@@ -243,6 +253,22 @@ export function useTrainingAgent() {
     }
   }
 
+  const experimentDrafts = computed(() => {
+    const job = ctx.path.startsWith("/runs/") && !ctx.loading && ctx.workspace?.id === workspace ? ctx.data.item : null;
+    return (["evaluate", "service"] as const).flatMap(kind => {
+      const item = downstreamDraft(kind, job, ctx.data.options, ctx.access.actions);
+      return item ? [{ kind, item }] : [];
+    });
+  });
+
+  function openExperimentDraft(kind: string) {
+    if (busy.value || ctx.ui.modal) return false;
+    const option = experimentDrafts.value.find(row => row.kind === kind);
+    if (!option) return false;
+    openModal("job-new", option.item);
+    return true;
+  }
+
   function visit(path: string) {
     if (ctx.workspace?.id !== workspace || ctx.loading || busy.value) return;
     navigate(path);
@@ -251,5 +277,5 @@ export function useTrainingAgent() {
   onBeforeUnmount(() => { controller?.abort(); optionsRequest?.abort(); });
   return { threads, index, thread, model, connections, settingsError, busy, status, writable, canRepair, suggestions,
     defaultId, personal, allowPersonal, loadingModels, savingModel, personalError, modelReady, updatePersonal,
-    send, stop, visit, loadOptions, addThread, removeThread, apply, generate };
+    send, stop, visit, loadOptions, addThread, removeThread, apply, generate, experimentDrafts, openExperimentDraft };
 }

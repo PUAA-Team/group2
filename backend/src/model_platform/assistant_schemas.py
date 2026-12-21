@@ -35,7 +35,8 @@ class AIPolicyInput(Input):
 
 
 class AgentQuery(Input):
-    tool: Literal["recent", "active", "queued", "failed", "succeeded", "resources", "detail"]
+    tool: Literal["recent", "active", "queued", "failed", "succeeded", "resources", "detail",
+                  "datasets", "models", "evaluations", "services"]
     limit: StrictInt = Field(default=5, ge=1, le=10)
     job_id: str | None = Field(default=None, min_length=1, max_length=40)
 
@@ -48,7 +49,8 @@ class AgentQuery(Input):
 
 class AgentOutput(Input):
     answer: str = Field(min_length=1, max_length=2400)
-    tool: Literal["none", "recent", "active", "queued", "failed", "succeeded", "resources", "configure"]
+    tool: Literal["none", "recent", "active", "queued", "failed", "succeeded", "resources", "configure",
+                  "datasets", "models", "evaluations", "services", "workflow", "detail"]
 
 
 class AssistantPrepare(Input):

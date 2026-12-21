@@ -162,7 +162,9 @@ def build_messages(purpose, context, images, policy):
         "agent": '仅返回JSON：{"answer":"中文答复","tool":"none"}。回答平台使用问题。'
             '需要实时信息时只说明查询目的，不编造状态或结果。tool仅可选none、recent（最近训练）、'
             'active（进行中）、queued（排队）、failed（失败诊断）、succeeded（已完成）、'
-            'resources（资源）、configure（配置建议）。不输出其他字段，不要求用户提供凭据。',
+            'resources（资源）、configure（配置建议）、datasets（数据版本）、models（模型版本）、'
+            'evaluations（评估）、services（推理服务）、workflow（实验流程）、detail（当前选中任务）。'
+            '不要输出链接、任务 ID 或操作参数，不执行写入，不要求用户提供凭据。',
         "annotation": '返回JSON：{"samples":[{"index":0,"value":"L0","reason":"理由"}]}。分类value只使用label_choices的code；指令任务value填写建议输出。',
         "parameters": '返回JSON：{"suggestions":[{"field":"batch_size","value":8,"reason":"理由"}]}。仅支持epochs、batch_size、learning_rate、validation_ratio、seed、max_length、lora_rank。保守建议，遵守现有训练器。',
         "logs": '返回JSON：{"summary":"摘要","causes":[{"reason":"可能原因","evidence":[1],"steps":["排查建议"]}],"suggestions":[]}。'

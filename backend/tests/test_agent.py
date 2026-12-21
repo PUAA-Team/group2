@@ -122,3 +122,68 @@ def test_tool_separates_managed_mock_capacity_and_queue_types(app, admin, worksp
     assert jobs[real["id"]]["queue_reason"] == "等待可见且规格匹配的设备"
     assert jobs[fake["id"]]["mock"] is True and jobs[fake["id"]]["gpu_count"] == 8
     assert jobs[fake["id"]]["queue_reason"] == "等待模拟调度"
+
+
+def test_experiment_tools_only_list_current_workspace_and_allowlisted_metadata(app, admin, workspace):
+    base, payload = prepare(app, admin, workspace)
+    other = admin.post("/api/v1/workspaces", json={"name": "独立空间"}).json()["data"]["id"]
+    assert admin.post(f"/api/v1/workspaces/{other}/presets", json={"task_types": ["text_classification"]}).status_code == 200
+    route = base + "/agent-tools"
+    versions = {}
+    for tool in ("datasets", "models"):
+        current = admin.post(route, json={"tool": tool}).json()["data"]
+        foreign = admin.post(f"/api/v1/workspaces/{other}/agent-tools", json={"tool": tool}).json()["data"]
+        assert current["total"] == foreign["total"] == 1
+        row = current["rows"][0]
+        versions[tool] = row["version_id"]
+        assert current["rows"][0]["id"] != foreign["rows"][0]["id"]
+        assert row["training_ready"]
+        assert not {"source_ref", "storage_key", "sha256", "description"} & row.keys()
+    assert versions == {"datasets": payload["dataset_version_id"], "models": payload["model_version_id"]}
+
+    with app.state.sessions() as db:
+        from model_platform.models import DatasetVersion
+        db.get(DatasetVersion, versions["datasets"]).provenance = {"partition": "test"}
+        db.commit()
+    assert not admin.post(route, json={"tool": "datasets"}).json()["data"]["rows"][0]["training_ready"]
+
+    group_id = admin.get("/api/v1/auth/session").json()["data"]["user"]["group_id"]
+    user = create_user(admin, "assetreader", group_id=group_id)
+    assert admin.post(base + "/members", json={"user_id": user["id"], "role": "editor"}).is_success
+    with TestClient(app) as member:
+        login(member, "assetreader")
+        assert member.post(route, json={"tool": "datasets"}).status_code == 200
+        with app.state.sessions() as db:
+            db.get(User, user["id"]).deny_actions = ["datasets.read", "models.read", "services.read"]
+            db.commit()
+        for tool in ("datasets", "models", "services"):
+            assert member.post(route, json={"tool": tool}).status_code == 403
+
+
+def test_experiment_job_queries_only_report_own_jobs_with_safe_metrics(app, admin, workspace):
+    base, payload = prepare(app, admin, workspace)
+    own = submit(admin, base, payload)
+    second = submit(admin, base, {**payload, "name": "另一项"})
+    with app.state.sessions() as db:
+        evaluation = db.get(Job, own["id"])
+        evaluation.kind = "evaluate"
+        evaluation.status = "succeeded"
+        evaluation.result = {"accuracy": 0.75, "loss": 0.4, "private_samples": ["not-returned"]}
+        service = db.get(Job, second["id"])
+        service.kind = "service"
+        service.status = "ready"
+        db.commit()
+    route = base + "/agent-tools"
+    evaluations = admin.post(route, json={"tool": "evaluations"}).json()["data"]
+    assert evaluations["total"] == 1
+    assert evaluations["rows"][0]["metrics"] == {"accuracy": 0.75, "loss": 0.4}
+    assert "not-returned" not in json.dumps(evaluations)
+    assert admin.post(route, json={"tool": "services"}).json()["data"]["rows"][0]["status"] == "ready"
+    group_id = admin.get("/api/v1/auth/session").json()["data"]["user"]["group_id"]
+    user = create_user(admin, "ownreader", group_id=group_id)
+    assert admin.post(base + "/members", json={"user_id": user["id"], "role": "editor"}).is_success
+    with TestClient(app) as member:
+        login(member, "ownreader")
+        for tool in ("evaluations", "services"):
+            assert member.post(route, json={"tool": tool}).json()["data"]["total"] == 0
+    assert normalize("agent", json.dumps({"answer": "只读查看评估", "tool": "evaluations"}), {})["tool"] == "evaluations"
