@@ -1,4 +1,5 @@
 import { errorMessage } from "./api.js?v=stage22a-sample-scroll-2";
+import { authLandingPath } from "./agent-page.js?v=stage22a-sample-scroll-2";
 import { QUOTAS, icon, options } from "./components.js?v=stage22a-sample-scroll-2";
 import { addExamples, templateDownload } from "./examples.js?v=stage22a-sample-scroll-2";
 import { computeAction, saveCompute } from "./compute.js?v=stage22a-sample-scroll-2";
@@ -217,7 +218,7 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
           ctx.ui.workspaceId = result.data.id; persist();
         }
         // 通过邀请链接进入的用户登录/注册后直接回到空间页，继续弹出已填入邀请码的加入弹窗。
-        history.replaceState(null, "", ctx.pendingJoinCode ? "#/space" : "#/home"); await load(); return;
+        history.replaceState(null, "", "#" + authLandingPath(ctx.pendingJoinCode, location.hash.slice(1))); await load(); return;
       }
       const modal = ctx.ui.modal;
       if (!modal) return;

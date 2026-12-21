@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { agentPage, agentLoginPath, authLandingPath, assistantReturnPath, assistantView } from "../live/agent-page.js";
 import { applyConfig, describeQuery, planQuestion, proposeConfig, sendAgentQuestion, allowedExperimentSteps, experimentRowLinks, downstreamDraft } from "../live/agent-tools.js";
 
 test("默认与个人模型均一次发送，只提交当前问题并使用本次摘要", async () => {
@@ -134,4 +136,31 @@ test("助手从真实完成任务生成下游草稿，评估数据由操作者�
   } }, modal, form, {});
   assert.deepEqual(calls, [["/workspaces/space/jobs", "POST"]]);
   assert.equal(destination.destination, "/runs/new");
+});
+
+
+test("完整助手页深链经过固定登录回跳，邀请仍优先，外部地址不被接受", () => {
+  assert.equal(agentLoginPath(agentPage), "/login?next=training-assistant");
+  assert.equal(authLandingPath(null, "/login?next=training-assistant"), agentPage);
+  assert.equal(authLandingPath("invite", "/login?next=training-assistant"), "/space");
+  assert.equal(authLandingPath(null, "/login?next=https://example.org"), "/home");
+  assert.equal(assistantReturnPath("#/runs/one?tab=logs"), "/runs/one?tab=logs");
+  for (const path of [agentPage, "//example.org", "/\\example.org", "/login?next=training-assistant", "/join?code=x"])
+    assert.equal(assistantReturnPath(path), "/home");
+});
+
+test("完整页与浮窗共用同一工作空间实例，无权限或空间时不给助手", () => {
+  assert.equal(assistantView(agentPage, false, false, []), "login");
+  assert.equal(assistantView(agentPage, true, false, ["assistants.use"]), "no-workspace");
+  assert.equal(assistantView(agentPage, true, true, []), "forbidden");
+  assert.equal(assistantView(agentPage, true, true, ["assistants.use"]), "full");
+  assert.equal(assistantView("/runs", true, true, ["assistants.use"]), "panel");
+  const app = readFileSync(new URL("../web/src/App.vue", import.meta.url), "utf8");
+  assert.equal((app.match(/<TrainingAgent\s/g) || []).length, 1);
+  assert.match(app, /:key="\[ctx.session.user.id, ctx.workspace.id, .*ctx.access.actions/);
+  assert.match(app, /:full-page="ctx.path === agentPage"/);
+  const view = readFileSync(new URL("../web/src/components/TrainingAgent.vue", import.meta.url), "utf8");
+  assert.match(view, /完整页面/);
+  assert.match(view, /返回浮窗/);
+  assert.match(view, /training-agent--page/);
 });

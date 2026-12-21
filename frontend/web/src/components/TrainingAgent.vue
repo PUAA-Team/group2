@@ -4,11 +4,17 @@ import { ctx } from "@/stores/app";
 import { useTrainingAgent } from "@/stores/trainingAgent";
 import { experimentRowLinks } from "@live/agent-tools.js";
 import { DATASET_TASKS } from "@live/components.js";
+import { agentPage, assistantReturnPath } from "@live/agent-page.js";
+
+const props = defineProps<{ fullPage?: boolean; concealed?: boolean }>();
 
 const { threads, index, thread, model, connections, settingsError, busy, status, canRepair,
   defaultId, personal, allowPersonal, loadingModels, savingModel, personalError, modelReady, updatePersonal,
   suggestions, send, stop, visit, loadOptions, addThread, removeThread, apply, generate, experimentDrafts, openExperimentDraft } = useTrainingAgent();
-const open = ref(false);
+const open = ref(Boolean(props.fullPage));
+let optionsOpened = false;
+const previousPage = ref("/home");
+const visible = () => open.value || props.fullPage;
 const menu = ref(false);
 const configuring = ref(false);
 const removing = ref(false);
@@ -23,24 +29,38 @@ async function saveModel(event?: Event) {
 function manage(path: string) {
   settings(false);
   visit(path);
-  toggle();
+  if (!props.fullPage) toggle();
 }
 const feed = ref<HTMLElement>();
 const input = ref<HTMLTextAreaElement>();
 const launcher = ref<HTMLButtonElement>();
 const taskName = (kind: string) => (DATASET_TASKS as Record<string, string>)[kind] || kind;
 const clock = (time: string) => new Date(time).toLocaleString("zh-CN", { hour12: false });
+function expand() {
+  if (savingModel.value || ctx.loading) return;
+  previousPage.value = assistantReturnPath(location.hash);
+  visit(agentPage);
+}
+function returnPanel() {
+  if (savingModel.value || ctx.loading || busy.value) return;
+  open.value = true;
+  visit(previousPage.value);
+}
 function toggle() {
   if (savingModel.value) return;
+  if (props.fullPage) return returnPanel();
   open.value = !open.value;
   settings(false);
-  if (open.value) void loadOptions();
+  if (open.value) { optionsOpened = true; void loadOptions(); }
   nextTick(() => (open.value ? input.value : launcher.value)?.focus());
 }
 function go(path: string) {
   if (busy.value || ctx.loading) return;
   visit(path);
-  if (matchMedia("(max-width: 1179px)").matches) toggle();
+  if (matchMedia("(max-width: 1179px)").matches) {
+    open.value = false;
+    if (!props.fullPage) settings(false);
+  }
 }
 function draft(kind: string) {
   if (openExperimentDraft(kind)) toggle();
@@ -51,26 +71,35 @@ function enter(event: KeyboardEvent) {
     void send(thread.value.input);
   }
 }
-watch([open, index, status, () => thread.value.turns.length], () => {
+watch([() => props.fullPage, () => props.concealed], ([full, concealed]) => {
+  if (!full || concealed) return;
+  open.value = true;
+  if (!optionsOpened) { optionsOpened = true; void loadOptions(); }
+  nextTick(() => input.value?.focus());
+}, { immediate: true });
+watch([open, index, status, () => props.fullPage, () => thread.value.turns.length], () => {
   if (feed.value) feed.value.scrollTop = feed.value.scrollHeight;
 }, { flush: "post" });
 </script>
 
 <template>
-  <button v-if="!open" ref="launcher" class="agent-launch" aria-label="打开训练助手" @click="toggle">
+  <button v-if="!visible() && !concealed" ref="launcher" class="agent-launch" aria-label="打开训练助手" @click="toggle">
     <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
       <path d="M4 3.5h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H10L5 22v-3.5H4a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2Z"/>
       <path d="M6 11h3l2-4 2 8 2-4h3" stroke-linejoin="round"/>
     </svg>训练助手
   </button>
-  <aside v-else class="training-agent" aria-label="训练助手" @keydown.esc.stop="toggle">
+  <aside v-else-if="!concealed && visible()" class="training-agent" :class="{ 'training-agent--page': fullPage }"
+    aria-label="训练助手" @keydown.esc.stop="toggle">
     <header>
       <strong>训练助手</strong>
       <span class="space">{{ ctx.workspace?.name }}</span>
       <button class="quiet" :disabled="busy || loadingModels || savingModel" @click="settings(!configuring)" :aria-expanded="configuring">{{ configuring ? "返回对话" : "模型设置" }}</button>
       <button v-if="!configuring" class="quiet" :disabled="busy" @click="menu = !menu" :aria-expanded="menu">会话</button>
       <button v-if="!configuring" class="quiet" :disabled="busy || threads.length >= 20" @click="addThread(); menu = false" title="新建对话（最多 20 个）">＋ 新建</button>
-      <button class="close" aria-label="关闭训练助手" @click="toggle">×</button>
+      <button v-if="fullPage" class="quiet view-toggle" :disabled="busy || ctx.loading" @click="returnPanel">返回浮窗</button>
+      <button v-else class="quiet view-toggle" :disabled="ctx.loading || busy" @click="expand">完整页面 ↗</button>
+      <button v-if="!fullPage" class="close" aria-label="关闭训练助手" @click="toggle">×</button>
     </header>
     <div v-if="menu" class="threads">
       <select v-model="index" aria-label="切换对话" :disabled="busy">
@@ -220,13 +249,17 @@ watch([open, index, status, () => thread.value.turns.length], () => {
 .agent-launch,.training-agent { position:fixed; z-index:55; right:0; font-size:14px; }
 .agent-launch { right:22px; bottom:78px; background:var(--blue); color:white; box-shadow:0 4px 14px #173f362a; padding:12px 16px; border:0; border-radius:22px; display:flex; gap:8px; align-items:center; }
 .training-agent { top:50px; bottom:0; width:min(438px,100vw); display:flex; flex-direction:column; background:white; border-left:1px solid var(--line); box-shadow:-8px 6px 30px #1b334014; line-height:1.65; overflow-wrap:anywhere; }
+.training-agent--page { position:relative; top:auto; bottom:auto; right:auto; width:100%; z-index:auto;
+  min-height:440px; height:calc(100dvh - 121px); border:1px solid var(--line); border-radius:8px; box-shadow:none; }
+.training-agent--page .feed, .training-agent--page footer { width:min(100%, 840px); align-self:center; }
 .training-agent button { background:none; border:none; color:var(--blue); padding:5px 7px; border-radius:6px; flex-shrink:0; }
 .training-agent button:hover { background:var(--blue-light); }
 .training-agent button:disabled { opacity:.52; cursor:default; }
 .training-agent .action { color:#fff; background:var(--blue); padding:6px 13px; }
 .training-agent .action:hover,.agent-launch:hover { background:var(--blue-dark); }
 .training-agent header,.line,.shortcuts { display:flex; align-items:center; gap:8px; }
-.training-agent header { padding:13px 14px 13px 20px; border-bottom:1px solid var(--line); gap:4px; }
+.training-agent header { padding:13px 14px 13px 20px; border-bottom:1px solid var(--line); gap:4px; flex-wrap:wrap; }
+.view-toggle { white-space:nowrap; }
 .training-agent header strong { font-size:16px; flex-shrink:0; }
 .training-agent .close { font-size:23px; line-height:1; color:var(--muted); }
 .space { flex:1; text-overflow:ellipsis; white-space:nowrap; overflow:hidden; margin-left:6px; color:var(--muted); }
