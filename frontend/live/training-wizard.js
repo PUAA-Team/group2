@@ -15,13 +15,16 @@ function draftKey(ctx) {
   return "new";
 }
 
+const permittedTasks = choices => choices?.allowed_training_types ?? Object.keys(TASKS);
+const permittedModels = choices => (choices?.models || []).filter(item => permittedTasks(choices).includes(item.task_type));
+
 export function initialDraft(ctx, source) {
-  const models = ctx.data.options?.models || [];
+  const models = permittedModels(ctx.data.options);
   const dataset = ctx.data.options?.datasets?.find(item => item.id === ctx.params?.get("dataset_version"));
   const selected = source?.model_version_id || ctx.params?.get("model_version");
   const model = models.find(item => item.id === selected) ||
     (dataset ? models.find(item => item.task_type === dataset.task_type) : models[0]);
-  const task = model?.task_type || dataset?.task_type || "text_classification";
+  const task = model?.task_type || (permittedTasks(ctx.data.options).includes(dataset?.task_type) ? dataset.task_type : permittedTasks(ctx.data.options)[0]) || "text_classification";
   const key = draftKey(ctx);
   const batch = source && key === "repair:" + source.id ? repairBatch(ctx, source) : null;
   return { workspaceId: ctx.workspace.id, key, step: 0,
@@ -62,7 +65,7 @@ export function captureDraft(draft, form) {
 
 export function updateTask(draft, choices, task, selected) {
   draft.templateId = '';
-  const model = choices.models.find(item => item.id === selected && item.task_type === task) || choices.models.find(item => item.task_type === task);
+  const model = permittedModels(choices).find(item => item.id === selected && item.task_type === task) || permittedModels(choices).find(item => item.task_type === task);
   const changed = task !== draft.values.task_type;
   Object.assign(draft.values, { task_type: task, model_version_id: model?.id || "", dataset_version_id: changed ? "" : draft.values.dataset_version_id });
   if (changed) Object.assign(draft.values, defaults(task), { device_kind: draft.values.mock || task === "llm_sft" ? "cuda" : "cpu", node_id: "", device_id: "" });
@@ -76,14 +79,21 @@ export function renderWizard(ctx) {
   if (!ctx.workspace) return pageHeader("新建训练") + workspaceRequired(ctx);
   if (!can(ctx, "training.write")) return pageHeader("无权创建训练");
   const draft = ensureDraft(ctx), v = draft.values, choices = ctx.data.options || { models: [], datasets: [] };
+  const allowed = permittedTasks(choices);
+  if (!allowed.length) return pageHeader("新建训练") + '<div class="notice">当前用户没有获准的训练类型，请联系管理员。</div>';
+  const sourceModel = choices.models.find(item => item.id === ctx.data.sourceJob?.model_version_id ||
+    item.id === ctx.params?.get("model_version"));
+  if (sourceModel && !allowed.includes(sourceModel.task_type)) {
+    return pageHeader("新建训练") + '<div class="notice">当前授权不允许启动来源配置的训练类型。</div>';
+  }
   if (draft.key.startsWith("repair:") && (!draft.repair || repairBatch(ctx, ctx.data.sourceJob) !== draft.repair.batch)) {
     return pageHeader("新建训练") + '<div class="notice">无法应用诊断建议，请核对原任务、版本可用性及权限。</div>';
   }
   const model = choices.models.find(item => item.id === v.model_version_id);
   const compatible = choices.datasets.filter(item => item.task_type === v.task_type && !["validation", "test"].includes(item.provenance?.partition));
   let fields;
-  if (draft.step === 0) fields = input("训练任务名称", "name", v.name, 'required maxlength="100"') + `<div class="live-field-grid">${select("任务类型", "task_type", options(Object.entries(TASKS), v.task_type), "required data-wizard-task")}${select("训练项目", "project_id", options([["", "未分组"], ...(ctx.data.projects || []).map(item => [item.id, item.name])], v.project_id))}</div>` +
-    select("模型版本", "model_version_id", options(choices.models.filter(item => item.task_type === v.task_type).map(item => [item.id, `${item.name} / ${item.version}`]), v.model_version_id), "required data-wizard-model") + (model ? `<div class="console-selection">${tag(TASKS[v.task_type])}${tag(model.trainer_id === "qwen-lora-v1" ? "LoRA" : model.source_ref?.startsWith("artifact://") ? "继续训练" : "基础训练")}${tag(model.version)}</div>` : '<div class="notice">请先登记兼容的模型版本。</div>');
+  if (draft.step === 0) fields = input("训练任务名称", "name", v.name, 'required maxlength="100"') + `<div class="live-field-grid">${select("任务类型", "task_type", options(Object.entries(TASKS).filter(([key]) => allowed.includes(key)), v.task_type), "required data-wizard-task")}${select("训练项目", "project_id", options([["", "未分组"], ...(ctx.data.projects || []).map(item => [item.id, item.name])], v.project_id))}</div>` +
+    select("模型版本", "model_version_id", options(permittedModels(choices).filter(item => item.task_type === v.task_type).map(item => [item.id, `${item.name} / ${item.version}`]), v.model_version_id), "required data-wizard-model") + (model ? `<div class="console-selection">${tag(TASKS[v.task_type])}${tag(model.trainer_id === "qwen-lora-v1" ? "LoRA" : model.source_ref?.startsWith("artifact://") ? "继续训练" : "基础训练")}${tag(model.version)}</div>` : '<div class="notice">请先登记兼容的模型版本。</div>');
   if (draft.step === 1) fields = select("数据集版本", "dataset_version_id", options([["", "请选择数据版本"], ...compatible.map(item => [item.id, `${item.name} / v${item.number} / ${item.sample_count} 条`])], v.dataset_version_id), "required data-wizard-dataset") +
     `<div class="heading-actions">${btn("样本预览", "wizard-preview", "", "secondary", !v.dataset_version_id)}<a class="btn btn-secondary" href="#/datasets/new">导入数据集</a></div>` + (draft.preview ? `<pre class="template-preview">${e(JSON.stringify(draft.preview.samples, null, 2))}</pre>` : "") + (!compatible.length ? '<div class="notice">当前任务尚无可训练的数据版本。</div>' : "");
   if (draft.step === 2) {

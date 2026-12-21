@@ -9,7 +9,7 @@ from ..errors import Problem, response
 from ..job_models import Execution, ExecutionEvent, Job, Project
 from ..job_schemas import JobInput, JobPriorityInput, ProjectInput
 from ..models import Dataset, DatasetVersion, ModelAsset, ModelVersion, User
-from ..permissions import workspace_access
+from ..permissions import allowed_training_types, require_training_type, workspace_access
 from ..schemas import Input, TaskType
 from pydantic import Field
 from ..services.common import audit, commit, find_asset, page_data, revision_update, search_query, serialize
@@ -45,7 +45,7 @@ def job_options(workspace_id: str, request: Request, actor: Actor, db: Db):
             item["inference_suggestion"] = inference_suggestion(db, request.app.state.settings, workspace_id, version)
         models.append(item)
     datasets = [{**serialize(version), "name": dataset.name, "task_type": dataset.task_type} for version, dataset in db.execute(select(DatasetVersion, Dataset).join(Dataset).where(Dataset.workspace_id == workspace_id, Dataset.archived.is_(False), DatasetVersion.status == "available").order_by(DatasetVersion.created_at.desc()).limit(500))]
-    return response(request, {"models": models, "datasets": datasets})
+    return response(request, {"models": models, "datasets": datasets, "allowed_training_types": allowed_training_types(db, actor)})
 
 
 @router.get("/projects")
@@ -101,8 +101,13 @@ def edit_job(workspace_id: str, job_id: str, payload: JobInput, request: Request
     workspace_access(db, actor, workspace_id, action_for(payload.kind, True))
     if job.status != "draft":
         raise Problem(409, "INVALID_STATE", "只有草稿可以修改")
-    inputs(db, workspace_id, payload)
-    requested_device(db, workspace_id, payload, actor, db.get(User, job.created_by), lock=True)
+    model, _, _, _ = inputs(db, workspace_id, payload)
+    owner = db.get(User, job.created_by)
+    if payload.kind == "train":
+        require_training_type(db, actor, model.task_type)
+        if owner is not actor:
+            require_training_type(db, owner, model.task_type)
+    requested_device(db, workspace_id, payload, actor, owner, lock=True)
     revision_update(db, job, payload.model_dump(mode="json"), expected)
     audit(db, actor, "jobs.update", job.id, workspace_id); commit(db)
     return response(request, job_view(db, job))

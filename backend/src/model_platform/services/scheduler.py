@@ -9,12 +9,12 @@ from ..errors import Problem
 from ..governance_models import DevicePolicy
 from ..job_models import Execution, Job, Project, ServiceCall
 from ..models import User
-from ..permissions import workspace_access
+from ..permissions import require_training_type, workspace_access
 from .call_lifecycle import finish_call
 from .common import audit, commit
 from .compute import lock_node
 from .jobs import ACTIVE, action_for, personal_capacity_available
-from .budgets import allocation_allowed, workspace_allocation_allowed
+from .budgets import allocation_allowed, lock_group, workspace_allocation_allowed
 from .resource_policies import device_allowed, device_fits, node_accepts_tasks, purpose_matches, runtime_fits
 from .asset_lifecycle import ensure_active, lock_active
 
@@ -146,6 +146,10 @@ def try_preempt(db, node, settings):
         if (not personal_capacity_available(db, actor, candidate.device_kind, candidate.workspace_id)
                 or not allocation_allowed(db, actor, candidate.device_kind)
                 or not workspace_allocation_allowed(db, candidate.workspace_id, candidate.device_kind)):
+            continue
+        try:
+            require_training_type(db, actor, (candidate.snapshot or {}).get("task_type"))
+        except Problem:
             continue
         possible = []
         for job, device, rule in victims:
@@ -294,7 +298,11 @@ def claim(db, node, settings, known):
                 # 先锁定并刷新组，再核验继承权限/额度，避免沿用调整前的配置。
                 if not allocation_allowed(db, actor, job.device_kind):
                     continue
+            if job.mock:
+                lock_group(db, actor.group_id)
             workspace_access(db, actor, job.workspace_id, action_for(job.kind, True))
+            if job.kind == "train":
+                require_training_type(db, actor, (job.snapshot or {}).get("task_type"))
             if job.project_id:
                 project = db.get(Project, job.project_id)
                 if not project or project.workspace_id != job.workspace_id:

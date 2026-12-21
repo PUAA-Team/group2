@@ -27,6 +27,16 @@ def downgrade():
         "SELECT 1 FROM jobs WHERE device_id IS NOT NULL AND status IN ('draft', 'queued') LIMIT 1"
     )).first():
         raise RuntimeError("请先处理指定显卡的草稿与排队任务，再回退架构")
+    # The old application ignores type rules, so retaining the newer database
+    # while rolling back must not silently broaden users' training permissions.
+    type_rules = {f"training.type.{name}.write" for name in
+                  ("text_classification", "image_classification", "llm_sft")}
+    for table_name in ("users", "user_groups"):
+        table = sa.table(table_name, sa.column("allow_actions", sa.JSON), sa.column("deny_actions", sa.JSON))
+        for allow, deny in op.get_bind().execute(sa.select(table.c.allow_actions, table.c.deny_actions)):
+            scope = type_rules.intersection(allow or [])
+            if type_rules.intersection(deny or []) or (scope and scope != type_rules):
+                raise RuntimeError("旧版本不能执行训练类型授权，请按预部署快照方案恢复，不可静默扩大权限")
     op.drop_index("ix_jobs_device_id", table_name="jobs")
     if op.get_bind().dialect.name != "sqlite":
         op.drop_constraint("fk_jobs_device_id", "jobs", type_="foreignkey")

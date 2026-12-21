@@ -11,7 +11,7 @@ from ..errors import Problem
 from ..job_models import Execution, Job, JobSubmission, Project
 from ..job_schemas import JobInput
 from ..models import Dataset, DatasetVersion, ModelAsset, ModelVersion, User
-from ..permissions import effective_policy, workspace_access, workspace_effective_quota
+from ..permissions import effective_policy, require_training_type, workspace_access, workspace_effective_quota
 from .common import audit, commit, find_asset, revision_update, serialize
 from .compute import lock_node
 from .dataset_files import parse_samples
@@ -105,7 +105,9 @@ def requested_device(db, workspace_id, payload, *actors, lock=False):
 
 def create_job(db, actor, workspace_id, payload):
     workspace_access(db, actor, workspace_id, action_for(payload.kind, True))
-    inputs(db, workspace_id, payload)
+    model, _, _, _ = inputs(db, workspace_id, payload)
+    if payload.kind == "train":
+        require_training_type(db, actor, model.task_type)
     requested_device(db, workspace_id, payload, actor, lock=True)
     values = payload.model_dump(mode="json")
     job = Job(id=new_id("job"), workspace_id=workspace_id, created_by=actor.id, **values)
@@ -133,7 +135,12 @@ def submit_job(db, settings, actor, job, expected):
         raise Problem(409, "INVALID_STATE", "只有草稿可以提交")
     payload = JobInput(**{key: getattr(job, key) for key in JobInput.model_fields})
     model, version, data, dataset = inputs(db, job.workspace_id, payload)
-    requested_device(db, job.workspace_id, payload, actor, db.get(User, job.created_by), lock=True)
+    owner = db.get(User, job.created_by)
+    if job.kind == "train":
+        require_training_type(db, actor, model.task_type)
+        if owner is not actor:
+            require_training_type(db, owner, model.task_type)
+    requested_device(db, job.workspace_id, payload, actor, owner, lock=True)
     if job.node_id and not job.device_id:
         target = find_asset(db, ComputeNode, job.workspace_id, job.node_id)
         lock_node(db, target)
@@ -259,7 +266,11 @@ def queue_reason(db, job, settings):
         return "waiting", "等待可用资源或执行额度"
     try:
         workspace_access(db, owner, job.workspace_id, action_for(job.kind, True))
-    except Problem:
+        if job.kind == "train":
+            require_training_type(db, owner, (job.snapshot or {}).get("task_type"))
+    except Problem as error:
+        if error.code == "TRAINING_TYPE_FORBIDDEN":
+            return "training_type_forbidden", "等待恢复此训练类型的授权，或取消排队"
         return "waiting", "等待可用资源或执行额度"
     configured = [(node, device, purpose) for node, device, purpose in job_devices(db, job, owner)
                   if bool((node.inventory or {}).get("is_mock")) == job.mock]
