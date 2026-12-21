@@ -164,3 +164,15 @@ test("完整页与浮窗共用同一工作空间实例，无权限或空间时�
   assert.match(view, /返回浮窗/);
   assert.match(view, /training-agent--page/);
 });
+
+test("助手用固定意图准备业务入口，不将角色写操作或删除交给模型", () => {
+  const routes = {
+    "查看本空间成员": "members", "查看用户状态": "users", "我有哪些权限？": "permissions",
+    "打开工作空间": "workspace", "打开权限管理": "manage_members", "空间管理": "manage_workspace",
+    "打开 Hugging Face 导入": "hf_import", "打开 HF 页面": "hf_import",
+    "打开本地导入": "local_import", "打开数据处理": "data_process", "预览提交": "reviewSubmission",
+  };
+  for (const [text, tool] of Object.entries(routes)) assert.equal(planQuestion(text).tool, tool);
+  for (const text of ["删除一个用户", "执行命令", "直接提交", "创建用户", "授予角色"])
+    assert.equal(planQuestion(text).tool, "blocked");
+});

@@ -34,9 +34,14 @@ class AIPolicyInput(Input):
         return self
 
 
+AgentTool = Literal["recent", "active", "queued", "failed", "succeeded", "resources", "detail",
+                    "datasets", "models", "evaluations", "services", "workspace", "members",
+                    "users", "permissions", "local_import", "hf_import", "data_process",
+                    "manage_members", "manage_users", "manage_workspace"]
+
+
 class AgentQuery(Input):
-    tool: Literal["recent", "active", "queued", "failed", "succeeded", "resources", "detail",
-                  "datasets", "models", "evaluations", "services"]
+    tool: AgentTool
     limit: StrictInt = Field(default=5, ge=1, le=10)
     job_id: str | None = Field(default=None, min_length=1, max_length=40)
 
@@ -45,6 +50,19 @@ class AgentQuery(Input):
         if (self.tool == "detail") != bool(self.job_id):
             raise ValueError("仅单条诊断需要指定任务")
         return self
+
+
+class AgentGrant(AgentQuery):
+    mode: Literal["once", "always"]
+
+
+class AgentSubmit(Input):
+    job_id: str = Field(min_length=1, max_length=40)
+
+
+class AgentSubmissionApproval(Input):
+    grant_id: str = Field(min_length=1, max_length=40)
+    nonce: str = Field(min_length=1, max_length=40)
 
 
 class AgentOutput(Input):

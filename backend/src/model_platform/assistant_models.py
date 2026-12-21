@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String
+from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .database import Base
@@ -42,3 +42,20 @@ class AssistantAdoption(Timestamp, Base):
     actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
     payload_digest: Mapped[str] = mapped_column(String(64))
     target: Mapped[dict] = mapped_column(JSON)
+
+
+class AgentAuthorization(Base):
+    __tablename__ = "agent_authorizations"
+    __table_args__ = (UniqueConstraint("workspace_id", "actor_id", "operation", "target",
+                                       name="uq_agent_authorization_scope"),)
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    operation: Mapped[str] = mapped_column(String(32))
+    target: Mapped[str] = mapped_column(String(40))
+    mode: Mapped[str] = mapped_column(String(10))
+    state: Mapped[str] = mapped_column(String(10))
+    nonce: Mapped[str] = mapped_column(String(40))
+    limit: Mapped[int] = mapped_column(Integer)
+    target_revision: Mapped[int | None] = mapped_column(Integer)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { ctx } from "@/stores/app";
 import { useTrainingAgent } from "@/stores/trainingAgent";
-import { experimentRowLinks } from "@live/agent-tools.js";
+import { experimentRowLinks, toolNames } from "@live/agent-tools.js";
 import { DATASET_TASKS } from "@live/components.js";
 import { agentPage, assistantReturnPath } from "@live/agent-page.js";
 
@@ -10,18 +10,37 @@ const props = defineProps<{ fullPage?: boolean; concealed?: boolean }>();
 
 const { threads, index, thread, model, connections, settingsError, busy, status, canRepair,
   defaultId, personal, allowPersonal, loadingModels, savingModel, personalError, modelReady, updatePersonal,
-  suggestions, send, stop, visit, loadOptions, addThread, removeThread, apply, generate, experimentDrafts, openExperimentDraft } = useTrainingAgent();
+  suggestions, send, stop, visit, loadOptions, addThread, removeThread, apply, generate, experimentDrafts, openExperimentDraft,
+  approveQuery, approveModel, permissions, permissionBusy, permissionError, loadPermissions, manageGrant,
+  currentDraftJob, review, reviewBusy, reviewError, previewSubmit, finishReview, submissionResult } = useTrainingAgent();
+const activeTools = toolNames as Record<string, string>;
+const jobNames = {train: "训练", evaluate: "评估", service: "推理服务"} as Record<string, string>;
+const collapseKind = ref<"model" | "permissions" | "">("");
+const manualTool = ref("");
+const confirmManual = ref(false);
 const open = ref(Boolean(props.fullPage));
 let optionsOpened = false;
 const previousPage = ref("/home");
 const visible = () => open.value || props.fullPage;
 const menu = ref(false);
-const configuring = ref(false);
+const configuring = computed(() => collapseKind.value === "model");
 const removing = ref(false);
 function settings(show: boolean) {
-  configuring.value = show;
+  collapseKind.value = show ? "model" : "";
   menu.value = removing.value = false;
   personalError.value = "";
+}
+function showPermissions() {
+  collapseKind.value = collapseKind.value === "permissions" ? "" : "permissions";
+  menu.value = false;
+  manualTool.value = "";
+  confirmManual.value = false;
+  if (collapseKind.value === "permissions") void loadPermissions();
+}
+async function confirmManualGrant() {
+  const option = permissions.value.operations.find(item => item.tool === manualTool.value);
+  if (option && confirmManual.value) await manageGrant(option);
+  confirmManual.value = false;
 }
 async function saveModel(event?: Event) {
   if (await updatePersonal(event?.currentTarget as HTMLFormElement | undefined)) settings(false);
@@ -32,6 +51,13 @@ function manage(path: string) {
   if (!props.fullPage) toggle();
 }
 const feed = ref<HTMLElement>();
+const reviewPanel = ref<HTMLElement>();
+watch(review, async (pending) => {
+  if (!pending) return;
+  await nextTick();
+  reviewPanel.value?.focus();
+  reviewPanel.value?.scrollIntoView({ block: 'nearest' });
+}, { flush: 'post' });
 const input = ref<HTMLTextAreaElement>();
 const launcher = ref<HTMLButtonElement>();
 const taskName = (kind: string) => (DATASET_TASKS as Record<string, string>)[kind] || kind;
@@ -95,8 +121,9 @@ watch([open, index, status, () => props.fullPage, () => thread.value.turns.lengt
       <strong>训练助手</strong>
       <span class="space">{{ ctx.workspace?.name }}</span>
       <button class="quiet" :disabled="busy || loadingModels || savingModel" @click="settings(!configuring)" :aria-expanded="configuring">{{ configuring ? "返回对话" : "模型设置" }}</button>
-      <button v-if="!configuring" class="quiet" :disabled="busy" @click="menu = !menu" :aria-expanded="menu">会话</button>
-      <button v-if="!configuring" class="quiet" :disabled="busy || threads.length >= 20" @click="addThread(); menu = false" title="新建对话（最多 20 个）">＋ 新建</button>
+      <button class="quiet" :disabled="busy || savingModel || reviewBusy" @click="showPermissions" :aria-expanded="collapseKind === 'permissions'">{{ collapseKind === 'permissions' ? "返回对话" : "授权管理" }}</button>
+      <button v-if="!collapseKind" class="quiet" :disabled="busy" @click="menu = !menu" :aria-expanded="menu">会话</button>
+      <button v-if="!collapseKind" class="quiet" :disabled="busy || threads.length >= 20" @click="addThread(); menu = false" title="新建对话（最多 20 个）">＋ 新建</button>
       <button v-if="fullPage" class="quiet view-toggle" :disabled="busy || ctx.loading" @click="returnPanel">返回浮窗</button>
       <button v-else class="quiet view-toggle" :disabled="ctx.loading || busy" @click="expand">完整页面 ↗</button>
       <button v-if="!fullPage" class="close" aria-label="关闭训练助手" @click="toggle">×</button>
@@ -111,7 +138,31 @@ watch([open, index, status, () => props.fullPage, () => thread.value.turns.lengt
       </div>
       <span>仅保留在当前页面，刷新后清空。模型请求记录单独保存。</span>
     </div>
-    <section v-if="configuring" class="feed settings">
+    <section v-if="collapseKind === 'permissions'" class="feed settings">
+      <h2>助手授权 · {{ ctx.workspace?.name }}</h2>
+      <p>仅适用于你在本空间的助手。你的业务权限失效时，助手也会被拒绝。</p>
+      <p v-if="permissionBusy" role="status">正在读取授权…</p>
+      <p v-if="permissionError" role="alert" class="danger">{{ permissionError }}</p>
+      <div v-for="grant in permissions.grants" :key="grant.id" class="consent-line">
+        <div><b>{{ activeTools[grant.tool] || "任务提交" }}</b>
+          <p>{{ grant.target || "当前工作空间" }} · {{ grant.expires_at ? "到期 " + clock(grant.expires_at) : "永久（可随时撤销）" }}</p></div>
+        <button class="quiet danger" :disabled="permissionBusy" @click="manageGrant(undefined, grant.id)">撤销</button>
+      </div>
+      <p v-if="!permissionBusy && !permissions.grants.length">目前没有生效的授权。</p>
+      <hr>
+      <label for="assistant-grant-tool">手动授权</label>
+      <select id="assistant-grant-tool" v-model="manualTool" class="select" :disabled="permissionBusy" @change="confirmManual = false">
+        <option value="">请选择一个操作</option>
+        <option v-for="operation in permissions.operations" :key="operation.tool" :value="operation.tool">{{ operation.label }}</option>
+      </select>
+      <p v-if="confirmManual">永久允许这一项，范围仅限本空间和当前账号。只读项目每次最多 10 条，任务提交仍要单独确认。</p>
+      <div class="line">
+        <button v-if="confirmManual" class="action" :disabled="permissionBusy" @click="confirmManualGrant">确认永久允许</button>
+        <button v-else class="action" :disabled="!manualTool || permissionBusy" @click="confirmManual = true">继续授权</button>
+        <button v-if="confirmManual" class="quiet" @click="confirmManual = false">取消</button>
+      </div>
+    </section>
+    <section v-else-if="configuring" class="feed settings">
       <h2>空间默认模型</h2>
       <p v-if="defaultId">{{ connections.find(c => c.id === defaultId)?.name }} · {{ connections.find(c => c.id === defaultId)?.model }}</p>
       <p v-else>尚未配置。请管理员添加文本连接，并在空间授权中选择默认模型。</p>
@@ -148,6 +199,23 @@ watch([open, index, status, () => props.fullPage, () => thread.value.turns.lengt
       <p v-if="personalError" class="danger" role="alert">{{ personalError }}</p>
     </section>
     <div v-else ref="feed" class="feed" aria-live="polite">
+      <button v-if="currentDraftJob" class="action" :disabled="reviewBusy || busy" @click="previewSubmit(currentDraftJob)">预览提交当前草稿</button>
+      <section v-if="review" ref="reviewPanel" class="result consent-card" aria-label="任务提交预览" tabindex="-1">
+        <strong>确认提交{{ jobNames[review.kind] }} · {{ review.name }}</strong>
+        <p>草稿修订 {{ review.revision }} · {{ review.mock ? "模拟训练" : "真实任务" }} · {{ review.device_kind === "cuda" ? review.gpu_count + " 张 GPU" : "CPU" }}</p>
+        <p>模型：{{ review.model }}<template v-if="review.dataset"> · 数据：{{ review.dataset }}</template></p>
+        <p v-if="review.device_id">指定设备：{{ review.device_id }}</p>
+        <p v-if="review.kind === 'train'">轮数 {{ review.config.epochs }} · Batch size {{ review.config.batch_size }} · 学习率 {{ review.config.learning_rate }}</p>
+        <p>只同意这一次；提交到正常调度队列，可能消耗计算资源。</p>
+        <div class="experiment-actions">
+          <button class="action" :disabled="reviewBusy || busy" @click="finishReview(true)">确认提交一次</button>
+          <button class="quiet" :disabled="reviewBusy || busy" @click="finishReview(false)">取消并撤销</button>
+        </div>
+      </section>
+      <p v-if="reviewError" class="danger" role="alert">{{ reviewError }}</p>
+      <p v-if="submissionResult" role="status">已提交：{{ jobNames[submissionResult.kind] }}
+        <button class="quiet" @click="go('/runs/' + encodeURIComponent(submissionResult.id))">查看状态 ↗</button>
+      </p>
       <div v-if="experimentDrafts.length" class="experiment-actions" aria-label="从当前训练产物继续">
         <button v-for="option in experimentDrafts" :key="option.kind" type="button" class="quiet" :disabled="busy" @click="draft(option.kind)">
           {{ option.kind === "evaluate" ? "预填评估草稿" : "预填服务草稿" }}
@@ -179,6 +247,28 @@ watch([open, index, status, () => props.fullPage, () => thread.value.turns.lengt
           {{ turn.trace.scope }}<br/>{{ clock(turn.trace.time) }}
         </details>
         <p v-if="turn.text" class="answer">{{ turn.text }}</p>
+        <section v-if="turn.consent" class="result consent-card" aria-label="助手权限请求">
+          <b>需要你的同意：{{ turn.consent.operation.label }}</b>
+          <p>范围：{{ ctx.workspace?.name }}<template v-if="turn.consent.query.job_id"> · 任务 {{ turn.consent.query.job_id }}</template>。
+            <template v-if="turn.consent.operation.risk === 'navigate'">只打开平台表单，不执行变更。</template>
+            <template v-else>本次至多读取 {{ turn.consent.query.limit }} 条，不发给模型。</template></p>
+          <div class="experiment-actions">
+            <button class="action" :disabled="busy" @click="approveQuery(turn, 'once')">仅同意这一次</button>
+            <button class="quiet" :disabled="busy" @click="approveQuery(turn, 'always')">在本空间永久允许（最多 10 条）</button>
+            <button class="quiet" :disabled="busy" @click="turn.consent = undefined; turn.text = '未授权，未执行。';">不同意</button>
+          </div>
+        </section>
+        <section v-if="turn.modelOffer" class="result consent-card" aria-label="模型外发确认">
+          <b>发给 {{ turn.modelOffer.name }} · {{ turn.modelOffer.model }}？</b>
+          <p>只发送本条脱敏后的提问，不发送平台查询结果。此调用可能计费。</p>
+          <div class="experiment-actions">
+            <button class="action" :disabled="busy" @click="approveModel(turn)">确认发送这一次</button>
+            <button class="quiet" :disabled="busy" @click="turn.modelOffer = undefined; turn.text = '没有发送给模型。';">不发送</button>
+          </div>
+        </section>
+        <dl v-if="turn.localRows?.length" class="result local-results">
+          <template v-for="(row, i) in turn.localRows" :key="i"><dt>{{ row.label }}</dt><dd>{{ row.value }}</dd></template>
+        </dl>
         <section class="result" v-for="(row, n) in turn.rows" :key="n">
           <div class="line">
             <strong>{{ n + 1 }}. {{ row.name }}</strong>
@@ -203,6 +293,8 @@ watch([open, index, status, () => props.fullPage, () => thread.value.turns.lengt
           <p v-else>{{ row.mock ? "模拟 GPU" : "真实 GPU" }} 空闲 {{ row.idle_gpu }} / {{ row.gpu }} 张<span v-if="!row.mock"> · CPU {{ row.cpu }} 个</span></p>
           <div v-if="row.id" class="experiment-actions">
             <button v-for="link in experimentRowLinks(row, ctx.access.actions)" :key="link.path + link.label" class="quiet" @click="go(link.path)">{{ link.label }}</button>
+            <button v-if="row.status === 'draft' && ctx.access.actions.includes(row.kind === 'service' ? 'services.write' : 'training.write')"
+              class="quiet" :disabled="busy || reviewBusy" @click="previewSubmit(row.id)">预览提交此草稿</button>
             <button v-if="row.diagnosis?.batch && canRepair" class="action" @click="go('/train/new?copy=' + encodeURIComponent(row.id) + '&repair=oom')">预览配置副本</button>
           </div>
         </section>
@@ -223,7 +315,7 @@ watch([open, index, status, () => props.fullPage, () => thread.value.turns.lengt
       </article>
       <div v-if="busy" class="line" role="status">{{ status }}… <button v-if="status !== '正在取消'" class="quiet" @click="stop()">停止</button></div>
     </div>
-    <footer v-if="!configuring">
+    <footer v-if="!collapseKind">
       <div v-if="thread.turns.length && modelReady && !busy" class="shortcuts">
         <button v-for="q in suggestions.slice(0, 2)" :key="q" @click="send(q)">{{ q }}</button>
       </div>
@@ -239,7 +331,7 @@ watch([open, index, status, () => props.fullPage, () => thread.value.turns.lengt
           <button class="action" :disabled="!modelReady || busy || !thread.input.trim() || ctx.loading" @click="send(thread.input)">发送</button>
         </div>
       </div>
-      <div v-if="model && modelReady" class="hint">本地工具不外发；其他问题发送至所选模型，可能计费。</div>
+      <div v-if="model && modelReady" class="hint">本地工具不外发；使用外部模型前会单独询问。</div>
       <div v-if="settingsError" class="danger">{{ settingsError }}</div>
     </footer>
   </aside>
@@ -290,6 +382,10 @@ summary { cursor:pointer; color:var(--blue); }
 .result { padding:14px; border:1px solid var(--line); border-radius:8px; margin:10px 0; }
 .result p { margin:6px 0; }
 .meta { margin:3px 0 9px; }
+.consent-card { border-color:var(--blue); background:var(--bg); }
+.consent-line { display:flex; align-items:center; justify-content:space-between; padding:8px 0; border-bottom:1px solid var(--line); }
+.local-results { display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:5px 10px; }
+.local-results dd { margin:0; }
 .delta { color:var(--blue-dark); font-weight:600; }
 .experiment-actions { display:flex; flex-wrap:wrap; gap:5px 7px; margin:6px 0 4px; }
 .training-agent .danger { color:var(--red); }

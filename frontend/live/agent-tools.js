@@ -18,6 +18,9 @@ export const toolNames = {
   recent: "最近的训练", active: "未结束的训练", failed: "失败诊断", queued: "排队原因",
   succeeded: "已完成的训练", resources: "训练资源", detail: "单项诊断",
   datasets: "可用数据版本", models: "模型版本", evaluations: "实验评估", services: "推理服务",
+  workspace: "当前工作空间", members: "空间成员与角色", users: "本空间用户状态", permissions: "我的有效权限",
+  local_import: "本地导入", hf_import: "Hugging Face 导入", data_process: "数据处理",
+  manage_members: "成员和权限管理", manage_users: "平台用户管理", manage_workspace: "空间管理",
 };
 const statuses = {
   ready: "已就绪", draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中",
@@ -33,7 +36,18 @@ export function planQuestion(text, previous = [], currentId = "") {
   const q = text.trim().toLowerCase();
   const count = q.match(/(\d+|[一二三四五六七八九十两])\s*(?:个|条|次|项|份)/)?.[1];
   const limit = count ? Math.min(10, Math.max(1, countNumber(count))) : 5;
-  if (/删除|停止|终止|取消|提交|重跑|重启|执行命令/.test(q) && !/如何|怎么|怎样/.test(q)) return { tool: "blocked" };
+  if (/(?:预览|核对)提交/.test(q)) return { tool: "reviewSubmission" };
+  if (/删除|停止|终止|取消|提交|重跑|重启|执行命令|改密码|撤销成员|创建用户|授予角色|改权限/.test(q) && !/如何|怎么|怎样/.test(q)) return { tool: "blocked" };
+  if (/hugging.?face|\bhf\b|hf导入/.test(q)) return { tool: "hf_import", limit };
+  if (/本地导入|导入数据|上传数据/.test(q)) return { tool: "local_import", limit };
+  if (/数据处理|清洗数据|数据增强/.test(q)) return { tool: "data_process", limit };
+  if (/管理.*(?:成员|权限)|成员管理|权限管理/.test(q)) return { tool: "manage_members", limit };
+  if (/用户管理|账号管理/.test(q)) return { tool: "manage_users", limit };
+  if (/空间管理|管理.*空间/.test(q)) return { tool: "manage_workspace", limit };
+  if (/我.*权限|有效权限/.test(q)) return { tool: "permissions", limit };
+  if (/查看.*用户|用户状态|用户列表/.test(q)) return { tool: "users", limit };
+  if (/成员|角色/.test(q)) return { tool: "members", limit };
+  if (/工作空间|当前空间/.test(q) && !/训练|模型|数据集|评估|推理|资源/.test(q)) return { tool: "workspace", limit };
   if (/实验流程|实验向导|完整实验|从数据到模型|端到端实验/.test(q)) return { tool: "workflow" };
   if (/填表|配置|参数|学习率|批量|轮数|batch|epoch|learning_rate|\blr\b|短训练|试跑|快速验证|新建训练|创建训练/.test(q) && !/失败|诊断/.test(q)) return { tool: "configure" };
   const ordinal = q.match(/第\s*(\d+|[一二三四五六七八九十两])/);

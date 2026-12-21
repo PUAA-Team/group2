@@ -14,10 +14,17 @@ from test_assistants import authorize, connection, mock_completion, preview, que
 from test_jobs import node_client, prepare, submit
 
 
+def grant(client, base, *tools):
+    for tool in tools:
+        result = client.post(base + "/agent-authorizations", json={"tool": tool, "mode": "always", "limit": 10})
+        assert result.status_code == 200, result.text
+
+
 def test_tools_scope_fields_and_audit(app, admin, workspace):
     base, payload = prepare(app, admin, workspace)
     job = submit(admin, base, payload)
     route = base + "/agent-tools"
+    grant(admin, base, "active", "failed")
     active = admin.post(route, json={"tool": "active"}).json()["data"]
     assert active["total"] == 1 and active["rows"][0]["queue_reason"]
     with app.state.sessions() as db:
@@ -36,13 +43,13 @@ def test_tools_scope_fields_and_audit(app, admin, workspace):
         assert admin.post(route, json=body).status_code == 422
     other = admin.post("/api/v1/workspaces", json={"name": "其他空间"}).json()["data"]["id"]
     detail = {"tool": "detail", "job_id": job["id"]}
-    assert admin.post(f"/api/v1/workspaces/{other}/agent-tools", json=detail).json()["data"]["total"] == 0
+    assert admin.post(f"/api/v1/workspaces/{other}/agent-tools", json=detail).status_code == 404
     group_id = admin.get("/api/v1/auth/session").json()["data"]["user"]["group_id"]
     user = create_user(admin, group_id=group_id)
     assert admin.post(base + "/members", json={"user_id": user["id"], "role": "editor"}).is_success
     with TestClient(app) as member:
         login(member, "member")
-        assert member.post(route, json=detail).json()["data"]["total"] == 0
+        assert member.post(route, json=detail).status_code == 404
         with app.state.sessions() as db:
             db.get(User, user["id"]).deny_actions = ["training.read", "resources.read"]
             db.commit()
@@ -59,6 +66,7 @@ def test_resources_are_limited_to_authorized_devices(app, admin, workspace):
     from model_platform.compute_models import ComputeDevice
     from model_platform.governance_models import DevicePolicy
     base, _ = prepare(app, admin, workspace)
+    grant(admin, base, "resources")
     def query():
         return admin.post(base + "/agent-tools", json={"tool": "resources"}).json()["data"]["rows"]
     with node_client(app, admin, workspace):
@@ -115,6 +123,7 @@ def test_tool_separates_managed_mock_capacity_and_queue_types(app, admin, worksp
     fake = submit(admin, base, {**payload, "device_kind": "cuda", "mock": True,
                                 "gpu_count": 8, "name": "模拟任务"})
     url = base + "/agent-tools"
+    grant(admin, base, "resources", "queued")
     resources = admin.post(url, json={"tool": "resources"}).json()["data"]["rows"]
     assert [(x["mock"], x["idle_gpu"]) for x in resources] == [(True, 8)]
     jobs = {x["id"]: x for x in admin.post(url, json={"tool": "queued"}).json()["data"]["rows"]}
@@ -130,6 +139,8 @@ def test_experiment_tools_only_list_current_workspace_and_allowlisted_metadata(a
     assert admin.post(f"/api/v1/workspaces/{other}/presets", json={"task_types": ["text_classification"]}).status_code == 200
     route = base + "/agent-tools"
     versions = {}
+    grant(admin, base, "datasets", "models")
+    grant(admin, f"/api/v1/workspaces/{other}", "datasets", "models")
     for tool in ("datasets", "models"):
         current = admin.post(route, json={"tool": tool}).json()["data"]
         foreign = admin.post(f"/api/v1/workspaces/{other}/agent-tools", json={"tool": tool}).json()["data"]
@@ -174,6 +185,7 @@ def test_experiment_job_queries_only_report_own_jobs_with_safe_metrics(app, admi
         service.status = "ready"
         db.commit()
     route = base + "/agent-tools"
+    grant(admin, base, "evaluations", "services")
     evaluations = admin.post(route, json={"tool": "evaluations"}).json()["data"]
     assert evaluations["total"] == 1
     assert evaluations["rows"][0]["metrics"] == {"accuracy": 0.75, "loss": 0.4}
@@ -184,6 +196,7 @@ def test_experiment_job_queries_only_report_own_jobs_with_safe_metrics(app, admi
     assert admin.post(base + "/members", json={"user_id": user["id"], "role": "editor"}).is_success
     with TestClient(app) as member:
         login(member, "ownreader")
+        grant(member, base, "evaluations", "services")
         for tool in ("evaluations", "services"):
             assert member.post(route, json={"tool": tool}).json()["data"]["total"] == 0
     assert normalize("agent", json.dumps({"answer": "只读查看评估", "tool": "evaluations"}), {})["tool"] == "evaluations"
