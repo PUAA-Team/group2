@@ -50,7 +50,7 @@ def device_allowed(rule, actor, job_kind):
     return purpose_matches(rule.get("purpose", "shared"), job_kind) and policy_allows(rule, actor)
 
 
-def configured_devices(db, workspace_id=None, actor=None, *, device_kind=None, node_id=None, purpose=None):
+def configured_devices(db, workspace_id=None, actor=None, *, device_kind=None, node_id=None, purpose=None, device_id=None):
     query = (select(ComputeNode, ComputeDevice, DevicePolicy.value)
              .join(ComputeDevice, ComputeDevice.node_id == ComputeNode.id)
              .outerjoin(DevicePolicy, DevicePolicy.id == ComputeDevice.id)
@@ -61,6 +61,8 @@ def configured_devices(db, workspace_id=None, actor=None, *, device_kind=None, n
         query = query.where(ComputeDevice.kind == device_kind)
     if node_id is not None:
         query = query.where(ComputeNode.id == node_id)
+    if device_id is not None:
+        query = query.where(ComputeDevice.id == device_id)
     result = []
     for node, device, rule in db.execute(query):
         effective_purpose = (rule or {}).get("purpose", "shared")

@@ -10,6 +10,7 @@ export const ACTIONS = [
   ["audit.read", "查看审计"], ["users.manage", "管理用户"], ["groups.manage", "管理用户组"],
   ["resources.read", "查看资源"], ["resources.manage", "管理资源"],
   ["training.read", "查看训练"], ["training.write", "管理训练"], ["services.read", "查看服务"], ["services.write", "管理服务"], ["services.invoke", "调用服务"],
+  ...Object.entries(TASKS).map(([key, label]) => [`training.type.${key}.write`, `训练类型：${label}`]),
   ["settings.manage", "管理系统设置"], ["assistants.use", "使用智能辅助"],
 ];
 export const QUOTAS = [["gpu_count", "GPU 数量"], ["concurrent_jobs", "并发任务"], ["storage_gib", "存储 GiB"]];

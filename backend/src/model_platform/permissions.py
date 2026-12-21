@@ -3,7 +3,11 @@ from sqlalchemy import select
 from .errors import Problem
 from .models import Membership, UserGroup, Workspace
 
-ACTIONS = frozenset({
+TRAINING_TYPES = ("text_classification", "image_classification", "llm_sft")
+TRAINING_TYPE_ACTIONS = {kind: f"training.type.{kind}.write" for kind in TRAINING_TYPES}
+TYPE_ACTIONS = frozenset(TRAINING_TYPE_ACTIONS.values())
+
+ACTIONS = TYPE_ACTIONS | frozenset({
     "users.manage", "groups.manage", "workspaces.create", "members.manage",
     "models.read", "models.write", "datasets.read", "datasets.write", "audit.read",
     "resources.read", "resources.manage",
@@ -25,13 +29,28 @@ def is_workspace_admin(user, workspace, member=None):
 
 def effective_policy(db, user):
     group = db.get(UserGroup, user.group_id) if user.group_id else None
-    allowed = set(user.allow_actions) | (set(group.allow_actions) if group else set())
+    user_actions, group_actions = set(user.allow_actions), set(group.allow_actions) if group else set()
+    allowed = (user_actions | group_actions) - TYPE_ACTIONS
     denied = set(user.deny_actions) | (set(group.deny_actions) if group else set())
     if user.is_admin:
-        allowed |= ACTIONS
+        allowed |= ACTIONS - TYPE_ACTIONS
+    # Missing type policy means legacy unrestricted types, not unrestricted training.
+    # Explicit scopes intersect so a personal selection cannot widen a group limit.
+    if "training.write" in (allowed - denied):
+        allowed |= (user_actions & TYPE_ACTIONS or TYPE_ACTIONS) & (group_actions & TYPE_ACTIONS or TYPE_ACTIONS)
     limits = group.quota if group else {}
     quota = {key: min(limits.get(key, 0), user.quota.get(key, limits.get(key, 0))) for key in QUOTAS}
     return allowed - denied, quota
+
+
+def allowed_training_types(db, user):
+    actions, _ = effective_policy(db, user)
+    return [kind for kind, action in TRAINING_TYPE_ACTIONS.items() if action in actions]
+
+
+def require_training_type(db, user, task_type):
+    if not user or not user.active or task_type not in allowed_training_types(db, user):
+        raise Problem(403, "TRAINING_TYPE_FORBIDDEN", "当前授权不允许启动这一类型的训练")
 
 
 def workspace_effective_quota(db, user, workspace_id):

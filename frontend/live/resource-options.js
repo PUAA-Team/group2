@@ -18,6 +18,21 @@ export function nodeOptions(nodes, jobKind, deviceKind, selected = "", keepSelec
   return options(choices, selected);
 }
 
+// Display the stable hardware identifier supplied by the worker, not its mutable list position.
+export function gpuOptions(nodes, nodeId, selected = "", minMemory = 0) {
+  const choices = [["", "自动选择可用 GPU"]];
+  for (const node of nodes) {
+    if (node.inventory?.is_mock || (nodeId && node.id !== nodeId)) continue;
+    for (const device of node.devices || []) {
+      if (device.kind !== "cuda" || !device.selectable || (device.purpose && !["shared","train_eval"].includes(device.purpose)) ||
+          Number(device.memory_mb || 0) < Number(minMemory)) continue;
+      choices.push([device.id, `${node.name} · ${device.name} · ${device.hardware_id || device.id} · ${device.memory_mb} MiB`]);
+    }
+  }
+  if (selected && !choices.some(([id]) => id === selected)) choices.push([selected, "原指定 GPU（当前不可选）"]);
+  return options(choices, selected);
+}
+
 export function syncResourceNodes(deviceField, nodes) {
   const nodeField = deviceField.form?.elements.namedItem("node_id");
   if (nodeField) {

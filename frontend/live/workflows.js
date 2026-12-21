@@ -33,7 +33,8 @@ export async function loadWorkflow(api, ctx, signal) {
   let data;
   if (detailId) {
     const job = (await api.request(`${base}/jobs/${encodeURIComponent(detailId)}`, { signal })).data;
-    const events = await readEvents(api, base, job, ctx.data, signal);
+    const wsLive = job.kind === "train" && ctx.trainingPush && !ended.includes(job.status) && ctx.data.item?.id === job.id;
+    const events = wsLive ? (ctx.data.events || []).slice() : await readEvents(api, base, job, ctx.data, signal);
     data = { item: job, events };
     if (job.kind === 'evaluate' && job.status === 'succeeded') data.evaluationSummary = (await api.request(`${base}/jobs/${job.id}/evaluation-summary`, { signal })).data;
     if (job.kind === "service") {

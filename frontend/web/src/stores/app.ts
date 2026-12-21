@@ -12,6 +12,7 @@ import { isDataPage, loadDataWorkflow } from "@live/data-workflows.js";
 import { isAssistantPage, loadAssistant } from "@live/assistant.js";
 import { installEvents } from "@live/events.js";
 import { cloneModalItem } from "@live/modal-clone.js";
+import { mergeTrainingEvents, openTrainingStream } from "@live/training-stream.js";
 
 export const api = new ApiClient();
 
@@ -154,7 +155,47 @@ function clearVolatileState() {
   ctx.assistantOptions = null;
 }
 
+let monitor: { key: string; dispose: () => void } | null = null;
+const ACTIVE_TRAINING = new Set(["queued", "preparing", "running", "stopping"]);
+
+function stopTrainingStream() {
+  const previous = monitor;
+  monitor = null;
+  previous?.dispose();
+  ctx.trainingPush = false;
+}
+
+function syncTrainingStream() {
+  const job = ctx.data.item;
+  const space = ctx.workspace?.id;
+  if (!space || !ctx.session || ctx.forbidden || ctx.path !== `/runs/${job?.id}` ||
+      job?.kind !== "train" || !ACTIVE_TRAINING.has(job.status) || !ctx.access.actions.includes("training.read")) {
+    stopTrainingStream();
+    return;
+  }
+  const key = `${ctx.epoch}:${space}:${job.id}`;
+  if (monitor?.key === key) return;
+  stopTrainingStream();
+  const current = () => monitor?.key === key && ctx.data.item?.id === job.id;
+  const dispose = openTrainingStream({
+    workspaceId: space, jobId: job.id,
+    getCursor: () => ctx.data.events?.at(-1)?.seq || 0,
+    onOnline: (online: boolean) => {
+      if (current()) ctx.trainingPush = online;
+    },
+    onFrame: (frame: { events: any[]; revision: number; status: string }) => {
+      if (!current()) return;
+      if (frame.events.length) ctx.data.events = mergeTrainingEvents(ctx.data.events || [], frame.events);
+      const item = ctx.data.item;
+      if (frame.revision > item.revision) ctx.data.item = { ...item, revision: frame.revision, status: frame.status };
+      if (!ctx.ui.modal && !editingForm()) triggerRender();
+    },
+  });
+  monitor = { key, dispose };
+}
+
 export async function load() {
+  stopTrainingStream();
   persist();
   const epoch = ++ctx.epoch;
   activeRequest?.abort();
@@ -368,6 +409,7 @@ export async function load() {
     if (epoch !== ctx.epoch) return;
 
     ctx.data = data;
+    syncTrainingStream();
     ctx.loading = false;
     if (ctx.path === "/space" && ctx.pendingJoinCode) {
       ctx.ui.modal = { kind: "workspace-join", item: { code: ctx.pendingJoinCode }, workspaceId: ctx.workspace?.id };
@@ -394,6 +436,7 @@ export function bootstrapApp() {
   hideTip = installStatusTooltip();
 
   api.onExpired = () => {
+    stopTrainingStream();
     ctx.session = null;
     ctx.ui.modal = null;
     clearVolatileState();
@@ -458,13 +501,19 @@ export function bootstrapApp() {
             : await loadWorkflow(api, ctx);
       const access = ctx.workspace ? (await api.request<AccessPolicy>(`/workspaces/${ctx.workspace.id}/access`)).data : ctx.access;
       if (epoch === ctx.epoch && !ctx.ui.modal && !editingForm()) {
+        if (data.item?.kind === "train" && data.item.id === ctx.data.item?.id) {
+          data.events = mergeTrainingEvents(data.events || [], ctx.data.events || []);
+          if (ctx.data.item.revision > data.item.revision) data.item = ctx.data.item;
+        }
         ctx.data = data;
         ctx.access = access;
+        syncTrainingStream();
         ctx.error = "";
         triggerRender();
       }
     } catch (error: any) {
       if (epoch === ctx.epoch && [403,404].includes(error?.status) && (ctx.data.comparison || ctx.data.item?.kind === "train")) {
+        stopTrainingStream();
         ctx.data = {};
         ctx.error = errorMessage(error);
       }
