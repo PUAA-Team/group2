@@ -1,6 +1,10 @@
+import asyncio
+import time
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Header, Query, Request
+from fastapi import APIRouter, Header, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.encoders import jsonable_encoder
+from anyio import to_thread
 from fastapi.responses import FileResponse, Response
 from sqlalchemy import select
 
@@ -20,7 +24,7 @@ from ..services.inference_contracts import inference_suggestion
 from ..services.console import job_summary
 from ..services.tensorboard_events import encode_events
 from ..services.assistant_sources import redact
-from .deps import Actor, Db, Expected, Page, PageSize, Search
+from .deps import Actor, Db, Expected, Page, PageSize, Search, session_user
 
 router = APIRouter(prefix="/api/v1/workspaces/{workspace_id}", tags=["训练与执行"])
 
@@ -151,17 +155,88 @@ def retry(workspace_id: str, job_id: str, request: Request, actor: Actor, db: Db
     return response(request, job_view(db, created))
 
 
-@router.get("/jobs/{job_id}/events")
-def events(workspace_id: str, job_id: str, request: Request, actor: Actor, db: Db, after: Annotated[int, Query(ge=0)] = 0):
-    job = get_job(db, actor, workspace_id, job_id)
+EVENT_BATCH = 200
+EVENT_POLL_SECONDS = 1
+EVENT_KEEPALIVE_SECONDS = 15
+
+
+def job_events(db, job, after):
     execution = db.scalar(select(Execution).where(Execution.job_id == job.id))
-    rows = db.scalars(select(ExecutionEvent).where(ExecutionEvent.execution_id == execution.id, ExecutionEvent.seq > after).order_by(ExecutionEvent.seq).limit(200)).all() if execution else []
+    rows = db.scalars(select(ExecutionEvent).where(ExecutionEvent.execution_id == execution.id, ExecutionEvent.seq > after).order_by(ExecutionEvent.seq).limit(EVENT_BATCH)).all() if execution else []
     events = [serialize(row) for row in rows]
     for event in events:
         if event["type"] == "log":
             # 只处理返回副本，历史事件的幂等比对仍使用原始载荷。
             event["payload"] = redact(event["payload"], {})
-    return response(request, events)
+    return execution, events
+
+
+@router.get("/jobs/{job_id}/events", openapi_extra={"x-websocket": {
+    "path": "/api/v1/workspaces/{workspace_id}/jobs/{job_id}/monitor",
+    "authentication": "同源 mt_session 会话；训练读权限",
+    "resume": "after=最后收到的事件序号（排除该事件）",
+    "frames": {"type": "training", "events": "同 /events 增量结果",
+               "status": "任务状态", "revision": "任务修订", "cursor": "最新发送序号"},
+}})
+def events(workspace_id: str, job_id: str, request: Request, actor: Actor, db: Db, after: Annotated[int, Query(ge=0)] = 0):
+    _, payload = job_events(db, get_job(db, actor, workspace_id, job_id), after)
+    return response(request, payload)
+
+
+def monitor_snapshot(sessions, raw, workspace_id, job_id, after):
+    # Hold no connection/transaction across waits, and re-read the session and
+    # workspace membership even when no new training events are produced.
+    with sessions() as db:
+        _, actor = session_user(db, raw)
+        job = get_job(db, actor, workspace_id, job_id)
+        if job.kind != "train":
+            raise Problem(404, "NOT_FOUND", "没有此训练任务")
+        execution, rows = job_events(db, job, after)
+        return {"type": "training", "status": job.status, "revision": job.revision,
+                "execution_id": execution.id if execution else None, "events": rows,
+                "cursor": rows[-1]["seq"] if rows else after}
+
+
+@router.websocket("/jobs/{job_id}/monitor")
+async def monitor(workspace_id: str, job_id: str, websocket: WebSocket, after: Annotated[int, Query(ge=0)] = 0):
+    state = websocket.app.state
+    raw = websocket.cookies.get("mt_session", "")
+    # CORS middleware does not authorize WebSocket upgrades.
+    if not raw or websocket.headers.get("origin") not in state.settings.allowed_origins:
+        return await websocket.close(code=1008)
+    if state.training_monitors.locked():
+        return await websocket.close(code=1013)
+    async with state.training_monitors:
+        try:
+            first = True
+            revision = None
+            sent_at = 0.0
+            while True:
+                try:
+                    frame = await to_thread.run_sync(monitor_snapshot, state.sessions, raw, workspace_id, job_id, after)
+                except Problem:
+                    return await websocket.close(code=1008)
+                if first:
+                    await websocket.accept()
+                    first = False
+                rows = frame["events"]
+                now = time.monotonic()
+                if rows or frame["revision"] != revision or now - sent_at >= EVENT_KEEPALIVE_SECONDS:
+                    await websocket.send_json(jsonable_encoder(frame))
+                    after, revision, sent_at = frame["cursor"], frame["revision"], now
+                if len(rows) == EVENT_BATCH:
+                    continue
+                if frame["status"] in TERMINAL:
+                    return await websocket.close(code=1000)
+                try:
+                    message = await asyncio.wait_for(websocket.receive(), timeout=EVENT_POLL_SECONDS)
+                except TimeoutError:
+                    continue
+                if message["type"] == "websocket.disconnect":
+                    return
+                return await websocket.close(code=1003)
+        except WebSocketDisconnect:
+            return
 
 
 @router.get("/jobs/{job_id}/tensorboard", response_class=Response, responses={
