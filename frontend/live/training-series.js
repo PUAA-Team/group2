@@ -64,6 +64,11 @@ export function metricRows({ item, events }) {
     });
 }
 
+export function mockMetricsNotice(job, rows) {
+  return job.mock === true && job.status === "succeeded" && rows.length === 0
+    ? "模拟训练已完成，不生成真实训练指标" : "";
+}
+
 export function finalMetrics(result) {
   if (!result || result.validation_samples !== 0) return result || {};
   const clean = { ...result };
