@@ -71,10 +71,12 @@ def remove_model(workspace_id: str, model_id: str, request: Request, actor: Acto
 
 @router.get(base + "/{model_id}/versions", response_model=PageEnvelope[ModelVersionOut])
 def list_versions(workspace_id: str, model_id: str, request: Request, actor: Actor, db: Db,
-                  page: Page = 1, page_size: PageSize = 20):
+                  page: Page = 1, page_size: PageSize = 20, q: Search = ""):
     workspace_access(db, actor, workspace_id, "models.read")
     find_asset(db, ModelAsset, workspace_id, model_id)
-    data, pagination = page_data(db, select(ModelVersion).where(ModelVersion.model_id == model_id), page, page_size)
+    query = select(ModelVersion).where(ModelVersion.model_id == model_id)
+    query = search_query(query, q, ModelVersion.version, ModelVersion.source_ref, ModelVersion.id, ModelVersion.sha256)
+    data, pagination = page_data(db, query, page, page_size)
     return response(request, data, pagination=pagination)
 
 
