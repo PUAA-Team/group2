@@ -45,7 +45,7 @@ npm run build --prefix frontend/web
 )
 ```
 
-打开 [本地平台](http://127.0.0.1:8000/) 创建首个管理员；首次设置完成后，重启时移除 `MT_ALLOW_BROWSER_SETUP=1`，不要在公网开启初始化。可检查 [/healthz](http://127.0.0.1:8000/healthz) 和 [/readyz](http://127.0.0.1:8000/readyz)；本地接口浏览入口为 [/docs](http://127.0.0.1:8000/docs)。开发前端时可用 `npm run dev --prefix frontend/web` 启动 Vite；Windows 命令见 [开发指引](AGENTS.MD)。
+打开 [本地平台](http://127.0.0.1:8000/) 创建首个管理员；首次设置完成后，重启时移除 `MT_ALLOW_BROWSER_SETUP=1`，不要在公网开启初始化。可检查 [/healthz](http://127.0.0.1:8000/healthz) 和 [/readyz](http://127.0.0.1:8000/readyz)；本地接口浏览入口为 [/docs](http://127.0.0.1:8000/docs)。开发前端时可用 `npm run dev --prefix frontend/web` 启动 Vite；Windows 命令见 [开发指引](AGENTS.md)。
 
 第一次体验可在工作空间创建模拟节点，导入或选择示例数据，创建显式标记为「模拟训练」的任务，观察排队、资源分配和日志。要获得真实模型产物，改用符合任务需求的 CPU/CUDA Worker，注册并审核后以真实任务提交。参见 [训练运行与验收](docs/stage23-training/运行与验收.md)。
 
@@ -72,4 +72,4 @@ npm run build --prefix frontend/web
 | [`deploy/server/`](deploy/server/) | 容器镜像、Compose、网关和运维脚本 |
 | [`docs/`](docs/ReadMe.md) | 设计、接口、运行与验收记录 |
 
-提交前请阅读 [开发指引](AGENTS.MD)：先提规范，再提交小范围变更，附相应测试结果，从独立分支创建 PR。不要把示例、候选功能或历史部署记录当作当前环境的运行证明。
+提交前请阅读 [开发指引](AGENTS.md)：先提规范，再提交小范围变更，附相应测试结果，从独立分支创建 PR。不要把示例、候选功能或历史部署记录当作当前环境的运行证明。

@@ -1,0 +1,760 @@
+Project group2 {
+  database_type: 'PostgreSQL'
+}
+
+Table annotation_batches {
+  id varchar(40) [pk, not null]
+  workspace_id varchar(40) [not null]
+  version_id varchar(40) [not null]
+  name varchar(100) [not null]
+  labels json [not null]
+  sample_indices json [not null]
+  assigned_to varchar(40)
+  created_by varchar(40) [not null]
+  status varchar(24) [not null]
+  output_version_id varchar(40)
+  created_at timestamptz [not null]
+  revision integer [not null]
+  indexes {
+    created_at
+    workspace_id
+  }
+}
+
+Table annotation_results {
+  id varchar(40) [pk, not null]
+  batch_id varchar(40) [not null]
+  sample_index integer [not null]
+  value text [not null]
+  state varchar(24) [not null]
+  edited_by varchar(40) [not null]
+  reviewed_by varchar(40)
+  edits json [not null]
+  origin json [not null]
+  created_at timestamptz [not null]
+  revision integer [not null]
+  indexes {
+    batch_id
+    (batch_id, sample_index) [unique]
+    created_at
+  }
+}
+
+Table assistant_adoptions {
+  id varchar(40) [pk, not null]
+  request_id varchar(40) [not null]
+  actor_id varchar(40) [not null]
+  payload_digest varchar(64) [not null]
+  target json [not null]
+  created_at timestamptz [not null]
+  indexes {
+    created_at
+    request_id [unique]
+  }
+}
+
+Table assistant_requests {
+  id varchar(40) [pk, not null]
+  workspace_id varchar(40) [not null]
+  created_by varchar(40) [not null]
+  purpose varchar(24) [not null]
+  connection_id varchar(40) [not null]
+  connection_revision integer [not null]
+  policy_revision integer [not null]
+  source json [not null]
+  messages json [not null]
+  preview json [not null]
+  input_digest varchar(64) [not null]
+  max_tokens integer [not null]
+  expires_at timestamptz [not null]
+  confirmed_at timestamptz
+  status varchar(24) [not null]
+  result json [not null]
+  usage json [not null]
+  error json [not null]
+  created_at timestamptz [not null]
+  revision integer [not null]
+  indexes {
+    confirmed_at
+    created_at
+    created_by
+    status
+    workspace_id
+  }
+}
+
+Table audit_events {
+  id varchar(40) [pk, not null]
+  actor_id varchar(40) [not null]
+  workspace_id varchar(40)
+  action varchar(64) [not null]
+  target_id varchar(40) [not null]
+  result varchar(24) [not null]
+  error_code varchar(64)
+  request_id varchar(32)
+  created_at timestamptz [not null]
+  indexes {
+    actor_id
+    created_at
+    workspace_id
+  }
+}
+
+Table compute_devices {
+  id varchar(40) [pk, not null]
+  node_id varchar(40) [not null]
+  hardware_id varchar(160) [not null]
+  kind varchar(16) [not null]
+  name varchar(160) [not null]
+  memory_mb integer [not null]
+  present boolean [not null]
+  metrics json [not null]
+  reserved_execution_id varchar(40)
+  created_at timestamptz [not null]
+  indexes {
+    created_at
+    node_id
+    (node_id, hardware_id) [unique]
+    reserved_execution_id [unique]
+  }
+}
+
+Table compute_nodes {
+  id varchar(40) [pk, not null]
+  workspace_id varchar(40) [not null]
+  installation_id varchar(64) [not null]
+  machine_id varchar(64) [not null]
+  name varchar(100) [not null]
+  credential_digest varchar(64) [not null]
+  credential_expires_at timestamptz
+  approved boolean [not null]
+  enabled boolean [not null]
+  revoked boolean [not null]
+  slots integer [not null]
+  heartbeat_seq integer [not null]
+  heartbeat_digest varchar(64)
+  last_seen_at timestamptz
+  last_inventory_at timestamptz
+  probe_request_id varchar(40)
+  inventory json [not null]
+  active_executions json [not null]
+  created_at timestamptz [not null]
+  revision integer [not null]
+  indexes {
+    created_at
+    credential_digest [unique]
+    installation_id [unique]
+    machine_id [unique]
+    workspace_id
+  }
+}
+
+Table data_operations {
+  id varchar(40) [pk, not null]
+  workspace_id varchar(40) [not null]
+  version_id varchar(40) [not null]
+  name varchar(100) [not null]
+  kind varchar(24) [not null]
+  options json [not null]
+  created_by varchar(40) [not null]
+  status varchar(24) [not null]
+  progress json [not null]
+  candidates json [not null]
+  output_version_ids json [not null]
+  error varchar(400) [not null]
+  created_at timestamptz [not null]
+  revision integer [not null]
+  indexes {
+    created_at
+    status
+    workspace_id
+  }
+}
+
+Table dataset_versions {
+  id varchar(40) [pk, not null]
+  dataset_id varchar(40) [not null]
+  number integer [not null]
+  format varchar(16) [not null]
+  storage_key varchar(200) [not null]
+  filename varchar(200) [not null]
+  sha256 varchar(64) [not null]
+  size_bytes integer [not null]
+  sample_count integer [not null]
+  status varchar(32) [not null]
+  parent_version_id varchar(40)
+  provenance json [not null]
+  created_at timestamptz [not null]
+  indexes {
+    created_at
+    dataset_id
+    (dataset_id, number) [unique]
+    storage_key [unique]
+  }
+}
+
+Table datasets {
+  id varchar(40) [pk, not null]
+  workspace_id varchar(40) [not null]
+  name varchar(100) [not null]
+  task_type varchar(32) [not null]
+  description text [not null]
+  archived boolean [not null]
+  created_at timestamptz [not null]
+  revision integer [not null]
+  indexes {
+    created_at
+    workspace_id
+    (workspace_id, name) [unique]
+  }
+}
+
+Table device_policies {
+  id varchar(40) [pk, not null]
+  value json [not null]
+  created_at timestamptz [not null]
+  revision integer [not null]
+  indexes {
+    created_at
+  }
+}
+
+Table execution_events {
+  id varchar(80) [pk, not null]
+  execution_id varchar(40) [not null]
+  seq integer [not null]
+  type varchar(16) [not null]
+  payload json [not null]
+  created_at timestamptz [not null]
+  indexes {
+    created_at
+    execution_id
+    (execution_id, seq) [unique]
+  }
+}
+
+Table execution_reviews {
+  id varchar(40) [pk, not null]
+  execution_id varchar(40) [not null]
+  actor_id varchar(40) [not null]
+  reason varchar(1000) [not null]
+  outcome varchar(16) [not null]
+  created_at timestamptz [not null]
+  indexes {
+    created_at
+    execution_id [unique]
+  }
+}
+
+Table executions {
+  id varchar(40) [pk, not null]
+  job_id varchar(40) [not null]
+  node_id varchar(40) [not null]
+  device_id varchar(40) [not null]
+  status varchar(24) [not null]
+  event_seq integer [not null]
+  lease_until timestamptz [not null]
+  finished_at timestamptz
+  finish_digest varchar(64)
+  group_id varchar(40)
+  created_at timestamptz [not null]
+  indexes {
+    created_at
+    group_id
+    job_id [unique]
+    node_id
+  }
+}
+
+Table group_budgets {
+  id varchar(40) [pk, not null]
+  value json [not null]
+  created_at timestamptz [not null]
+  revision integer [not null]
+  indexes {
+    created_at
+  }
+}
+
+Table job_submissions {
+  id varchar(40) [pk, not null]
+  user_id varchar(40) [not null]
+  job_id varchar(40) [not null]
+  submitted_at timestamptz [not null]
+  indexes {
+    job_id [unique]
+    user_id
+    (user_id, submitted_at)
+  }
+}
+
+Table jobs {
+  id varchar(40) [pk, not null]
+  workspace_id varchar(40) [not null]
+  created_by varchar(40) [not null]
+  project_id varchar(40)
+  name varchar(100) [not null]
+  kind varchar(16) [not null]
+  status varchar(24) [not null]
+  model_version_id varchar(40) [not null]
+  dataset_version_id varchar(40)
+  device_kind varchar(16) [not null]
+  min_memory_mb integer [not null]
+  node_id varchar(40)
+  priority integer [not null]
+  config json [not null]
+  snapshot json [not null]
+  result json [not null]
+  error text
+  artifact_key varchar(200)
+  artifact_sha256 varchar(64)
+  artifact_bytes integer
+  output_model_version_id varchar(40)
+  preempted_by varchar(40)
+  gpu_count integer [not null]
+  mock boolean [not null]
+  created_at timestamptz [not null]
+  revision integer [not null]
+  indexes {
+    artifact_key [unique]
+    created_at
+    created_by
+    kind
+    status
+    workspace_id
+    (workspace_id, status, priority, created_at, id)
+  }
+}
+
+Table login_attempts {
+  key_digest varchar(64) [pk, not null]
+  failures integer [not null]
+  blocked_until timestamptz
+  window_started_at timestamptz
+}
+
+Table memberships {
+  workspace_id varchar(40) [not null]
+  user_id varchar(40) [not null]
+  role varchar(10) [not null]
+  quota json
+  indexes {
+    (workspace_id, user_id) [pk]
+  }
+}
+
+Table model_connections {
+  personal_workspace_id varchar(40)
+  id varchar(40) [pk, not null]
+  name varchar(100) [not null]
+  endpoint varchar(1000) [not null]
+  model varchar(200) [not null]
+  capabilities json [not null]
+  secret_ref varchar(80)
+  active boolean [not null]
+  health json [not null]
+  created_by varchar(40) [not null]
+  created_at timestamptz [not null]
+  revision integer [not null]
+  indexes {
+    created_at
+    (personal_workspace_id, created_by) [unique]
+  }
+}
+
+Table model_versions {
+  id varchar(40) [pk, not null]
+  model_id varchar(40) [not null]
+  version varchar(64) [not null]
+  source_ref varchar(1000) [not null]
+  storage_key varchar(200)
+  sha256 varchar(64)
+  size_bytes integer
+  status varchar(24) [not null]
+  created_by varchar(40) [not null]
+  created_at timestamptz [not null]
+  indexes {
+    created_at
+    model_id
+    (model_id, version) [unique]
+    storage_key [unique]
+  }
+}
+
+Table models {
+  id varchar(40) [pk, not null]
+  workspace_id varchar(40) [not null]
+  name varchar(100) [not null]
+  task_type varchar(32) [not null]
+  trainer_id varchar(64) [not null]
+  source_ref varchar(1000) [not null]
+  description text [not null]
+  archived boolean [not null]
+  created_at timestamptz [not null]
+  revision integer [not null]
+  indexes {
+    created_at
+    workspace_id
+    (workspace_id, name) [unique]
+  }
+}
+
+Table node_samples {
+  id varchar(40) [pk, not null]
+  node_id varchar(40) [not null]
+  seq integer [not null]
+  metrics json [not null]
+  created_at timestamptz [not null]
+  indexes {
+    created_at
+    node_id
+    (node_id, seq) [unique]
+  }
+}
+
+Table password_reset_codes {
+  id varchar(40) [pk, not null]
+  user_id varchar(40) [not null]
+  code_digest varchar(64) [not null]
+  expires_at timestamptz [not null]
+  used_at timestamptz
+  created_by varchar(40) [not null]
+  created_at timestamptz [not null]
+  indexes {
+    code_digest [unique]
+    created_at
+    expires_at
+    user_id
+  }
+}
+
+Table platform_settings {
+  id varchar(100) [pk, not null]
+  value json [not null]
+  created_at timestamptz [not null]
+  revision integer [not null]
+  indexes {
+    created_at
+  }
+}
+
+Table resource_enrollments {
+  id varchar(40) [pk, not null]
+  workspace_id varchar(40) [not null]
+  created_by varchar(40) [not null]
+  name varchar(100) [not null]
+  code_digest varchar(64) [not null]
+  expires_at timestamptz [not null]
+  auto_approve boolean [not null]
+  consumed_node_id varchar(40)
+  consumed_at timestamptz
+  revoked_at timestamptz
+  created_at timestamptz [not null]
+  indexes {
+    created_at
+    workspace_id
+  }
+}
+
+Table service_calls {
+  id varchar(40) [pk, not null]
+  job_id varchar(40) [not null]
+  created_by varchar(40) [not null]
+  status varchar(16) [not null]
+  input json [not null]
+  result json [not null]
+  completed_at timestamptz
+  elapsed_ms integer
+  service_key_id varchar(40)
+  created_at timestamptz [not null]
+  indexes {
+    created_at
+    job_id
+    service_key_id
+  }
+}
+
+Table service_keys {
+  id varchar(40) [pk, not null]
+  workspace_id varchar(40) [not null]
+  job_id varchar(40) [not null]
+  created_by varchar(40) [not null]
+  name varchar(100) [not null]
+  token_digest varchar(64) [not null]
+  expires_at timestamptz [not null]
+  revoked_at timestamptz
+  usage_started_at timestamptz [not null]
+  created_at timestamptz [not null]
+  revision integer [not null]
+  indexes {
+    created_at
+    token_digest [unique]
+    workspace_id
+  }
+}
+
+Table sessions {
+  id varchar(40) [pk, not null]
+  user_id varchar(40) [not null]
+  token_digest varchar(64) [not null]
+  expires_at timestamptz [not null]
+  created_at timestamptz [not null]
+  indexes {
+    created_at
+    expires_at
+    token_digest [unique]
+    user_id
+  }
+}
+
+Table stored_objects {
+  id varchar(80) [pk, not null]
+  workspace_id varchar(40) [not null]
+  owner_id varchar(40)
+  group_id varchar(40)
+  kind varchar(16) [not null]
+  object_id varchar(40) [not null]
+  storage_key varchar(200) [not null]
+  size_bytes bigint [not null]
+  created_at timestamptz [not null]
+  indexes {
+    created_at
+    group_id
+    owner_id
+    storage_key [unique]
+    workspace_id
+  }
+}
+
+Table training_parameter_templates {
+  id varchar(40) [pk, not null]
+  workspace_id varchar(40) [not null]
+  name varchar(100) [not null]
+  task_type varchar(40) [not null]
+  trainer_id varchar(64) [not null]
+  config json [not null]
+  created_by varchar(40) [not null]
+  archived boolean [not null]
+  created_at timestamptz [not null]
+  revision integer [not null]
+  indexes {
+    created_at
+    workspace_id
+    (workspace_id, name) [unique]
+  }
+}
+
+Table training_projects {
+  id varchar(40) [pk, not null]
+  workspace_id varchar(40) [not null]
+  name varchar(100) [not null]
+  created_by varchar(40) [not null]
+  description text [not null]
+  archived boolean [not null]
+  created_at timestamptz [not null]
+  revision integer [not null]
+  indexes {
+    created_at
+    workspace_id
+    (workspace_id, name) [unique]
+  }
+}
+
+Table user_groups {
+  id varchar(40) [pk, not null]
+  name varchar(100) [not null]
+  allow_actions json [not null]
+  deny_actions json [not null]
+  quota json [not null]
+  created_at timestamptz [not null]
+  revision integer [not null]
+  indexes {
+    created_at
+    name [unique]
+  }
+}
+
+Table user_invitations {
+  id varchar(40) [pk, not null]
+  token_digest varchar(64) [not null]
+  group_id varchar(40)
+  workspace_id varchar(40) [not null]
+  role varchar(10) [not null]
+  expires_at timestamptz [not null]
+  used_at timestamptz
+  used_by varchar(40)
+  created_by varchar(40) [not null]
+  created_at timestamptz [not null]
+  indexes {
+    created_at
+    token_digest [unique]
+  }
+}
+
+Table users {
+  id varchar(40) [pk, not null]
+  account varchar(64) [not null]
+  display_name varchar(100) [not null]
+  password_hash text [not null]
+  is_admin boolean [not null]
+  active boolean [not null]
+  group_id varchar(40)
+  allow_actions json [not null]
+  deny_actions json [not null]
+  quota json [not null]
+  created_at timestamptz [not null]
+  revision integer [not null]
+  indexes {
+    account [unique]
+    created_at
+  }
+}
+
+Table workspace_ai_policies {
+  id varchar(40) [pk, not null]
+  value json [not null]
+  created_at timestamptz [not null]
+  revision integer [not null]
+  indexes {
+    created_at
+  }
+}
+
+Table workspace_budgets {
+  id varchar(40) [pk, not null]
+  value json [not null]
+  created_at timestamptz [not null]
+  revision integer [not null]
+  indexes {
+    created_at
+  }
+}
+
+Table workspace_invites {
+  id varchar(40) [pk, not null]
+  workspace_id varchar(40) [not null]
+  code_digest varchar(64) [not null]
+  code_preview varchar(16) [not null]
+  role varchar(10) [not null]
+  require_approval boolean [not null]
+  max_uses integer
+  used_count integer [not null]
+  expires_at timestamptz [not null]
+  revoked_at timestamptz
+  created_by varchar(40) [not null]
+  created_at timestamptz [not null]
+  indexes {
+    code_digest [unique]
+    created_at
+    workspace_id
+  }
+}
+
+Table workspace_join_requests {
+  id varchar(40) [pk, not null]
+  workspace_id varchar(40) [not null]
+  invite_id varchar(40) [not null]
+  user_id varchar(40) [not null]
+  requested_role varchar(10) [not null]
+  status varchar(16) [not null]
+  reviewed_by varchar(40)
+  reviewed_at timestamptz
+  created_at timestamptz [not null]
+  indexes {
+    created_at
+    status
+    user_id
+    workspace_id
+    (workspace_id, user_id, invite_id) [unique]
+  }
+}
+
+Table workspaces {
+  id varchar(40) [pk, not null]
+  name varchar(100) [not null]
+  owner_id varchar(40) [not null]
+  created_at timestamptz [not null]
+  revision integer [not null]
+  indexes {
+    created_at
+  }
+}
+
+Ref: annotation_batches.assigned_to > users.id
+Ref: annotation_batches.created_by > users.id
+Ref: annotation_batches.output_version_id > dataset_versions.id
+Ref: annotation_batches.version_id > dataset_versions.id
+Ref: annotation_batches.workspace_id > workspaces.id
+Ref: annotation_results.batch_id > annotation_batches.id
+Ref: annotation_results.edited_by > users.id
+Ref: annotation_results.reviewed_by > users.id
+Ref: assistant_adoptions.actor_id > users.id
+Ref: assistant_adoptions.request_id > assistant_requests.id
+Ref: assistant_requests.connection_id > model_connections.id
+Ref: assistant_requests.created_by > users.id
+Ref: assistant_requests.workspace_id > workspaces.id
+Ref: audit_events.actor_id > users.id
+Ref: audit_events.workspace_id > workspaces.id
+Ref: compute_devices.node_id > compute_nodes.id
+Ref: compute_nodes.workspace_id > workspaces.id
+Ref: data_operations.created_by > users.id
+Ref: data_operations.version_id > dataset_versions.id
+Ref: data_operations.workspace_id > workspaces.id
+Ref: dataset_versions.dataset_id > datasets.id
+Ref: datasets.workspace_id > workspaces.id
+Ref: device_policies.id > compute_devices.id
+Ref: execution_events.execution_id > executions.id
+Ref: execution_reviews.actor_id > users.id
+Ref: execution_reviews.execution_id > executions.id
+Ref: executions.device_id > compute_devices.id
+Ref: executions.job_id > jobs.id
+Ref: executions.node_id > compute_nodes.id
+Ref: group_budgets.id > user_groups.id
+Ref: job_submissions.job_id > jobs.id
+Ref: job_submissions.user_id > users.id
+Ref: jobs.created_by > users.id
+Ref: jobs.dataset_version_id > dataset_versions.id
+Ref: jobs.model_version_id > model_versions.id
+Ref: jobs.node_id > compute_nodes.id
+Ref: jobs.output_model_version_id > model_versions.id
+Ref: jobs.project_id > training_projects.id
+Ref: jobs.workspace_id > workspaces.id
+Ref: memberships.user_id > users.id
+Ref: memberships.workspace_id > workspaces.id
+Ref: model_connections.created_by > users.id
+Ref: model_versions.created_by > users.id
+Ref: model_versions.model_id > models.id
+Ref: models.workspace_id > workspaces.id
+Ref: node_samples.node_id > compute_nodes.id
+Ref: password_reset_codes.created_by > users.id
+Ref: password_reset_codes.user_id > users.id
+Ref: resource_enrollments.created_by > users.id
+Ref: resource_enrollments.workspace_id > workspaces.id
+Ref: service_calls.created_by > users.id
+Ref: service_calls.job_id > jobs.id
+Ref: service_calls.service_key_id > service_keys.id
+Ref: service_keys.created_by > users.id
+Ref: service_keys.job_id > jobs.id
+Ref: service_keys.workspace_id > workspaces.id
+Ref: sessions.user_id > users.id
+Ref: stored_objects.group_id > user_groups.id
+Ref: stored_objects.owner_id > users.id
+Ref: stored_objects.workspace_id > workspaces.id
+Ref: training_parameter_templates.created_by > users.id
+Ref: training_parameter_templates.workspace_id > workspaces.id
+Ref: training_projects.created_by > users.id
+Ref: training_projects.workspace_id > workspaces.id
+Ref: user_invitations.created_by > users.id
+Ref: user_invitations.group_id > user_groups.id
+Ref: user_invitations.used_by > users.id
+Ref: user_invitations.workspace_id > workspaces.id
+Ref: users.group_id > user_groups.id
+Ref: workspace_ai_policies.id > workspaces.id
+Ref: workspace_budgets.id > workspaces.id
+Ref: workspace_invites.created_by > users.id
+Ref: workspace_invites.workspace_id > workspaces.id
+Ref: workspace_join_requests.invite_id > workspace_invites.id
+Ref: workspace_join_requests.reviewed_by > users.id
+Ref: workspace_join_requests.user_id > users.id
+Ref: workspace_join_requests.workspace_id > workspaces.id
+Ref: workspaces.owner_id > users.id
