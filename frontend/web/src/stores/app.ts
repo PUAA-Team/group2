@@ -1,4 +1,5 @@
 import { reactive, ref } from "vue";
+import { agentLoginPath, agentPage } from "@live/agent-page.js";
 import { ApiClient, errorMessage } from "@/api/client";
 import type { AccessPolicy, ModalState, SessionData, SetupState, UiPreferences, WorkspaceSummary } from "@/types/platform";
 import { loadPreferences, savePreferences } from "@live/preferences.js";
@@ -235,7 +236,7 @@ export async function load() {
       };
       if (epoch !== ctx.epoch) return;
       if (!["/register", "/reset-password", "/join"].includes(current.path)) {
-        history.replaceState(null, "", "#/login");
+        history.replaceState(null, "", "#" + agentLoginPath(current.path));
         ctx.path = "/login";
       }
       ctx.loading = false;
@@ -304,7 +305,9 @@ export async function load() {
 
     const needed =
       managementAction ||
-      (isDataPage(ctx.path)
+      (ctx.path === agentPage
+        ? "assistants.use"
+        : isDataPage(ctx.path)
         ? "datasets.read"
         : ctx.path === "/train/new"
           ? "training.write"

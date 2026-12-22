@@ -3,8 +3,9 @@ from sqlalchemy import func, select
 
 from ..administration_schemas import PersonalModelInput
 from ..assistant_models import AssistantRequest
-from ..assistant_schemas import AIPolicyInput, AgentQuery, AssistantApply, AssistantConfirm, AssistantPrepare
-from ..services.agent_tools import query_tool
+from ..assistant_schemas import (AIPolicyInput, AgentGrant, AgentQuery, AgentSubmit, AgentSubmissionApproval,
+                                 AssistantApply, AssistantConfirm, AssistantPrepare)
+from ..services import agent_authorization
 from ..errors import Problem, response
 from ..outputs import Envelope
 from ..permissions import workspace_access, effective_policy
@@ -56,7 +57,33 @@ def remove_personal(workspace_id: str, request: Request, actor: Actor, db: Db, e
 
 @router.post(base + "/agent-tools", response_model=Envelope[dict])
 def agent_tools(workspace_id: str, payload: AgentQuery, request: Request, actor: Actor, db: Db):
-    return response(request, query_tool(db, request.app.state.settings, actor, workspace_id, payload))
+    return response(request, agent_authorization.query(db, request.app.state.settings, actor, workspace_id, payload))
+
+
+@router.get(base + "/agent-authorizations", response_model=Envelope[dict])
+def agent_authorizations(workspace_id: str, request: Request, actor: Actor, db: Db):
+    return response(request, agent_authorization.list_grants(db, actor, workspace_id))
+
+
+@router.post(base + "/agent-authorizations", response_model=Envelope[dict])
+def authorize_agent(workspace_id: str, payload: AgentGrant, request: Request, actor: Actor, db: Db):
+    return response(request, agent_authorization.grant_tool(db, actor, workspace_id, payload))
+
+
+@router.post(base + "/agent-authorizations/{authorization_id}/revoke", response_model=Envelope[dict])
+def revoke_agent(workspace_id: str, authorization_id: str, request: Request, actor: Actor, db: Db):
+    return response(request, agent_authorization.revoke_grant(db, actor, workspace_id, authorization_id))
+
+
+@router.post(base + "/agent-submissions/preview", response_model=Envelope[dict])
+def agent_submission_preview(workspace_id: str, payload: AgentSubmit, request: Request, actor: Actor, db: Db):
+    return response(request, agent_authorization.prepare_submission(db, actor, workspace_id, payload.job_id))
+
+
+@router.post(base + "/agent-submissions/confirm", response_model=Envelope[dict])
+def agent_submission_confirm(workspace_id: str, payload: AgentSubmissionApproval, request: Request, actor: Actor, db: Db):
+    return response(request, agent_authorization.approve_submission(db, request.app.state.settings, actor,
+                                                                   workspace_id, payload))
 
 
 @router.get(base + "/assistant-requests")
