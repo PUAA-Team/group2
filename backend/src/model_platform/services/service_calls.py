@@ -14,14 +14,17 @@ from .executions import owned_execution
 from .call_lifecycle import finish_call
 
 
-def create_call(db, actor, job, payload, service_key=None):
+def create_call(db, actor, job, payload, service_key=None, *, expected_revision=None, finalize=None):
     workspace_access(db, actor, job.workspace_id, "services.invoke")
     if service_key is not None:
         lock_key(db, service_key)
         if service_key.revoked_at or aware(service_key.expires_at) <= utcnow():
             raise Problem(401, 'INVALID_API_KEY', 'API KEY 无效或未授权此服务')
     # 同一服务串行检查状态和队列容量，避免停止竞争及并发突破32条上限。
-    locked = db.execute(update(Job).where(Job.id == job.id, Job.kind == 'service', Job.status == 'ready')
+    predicate = [Job.id == job.id, Job.kind == "service", Job.status == "ready"]
+    if expected_revision is not None:
+        predicate.append(Job.revision == expected_revision)
+    locked = db.execute(update(Job).where(*predicate)
         .values(revision=Job.revision).execution_options(synchronize_session=False))
     if locked.rowcount != 1:
         raise Problem(409, "SERVICE_NOT_READY", "服务尚未就绪")
@@ -34,7 +37,11 @@ def create_call(db, actor, job, payload, service_key=None):
         raise Problem(429, "QUEUE_FULL", "服务请求队列已满")
     call = ServiceCall(id=new_id("cal"), job_id=job.id, created_by=actor.id, input=payload.model_dump(exclude_none=True),
         service_key_id=service_key.id if service_key is not None else None)
-    db.add(call); audit(db, actor, "services.invoke", call.id, job.workspace_id); commit(db)
+    db.add(call)
+    audit(db, actor, "services.invoke", call.id, job.workspace_id)
+    if finalize:
+        finalize(call)
+    commit(db)
     return serialize(call)
 
 

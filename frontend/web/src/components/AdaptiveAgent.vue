@@ -81,11 +81,18 @@ function eventCaption(events: Trace[]) {
 }
 const labels: Record<string, string> = { planning: "准备中", model: "处理中", tool: "使用工具", tool_approval: "待批准",
   waiting_experiment: "等待旧实验结果", waiting_tool: "等待平台任务", input: "等你回复", done: "可以继续提问", failed: "已停止", cancelled: "已取消" };
-const tools: Record<string, string> = { find_data: "查找数据版本", find_models: "查找模型版本", find_resources: "查询资源",
+const tools: Record<string, string> = { find_data: "查找数据版本", list_datasets: "列出数据集", lookup_data: "按名查数据版本",
+  lookup_models: "按名查模型版本", find_models: "查找模型版本", find_resources: "查询资源",
   find_jobs: "查询本人训练", lookup_jobs: "查找本人任务", read_job_result: "读取任务结果",
-  compare_job_results: "对比平台结果", platform_info: "查询平台信息", split_data: "划分独立数据", observe_data: "查看处理结果", publish_data: "保存处理后数据",
+  compare_job_results: "对比平台结果", platform_info: "查询平台信息", split_data: "划分独立数据",
+  clean_data: "清洗数据", augment_data: "增强数据", observe_data: "查看处理结果", publish_data: "保存处理后数据",
   create_train: "创建训练草稿", submit_job: "提交任务", observe_job: "观察任务及产物",
-  create_eval: "创建评估草稿", finish: "完成", propose_experiment: "旧实验计划", observe_experiment: "读取旧实验结果" };
+  create_eval: "创建评估草稿", lookup_services: "按名查推理服务", create_service: "创建推理草稿",
+  deploy_service: "提交推理部署", observe_service: "查看推理服务状态", invoke_service: "发起内部推理",
+  observe_call: "查看推理回执", stop_run: "停止本人任务", update_profile: "修改本人显示名",
+  retry_run: "创建重跑草稿", submit_draft: "提交已有草稿", list_training_runs: "列出本人训练与评估",
+  list_services: "列出本人推理服务", change_member_role: "修改当前空间普通成员角色",
+  create_workspace: "新建工作空间", rename_workspace: "重命名当前空间", finish: "完成", propose_experiment: "旧实验计划", observe_experiment: "读取旧实验结果" };
 const displayKey: Record<string, string> = {
   dataset: "数据", dataset_id: "数据集", dataset_version_id: "数据版本", model_id: "模型",
   model_version_id: "模型版本", revision: "修订", job: "任务", job_id: "任务编号",

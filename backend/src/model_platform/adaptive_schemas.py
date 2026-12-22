@@ -1,8 +1,8 @@
 from typing import Annotated, Literal
 
-from pydantic import Field, StrictBool, StrictInt, TypeAdapter
+from pydantic import Field, StrictBool, StrictFloat, StrictInt, TypeAdapter
 
-from .schemas import Input
+from .schemas import DatasetTaskType, Input
 
 Id = Annotated[str, Field(min_length=1, max_length=40)]
 Task = Literal["text_classification", "image_classification", "llm_sft"]
@@ -48,8 +48,28 @@ class AgentChoice(Input):
 
 class FindData(AgentChoice):
     tool: Literal["find_data"]
-    task_type: Task | None = None
+    task_type: DatasetTaskType | None = None
     page: StrictInt = Field(default=1, ge=1, le=1000)
+
+
+class ListDatasets(AgentChoice):
+    tool: Literal["list_datasets"]
+    task_type: DatasetTaskType | None = None
+    page: StrictInt = Field(default=1, ge=1, le=1000)
+
+
+class LookupData(AgentChoice):
+    tool: Literal["lookup_data"]
+    query: Annotated[str, Field(min_length=1, max_length=160)]
+    version: StrictInt | None = Field(default=None, ge=1, le=2147483647)
+    task_type: DatasetTaskType | None = None
+
+
+class LookupModels(AgentChoice):
+    tool: Literal["lookup_models"]
+    query: Annotated[str, Field(min_length=1, max_length=160)]
+    version: str | None = Field(default=None, min_length=1, max_length=64)
+    task_type: Task | None = None
 
 
 class FindModels(AgentChoice):
@@ -60,6 +80,7 @@ class FindModels(AgentChoice):
 class FindResources(AgentChoice):
     tool: Literal["find_resources"]
     device: Device
+    purpose: Literal["train", "evaluate", "service"] = "train"
 
 
 class FindJobs(AgentChoice):
@@ -86,7 +107,19 @@ class CompareJobResults(AgentChoice):
     jobs: list[ReadJobRef] = Field(min_length=2, max_length=6)
 
 
-PlatformTopic = Literal["workspace", "permissions", "members", "users", "services", "failed"]
+class ListRuns(AgentChoice):
+    tool: Literal["list_training_runs", "list_services"]
+    status: Literal["draft", "queued", "preparing", "running", "ready", "stopping",
+                    "succeeded", "failed", "stopped", "cancelled"] | None = None
+    page: StrictInt = Field(default=1, ge=1, le=1000)
+
+
+class LookupServices(AgentChoice):
+    tool: Literal["lookup_services"]
+    query: Annotated[str, Field(min_length=1, max_length=160)]
+
+
+PlatformTopic = Literal["workspace", "workspaces", "profile", "permissions", "members", "users", "services", "failed"]
 
 
 class PlatformInfo(AgentChoice):
@@ -123,6 +156,21 @@ class SplitData(AgentChoice):
     seed: Seed = 42
 
 
+class CleanData(AgentChoice):
+    tool: Literal["clean_data"]
+    dataset: DataRef
+    deduplicate: StrictBool = True
+    trim: StrictBool = True
+    drop_unlabeled: StrictBool = False
+
+
+class AugmentData(AgentChoice):
+    tool: Literal["augment_data"]
+    dataset: DataRef
+    methods: list[Literal["flip", "brightness", "noise", "rotate", "contrast", "punctuation"]] = Field(min_length=1, max_length=5)
+    seed: Seed = 42
+
+
 class PublishData(AgentChoice):
     tool: Literal["publish_data"]
     preparation: PrepRef
@@ -138,20 +186,76 @@ class CreateTrain(AgentChoice):
     dataset: DataRef
     model: ModelRef
     device: Device = "cpu"
-    epochs: StrictInt = Field(default=3, ge=1, le=20)
+    gpu: str | None = Field(default=None, pattern=r"^G[0-9]{1,6}$")
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    epochs: StrictInt = Field(default=3, ge=1, le=100)
     batch_size: StrictInt = Field(default=8, ge=1, le=64)
+    learning_rate: StrictFloat = Field(default=0.01, gt=0, le=1, allow_inf_nan=False)
+    validation_ratio: StrictFloat = Field(default=0.2, ge=0.1, le=0.5, allow_inf_nan=False)
+    max_length: StrictInt = Field(default=128, ge=32, le=512)
+    lora_rank: Literal[4, 8, 16] = 4
+    preemptible: StrictBool = False
+    min_memory_mb: StrictInt = Field(default=0, ge=0, le=1048576)
     seed: Seed = 42
 
 
-class JobTool(AgentChoice):
-    tool: Literal["submit_job", "observe_job"]
+class SubmitJob(AgentChoice):
+    tool: Literal["submit_job"]
     job: JobRef
+
+
+class ObserveJob(AgentChoice):
+    tool: Literal["observe_job"]
+    job: Annotated[str, Field(pattern=r"^[JR][0-9]{1,6}$")]
 
 
 class CreateEval(AgentChoice):
     tool: Literal["create_eval"]
     training: JobRef
     dataset: DataRef
+
+
+AnyJobRef = Annotated[str, Field(pattern=r"^[JR][0-9]{1,6}$")]
+CallRef = Annotated[str, Field(pattern=r"^C[0-9]{1,6}$")]
+
+
+class CreateService(AgentChoice):
+    tool: Literal["create_service"]
+    model: ModelRef
+    device: Device = "cpu"
+    name: str = Field(min_length=1, max_length=100)
+
+
+class ManageRun(AgentChoice):
+    tool: Literal["deploy_service", "observe_service", "stop_run", "retry_run", "submit_draft"]
+    job: AnyJobRef
+
+
+class InvokeService(AgentChoice):
+    tool: Literal["invoke_service"]
+    job: AnyJobRef
+    text: str = Field(min_length=1, max_length=1000)
+
+
+class ObserveCall(AgentChoice):
+    tool: Literal["observe_call"]
+    call: CallRef
+
+
+class ProfileChange(AgentChoice):
+    tool: Literal["update_profile"]
+    display_name: str = Field(min_length=1, max_length=100)
+
+
+class SpaceChange(AgentChoice):
+    tool: Literal["create_workspace", "rename_workspace"]
+    name: str = Field(min_length=1, max_length=100)
+
+
+class MemberRoleChange(AgentChoice):
+    tool: Literal["change_member_role"]
+    account: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{2,63}$")
+    role: Literal["editor", "viewer", "annotator"]
 
 
 class Navigate(AgentChoice):
@@ -171,8 +275,9 @@ class Finish(AgentChoice):
 
 
 PlannerChoice = TypeAdapter(Annotated[
-    FindData | FindModels | FindResources | FindJobs | LookupJobs | ReadJobResult | CompareJobResults | PlatformInfo | MakeExperiment | ObserveExperiment | Navigate | Ask | Finish
-    | SplitData | PublishData | ObserveData | CreateTrain | JobTool | CreateEval,
+    FindData | ListDatasets | LookupData | LookupModels | FindModels | FindResources | FindJobs | LookupJobs | LookupServices | ListRuns | ReadJobResult | CompareJobResults | PlatformInfo | MakeExperiment | ObserveExperiment | Navigate | Ask | Finish
+    | SplitData | CleanData | AugmentData | PublishData | ObserveData | CreateTrain | SubmitJob | ObserveJob | CreateEval
+    | CreateService | ManageRun | InvokeService | ObserveCall | ProfileChange | SpaceChange | MemberRoleChange,
     Field(discriminator="tool"),
 ])
 

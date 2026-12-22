@@ -2,7 +2,6 @@ from fastapi import APIRouter, Request
 from sqlalchemy import func, select
 
 from ..administration_schemas import WorkspaceInviteInput, WorkspaceJoinInput, WorkspaceJoinReviewInput
-from ..database import new_id
 from ..errors import Problem, response
 from ..models import AuditEvent, Membership, User, Workspace
 from ..outputs import AccessOut, AuditOut, Envelope, MemberOut, MemberSummaryOut, PageEnvelope, WorkspaceOut
@@ -11,12 +10,12 @@ from ..permissions import (
     WRITE_SUFFIXES,
     effective_policy,
     is_workspace_admin,
-    require_action,
     visible_workspaces,
     workspace_access,
     workspace_effective_quota,
 )
 from ..schemas import MemberInput, WorkspaceCreate, WorkspaceOwnerTransfer
+from ..services.account_mutations import new_workspace
 from ..services.common import audit, commit, page_data, revision_update, serialize
 from ..services.workspace_invites import (
     create_workspace_invite,
@@ -40,14 +39,7 @@ def list_workspaces(request: Request, actor: Actor, db: Db, page: Page = 1, page
 
 @router.post("", status_code=201, response_model=Envelope[WorkspaceOut])
 def create_workspace(payload: WorkspaceCreate, request: Request, actor: Actor, db: Db):
-    require_action(db, actor, "workspaces.create")
-    workspace = Workspace(id=new_id("wsp"), owner_id=actor.id, **payload.model_dump())
-    db.add(workspace)
-    db.flush()
-    db.add(Membership(workspace_id=workspace.id, user_id=actor.id, role="editor"))
-    audit(db, actor, "workspaces.create", workspace.id, workspace.id)
-    commit(db)
-    return response(request, serialize(workspace))
+    return response(request, serialize(new_workspace(db, actor, payload)))
 
 
 @router.post("/join")

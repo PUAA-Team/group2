@@ -222,7 +222,8 @@ def test_empty_workspace_asks_without_creating_job_or_plan(app, admin, workspace
         context = json.loads(messages[1]["content"])
         calls.append(context)
         tools = {row["tool"] for row in context["tools"]}
-        assert not {"create_train", "create_eval", "submit_job", "propose_experiment"} & tools
+        assert {"create_train", "create_eval", "submit_job"} <= tools
+        assert "propose_experiment" not in tools
         if "find_data" in context["observations"]:
             assert context["observations"]["find_data"]["items"] == []
             return json.dumps({"tool": "ask", "question": "请先提供一个可用于文本分类的数据集。"}), {}
