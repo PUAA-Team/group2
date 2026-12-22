@@ -1,12 +1,13 @@
 # 大模型集成训练平台：项目资料索引
 
-- [登录与注册界面设计](./stage31-auth/登录与注册设计.md)
 - [训练助手](./stage22/训练助手.md) · 7 号模块的对话侧栏、工具接口、批量诊断、配置建议、可选模型与演示步骤。
 - [智能辅助与训练失败诊断](./stage22/智能辅助与失败诊断.md) · 7 号模块设计、前后对照、权限、验证与本地运行说明。
 
 训练可视化见 [训练监控与实验对比](./stage23-training/ReadMe.md)、[TensorBoard 与本地验收](./stage23-training/运行与验收.md) 和 [OpenAPI](./stage23-training/openapi.json)。Vue 正式入口与独立样例分开运行。
 
 ## 项目介绍
+
+- [登录与注册界面设计](./stage31-auth/登录与注册设计.md)
 
 训练日志与智能解释见 [设计与接口](./stage24-training-logs/ReadMe.md) 和 [本地验收](./stage24-training-logs/运行与验收.md)。
 
