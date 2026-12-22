@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from uuid import uuid4
 
@@ -103,6 +104,7 @@ def create_app(settings: Settings | None = None):
     app.state.settings = settings
     app.state.engine = make_engine(settings.db_url)
     app.state.sessions = make_session_factory(app.state.engine)
+    app.state.training_monitors = asyncio.Semaphore(64)
     install_handlers(app)
     app.add_middleware(RequestBoundary, settings=settings)
     app.add_middleware(CORSMiddleware, allow_origins=list(settings.allowed_origins),

@@ -13,13 +13,13 @@ from ..job_models import Job
 from ..job_schemas import JobInput, TrainConfig
 from ..models import Workspace
 from ..data_models import AnnotationResult
-from ..permissions import workspace_access
+from ..permissions import require_training_type, workspace_access
 from .annotations import apply_candidates, find_batch
 from .assistant_policy import policy_view, usable_connection
 from .assistant_sources import build_messages, collect_source, permission
 from .data_samples import source, read_source
 from .common import audit, commit, serialize
-from .jobs import inputs
+from .jobs import inputs, requested_device
 
 
 def find_request(db, workspace_id, request_id):
@@ -189,7 +189,10 @@ def _job_target(db, actor, request, payload):
     name = payload.name or f"{original.name[:80]}（智能参数）"
     draft = original.model_copy(update={"name": name, "config": TrainConfig(**config)})
     workspace_access(db, actor, request.workspace_id, "training.write")
-    inputs(db, request.workspace_id, draft)
+    model, _, _, _ = inputs(db, request.workspace_id, draft)
+    if draft.kind == "train":
+        require_training_type(db, actor, model.task_type)
+    requested_device(db, request.workspace_id, draft, actor, lock=True)
     job = Job(id=new_id("job"), workspace_id=request.workspace_id, created_by=actor.id,
               **draft.model_dump(mode="json"))
     db.add(job)

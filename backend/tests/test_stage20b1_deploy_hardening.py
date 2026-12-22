@@ -134,7 +134,13 @@ def check_nginx_template(path, https):
     assert depth == 0, path
     # 只允许 nginx 自身变量与 ${TLS_IP}，避免 envsubst 误替换。
     variables = set(re.findall(r"\$(\w+|\{\w+\})", text))
-    assert variables <= {"http_host", "remote_addr", "scheme", "{TLS_IP}"}, variables
+    assert variables <= {"http_host", "remote_addr", "scheme", "{TLS_IP}",
+                         "http_upgrade", "connection_upgrade"}, variables
+    # WebSocket uses an Nginx-defined map, never an additional envsubst input.
+    assert re.search(r"map \$http_upgrade \$connection_upgrade \{\s*default upgrade;\s*'' close;\s*\}", text)
+    assert "proxy_http_version 1.1;" in text
+    assert "proxy_set_header Upgrade $http_upgrade;" in text
+    assert "proxy_set_header Connection $connection_upgrade;" in text
 
 
 def test_nginx_https_template_headers_and_tls_ip():
