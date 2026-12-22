@@ -346,7 +346,11 @@ export async function load() {
       data = await loadAssistant(api, ctx, signal);
     } else if (!ctx.forbidden && ctx.workspace && ctx.path === "/datasets/new") {
       const target = ctx.params.get("dataset");
-      data = target ? { importTarget: (await api.request(`${base}/datasets/${encodeURIComponent(target)}`, { signal })).data } : {};
+      const [limits, dataset] = await Promise.all([
+        api.request(`${base}/dataset-import-limits`, { signal }),
+        target ? api.request(`${base}/datasets/${encodeURIComponent(target)}`, { signal }) : null,
+      ]);
+      data = { importTarget: dataset?.data, importLimits: limits.data };
     } else if (!ctx.forbidden && isComputePage(ctx.path)) {
       data = await loadCompute(api, ctx, signal);
     } else if (!ctx.forbidden && isWorkflowPage(ctx.path)) {

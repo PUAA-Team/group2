@@ -183,7 +183,7 @@ def submit_job(db, settings, actor, job, expected, *, finalize=None):
         path = resolve_key(settings, data.storage_key)
         if not path.is_file():
             raise Problem(409, "DATA_NOT_READY", "数据版本文件缺失")
-        rows, metadata = parse_samples(path.read_bytes(), dataset.task_type, data.filename, settings.max_samples)
+        rows, metadata = parse_samples(path.read_bytes(), dataset.task_type, data.filename, max(settings.max_samples, data.sample_count))
         if metadata["sha256"] != data.sha256:
             raise Problem(409, "DATA_CHANGED", "数据文件校验失败")
         if model.task_type != "llm_sft":

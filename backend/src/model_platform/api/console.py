@@ -64,6 +64,14 @@ def download_logs(workspace_id: str, job_id: str, actor: Actor, db: Db):
                 yield (str(message) + "\n").encode("utf-8")
 
     return StreamingResponse(content(), media_type="text/plain; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{job.id}.log"'})
+@router.get("/dataset-import-limits")
+def import_limits(workspace_id: str, request: Request, actor: Actor, db: Db):
+    from ..services.platform_settings import dataset_limits
+    workspace_access(db, actor, workspace_id, "datasets.write")
+    limits = dataset_limits(db, request.app.state.settings)
+    return response(request, {"max_samples": limits.max_samples, "max_upload_bytes": limits.max_upload_bytes})
+
+
 @router.post("/dataset-previews")
 async def preview_upload(workspace_id: str, request: Request, actor: Actor, db: Db,
                          task_type: DatasetTaskType = Form(), file: UploadFile = File(),

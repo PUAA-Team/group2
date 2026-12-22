@@ -9,6 +9,8 @@ from .schemas import Input
 SCOPES = {"configuration", "logs", "text_samples", "image_samples", "agent"}
 PARAMETERS = {"epochs", "batch_size", "learning_rate", "validation_ratio", "seed", "max_length", "lora_rank"}
 
+AI_OUTPUT_TOKEN_LIMIT = 8192
+
 
 class AIPolicyInput(Input):
     revision: int = Field(ge=0)
@@ -20,7 +22,7 @@ class AIPolicyInput(Input):
     daily_requests: int = Field(default=30, ge=1, le=1000)
     max_samples: int = Field(default=5, ge=1, le=20)
     max_characters: int = Field(default=12000, ge=1000, le=30000)
-    max_tokens: int = Field(default=1024, ge=128, le=4096)
+    max_tokens: int = Field(default=1024, ge=128, le=AI_OUTPUT_TOKEN_LIMIT)
 
     @model_validator(mode="after")
     def enabled_options(self):

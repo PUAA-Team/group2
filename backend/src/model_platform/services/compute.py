@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from ..compute_models import MANAGED_MOCK_PREFIX, ComputeDevice, ComputeNode, Enrollment
 from ..database import aware, new_id, utcnow
 from ..errors import Problem
+from .platform_settings import credential_days, platform_config
 from ..models import User, Workspace
 from ..permissions import require_action, workspace_access
 from ..security import digest
@@ -93,7 +94,7 @@ def register_node(db, settings, payload):
                        credential_digest=payload.credential_digest, approved=enrollment.auto_approve)
     db.add(node)
     node.slots, node.last_seen_at = payload.slots, utcnow()
-    node.credential_expires_at = utcnow() + timedelta(days=settings.worker_credential_days)
+    node.credential_expires_at = utcnow() + timedelta(days=credential_days(platform_config(db), settings))
     try:
         db.flush()
     except IntegrityError:
@@ -120,7 +121,7 @@ def rotate_credential(db, node, settings):
     if node.revoked:
         raise Problem(409, "NODE_REVOKED", "已撤销节点不能轮换凭据")
     raw = secrets.token_urlsafe(48)
-    expires_at = utcnow() + timedelta(days=settings.worker_credential_days)
+    expires_at = utcnow() + timedelta(days=credential_days(platform_config(db), settings))
     changed = db.execute(update(ComputeNode).where(
         ComputeNode.id == node.id, ComputeNode.credential_digest == node.credential_digest)
         .values(credential_digest=digest(raw), credential_expires_at=expires_at,

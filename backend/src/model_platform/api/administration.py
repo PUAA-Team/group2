@@ -4,7 +4,7 @@ from fastapi import APIRouter, Request
 from sqlalchemy import select
 
 from ..administration_models import ModelConnection
-from ..administration_schemas import ConnectionInput, PlatformConfig
+from ..administration_schemas import ConnectionInput, PlatformConfigUpdate
 from ..errors import response
 from ..permissions import effective_policy, require_admin
 from ..services.administration_queries import global_catalog, statistics
@@ -37,13 +37,13 @@ def public_branding(request: Request, db: Db):
 @router.get("/admin/settings")
 def settings(request: Request, actor: Actor, db: Db):
     require_admin(db, actor, "settings.manage")
-    return response(request, config_view(db))
+    return response(request, config_view(db, request.app.state.settings))
 
 
 @router.patch("/admin/settings")
-def update_settings(payload: PlatformConfig, request: Request, actor: Actor, db: Db, expected: Expected):
+def update_settings(payload: PlatformConfigUpdate, request: Request, actor: Actor, db: Db, expected: Expected):
     require_admin(db, actor, "settings.manage")
-    return response(request, save_config(db, actor, payload, expected))
+    return response(request, save_config(db, request.app.state.settings, actor, payload, expected))
 
 
 @router.get("/admin/model-connections")

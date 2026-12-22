@@ -69,7 +69,42 @@ def results_snapshot(app, admin, workspace):
     return base, spec, train, evaluation, other, unrelated
 
 
-def test_catalog_blank_category_paginates_and_aba_retains_both_observations(app, admin, workspace, monkeypatch):
+def test_catalog_two_pages_enumerate_versions_without_losing_first_page(app, admin, workspace, monkeypatch):
+    base, _, original = setup(app, admin, workspace)
+    app.state.settings = replace(app.state.settings, max_upload_bytes=1024 * 1024)
+    data(admin.post(base + "/presets", json={"task_types": ["image_classification", "llm_sft"]}))
+    for index in range(2):
+        data(admin.post(base + "/dataset-imports", data={"name": f"页间分页夹具 {index}", "task_type": "text_classification"},
+            files={"file": ("train.csv", FILE, "text/csv")}), 201)
+    with app.state.sessions() as db:
+        original_id = db.get(DatasetVersion, original["dataset_version_id"]).dataset_id
+    data(admin.post(base + "/datasets/" + original_id + "/versions",
+        files={"file": ("next.csv", FILE + b"added sample,b\n", "text/csv")}), 201)
+    target = configure(admin, base)
+
+    def choose(n, context):
+        if n == 1:
+            return {"tool": "find_data"}
+        current = context["observations"]["find_data"]
+        if n == 2:
+            assert current["total"] == 7 and current["next_page"] == 2 and len(current["items"]) == 5
+            return {"tool": "find_data", "page": current["next_page"]}
+        first = context["prior_observations"][0]["receipt"]["items"]
+        assert current["page"] == 2 and current["next_page"] is None and len(current["items"]) == 2
+        assert len({row["ref"] for row in first + current["items"]}) == 7
+        return {"tool": "finish", "note": "两个页面的可用版本。"}
+
+    mocked_model(monkeypatch, choose)
+    url = new_chat(admin, base, target, goal="请列出所有可用数据版本")
+    for _ in range(3):
+        deliver(app, admin, url)
+    state = pending(app, admin, url, "done")
+    pages = cards(state, "datasets")
+    assert [(page["page"], page["total"], len(page["rows"])) for page in pages] == [(1, 7, 5), (2, 7, 2)]
+    assert len({row["path"] for page in pages for row in page["rows"]}) == 6
+
+
+def test_catalog_blank_category_and_aba_retains_both_observations(app, admin, workspace, monkeypatch):
     base, _, _ = setup(app, admin, workspace)
     app.state.settings = replace(app.state.settings, max_upload_bytes=1024 * 1024)
     data(admin.post(base + "/presets", json={"task_types": ["image_classification", "llm_sft"]}))

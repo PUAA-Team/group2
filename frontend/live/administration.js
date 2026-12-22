@@ -73,11 +73,28 @@ export function renderManagement(ctx) {
   return pageHeader(titles[kind], '', kind === 'audit' ? auditExport(ctx) : '') + (kind === 'jobs' ? jobTabs(ctx) : '') + toolbar(ctx.q, spaceFilter(ctx) + jobFilters + types + filterControls(ctx), kind === "audit" ? "搜索操作" : "搜索名称") + table(heads, rows) + pager(ctx.data.pagination);
 }
 
+const numberText = value => Number.isFinite(value) ? new Intl.NumberFormat("zh-CN").format(value) : "—";
+const mib = value => new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 }).format(value) + " MiB";
+const policyValue = (configured, effective, unit) => configured == null
+  ? `${numberText(effective)} ${unit}（部署默认）`
+  : `${numberText(configured)} ${unit}`;
+
 function renderSettings(ctx) {
-  const config = ctx.data.settings;
+  const config = ctx.data.settings, effective = config.effective;
   const defaultGroup = ctx.groups?.find(g => g.id === config.default_group_id)?.name || (config.default_group_id || "未分组");
   return pageHeader("系统设置", "", btn("修改设置", "modal", "settings-edit", "primary")) +
-    card(`<div class="card-header"><h2>平台设置</h2></div>${fieldsInfo([["平台名称", e(config.platform_name)], ["邀请注册", tag(config.invitations_enabled ? "开启" : "关闭")], ["开放注册", tag(config.self_registration_enabled ? "开启" : "关闭")], ["默认注册用户组", e(defaultGroup)], ["全局并发上限", e(config.global_concurrent_jobs)], ["平台排队上限", e(config.max_queued_jobs ?? 10000)], ["单用户每分钟提交上限", e(config.user_submit_limit_per_minute ?? 60)], ["推理预留并发", e(config.inference_reserved_jobs ?? 2)], ["单文件上限", `${config.max_upload_mib} MiB`], ["样本数上限", e(config.max_samples)]])}`) +
+    card(`<div class="card-header"><h2>平台设置</h2></div>${fieldsInfo([["平台名称", e(config.platform_name)], ["邀请注册", tag(config.invitations_enabled ? "开启" : "关闭")], ["开放注册", tag(config.self_registration_enabled ? "开启" : "关闭")], ["默认注册用户组", e(defaultGroup)], ["全局并发上限", e(config.global_concurrent_jobs)], ["平台排队上限", e(config.max_queued_jobs ?? 10000)], ["单用户每分钟提交上限", e(config.user_submit_limit_per_minute ?? 60)], ["推理预留并发", e(config.inference_reserved_jobs ?? 2)]])}`) +
+    card(`<div class="card-header"><h2>数据导入与处理</h2></div>${fieldsInfo([
+      ["单文件上限", e(mib(config.max_upload_mib))],
+      ["单版本样本上限", e(numberText(config.max_samples))],
+      ["实际生效：单文件", e(mib((effective?.max_upload_bytes ?? config.max_upload_mib * 1048576) / 1048576))],
+      ["实际生效：样本数", e(numberText(effective?.max_samples ?? config.max_samples))],
+      ["图像归档条目上限", e(numberText(effective?.archive_entry_ceiling ?? 10020))],
+    ])}<p class="live-help">调高样本数不会放宽文件大小、图像归档及解压限制。降低上限不删除已有版本。</p>`) +
+    card(`<div class="card-header"><h2>凭据有效期</h2></div>${fieldsInfo([
+      ["密码重置码", e(policyValue(config.password_reset_code_minutes, effective?.password_reset_code_minutes ?? 15, "分钟"))],
+      ["Worker 凭据", e(policyValue(config.worker_credential_days, effective?.worker_credential_days ?? 90, "天"))],
+    ])}<p class="live-help">仅影响新签发或轮换；已发凭据不变。TLS、代理、数据库、安全密钥和节点心跳仍由部署配置管理。</p>`) +
     `<div class="section-heading"><h2>大模型连接</h2>${btn("新增连接", "modal", "connection-new", "primary")}</div>` +
     table(["连接", "服务地址", "模型", "能力", "凭据", "状态", "操作"], (ctx.data.connections || []).map(item => [item.name, raw(`<span class="live-source" title="${e(item.endpoint)}">${e(item.endpoint)}</span>`), item.model, raw(item.capabilities.map(capability => tag(capabilities[capability])).join(" ")), raw(tag(item.credential_set ? "已配置" : "未配置")), raw(badge(!item.active ? "停用" : item.health.status === "available" ? "连接成功" : item.health.status === "failed" ? "连接失败" : "未测试")), raw(`<div class="live-row-actions">${btn("配置", "admin-edit-connection", item.id)}${btn("测试连接", "admin-test-connection", item.id, "secondary", !item.active)}</div>`) ]));
 }
@@ -85,8 +102,10 @@ function renderSettings(ctx) {
 export function administrationDialog(modal, ctx) {
   const item = modal.item || {};
   if (modal.kind === "settings-edit") {
-    const config = ctx.data.settings;
-    return { title: "平台设置", fields: input("平台名称", "platform_name", config.platform_name, 'required maxlength="40"') + `<div class="live-field-grid">${input("全局并发上限", "global_concurrent_jobs", config.global_concurrent_jobs, 'required type="number" min="1" max="100"')}${input("平台排队上限", "max_queued_jobs", config.max_queued_jobs ?? 10000, 'required type="number" min="1" max="1000000"')}${input("单用户每分钟提交上限", "user_submit_limit_per_minute", config.user_submit_limit_per_minute ?? 60, 'required type="number" min="1" max="10000"')}${input("推理预留并发", "inference_reserved_jobs", config.inference_reserved_jobs ?? 2, 'required type="number" min="0" max="100"')}${input("单文件上限 / MiB", "max_upload_mib", config.max_upload_mib, 'required type="number" min="1" max="10"')}${input("单版本样本上限", "max_samples", config.max_samples, 'required type="number" min="2" max="10000"')}</div>` +
+    const config = ctx.data.settings, effective = config.effective;
+    const ceiling = Math.max(config.max_samples, effective?.sample_ceiling ?? 50000);
+    const uploadCeiling = Math.max(config.max_upload_mib, effective?.upload_ceiling_mib ?? 10);
+    return { title: "平台设置", fields: input("平台名称", "platform_name", config.platform_name, 'required maxlength="40"') + `<div class="live-field-grid">${input("全局并发上限", "global_concurrent_jobs", config.global_concurrent_jobs, 'required type="number" min="1" max="100"')}${input("平台排队上限", "max_queued_jobs", config.max_queued_jobs ?? 10000, 'required type="number" min="1" max="1000000"')}${input("单用户每分钟提交上限", "user_submit_limit_per_minute", config.user_submit_limit_per_minute ?? 60, 'required type="number" min="1" max="10000"')}${input("推理预留并发", "inference_reserved_jobs", config.inference_reserved_jobs ?? 2, 'required type="number" min="0" max="100"')}</div><h3>数据导入与处理</h3><div class="live-field-grid">${input("单文件上限 / MiB", "max_upload_mib", config.max_upload_mib, `required type="number" min="1" max="${e(uploadCeiling)}"`)}${input("单版本样本上限", "max_samples", config.max_samples, `required type="number" min="2" max="${e(ceiling)}"`)}</div><p class="live-help">样本数可调至 ${e(numberText(effective?.sample_ceiling ?? 50000))} 条；与文件大小及归档条目上限独立。</p><h3>凭据有效期</h3><div class="live-field-grid">${input("密码重置码 / 分钟", "password_reset_code_minutes", config.password_reset_code_minutes ?? "", 'type="number" min="5" max="30" placeholder="部署默认"')}${input("Worker 凭据 / 天", "worker_credential_days", config.worker_credential_days ?? "", 'type="number" min="1" max="365" placeholder="部署默认"')}</div><p class="live-help">留空沿用部署默认；只影响此后签发或轮换。</p>` +
       select("开放注册默认用户组", "default_group_id", options([["", "未分组"], ...(ctx.groups || []).map(group => [group.id, group.name])], config.default_group_id || "")) +
       `<label class="check-item"><input type="checkbox" name="invitations_enabled" ${config.invitations_enabled ? "checked" : ""}/>允许邀请注册</label>` +
       `<label class="check-item"><input type="checkbox" name="self_registration_enabled" ${config.self_registration_enabled ? "checked" : ""}/>允许开放自由注册</label>` };
@@ -107,7 +126,7 @@ export function administrationDialog(modal, ctx) {
 
 export async function saveAdministration(api, modal, form, ctx) {
   const item = modal.item || {}, base = `/workspaces/${modal.workspaceId}`;
-  if (modal.kind === "settings-edit") return { data: await api.request("/admin/settings", { method: "PATCH", revision: ctx.data.settings.revision, body: { platform_name: form.get("platform_name"), invitations_enabled: form.has("invitations_enabled"), self_registration_enabled: form.has("self_registration_enabled"), default_group_id: form.get("default_group_id") || null, ...Object.fromEntries(["global_concurrent_jobs", "max_queued_jobs", "user_submit_limit_per_minute", "inference_reserved_jobs", "max_upload_mib", "max_samples"].map(key => [key, Number(form.get(key))])) } }) };
+  if (modal.kind === "settings-edit") return { data: await api.request("/admin/settings", { method: "PATCH", revision: ctx.data.settings.revision, body: { platform_name: form.get("platform_name"), invitations_enabled: form.has("invitations_enabled"), self_registration_enabled: form.has("self_registration_enabled"), default_group_id: form.get("default_group_id") || null, ...Object.fromEntries(["global_concurrent_jobs", "max_queued_jobs", "user_submit_limit_per_minute", "inference_reserved_jobs", "max_upload_mib", "max_samples"].map(key => [key, Number(form.get(key))])), ...Object.fromEntries(["password_reset_code_minutes", "worker_credential_days"].filter(key => form.has(key)).map(key => [key, form.get(key) === "" ? null : Number(form.get(key))])) } }) };
   if (["connection-new", "connection-edit"].includes(modal.kind)) {
     const body = { name: form.get("name"), endpoint: form.get("endpoint"), model: form.get("model"), capabilities: form.getAll("capabilities"), active: form.has("active") };
     if (form.get("secret")) body.secret = form.get("secret");

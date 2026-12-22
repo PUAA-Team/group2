@@ -279,3 +279,45 @@ def test_assistant_retries_busy_status_write_without_repeating_provider(app, adm
         failed = db.get(AssistantRequest, first["id"])
         assert failed.status == "failed" and failed.error["code"] == "PROVIDER_OUTPUT_LIMIT"
         assert db.get(AssistantRequest, second["id"]).status == "succeeded"
+
+
+def test_output_token_limit_available_without_changing_daily_quota(app, admin, workspace, monkeypatch):
+    base, job = prepare(app, admin, workspace)
+    identifier = connection(admin)
+    initial = authorize(admin, base, identifier)
+    assert initial['max_tokens'] == 1024 and initial['daily_requests'] == 30
+    options = admin.get(base + '/assistant-options').json()['data']
+    assert options['policy_limits']['max_tokens'] == 8192
+    current = authorize(admin, base, identifier, max_tokens=8192)
+    assert current['max_tokens'] == 8192 and current['daily_requests'] == 30
+    assert admin.get(base + '/assistant-policy').json()['data'] == current
+    for override in ({'max_tokens': 8193}, {'daily_requests': 1001}):
+        invalid = admin.post(base + '/assistant-policy', json={**current, **override})
+        assert invalid.status_code == 422, invalid.text
+    assert admin.get(base + '/assistant-policy').json()['data'] == current
+
+    calls = mock_completion(monkeypatch, {'suggestions': [
+        {'field': 'batch_size', 'value': 4, 'reason': '控制内存占用'}]})
+    item = preview(admin, base, identifier, job=job)
+    assert item['max_tokens'] == item['preview']['max_tokens'] == 8192
+    queue(admin, base, item)
+    assert run_assistant(app.state.sessions, app.state.settings)
+    assert [call['max_tokens'] for call in calls] == [8192]
+
+
+def test_member_cannot_increase_workspace_model_output_limit(app, admin, workspace):
+    from conftest import create_user, login
+    from fastapi.testclient import TestClient
+    from model_platform.models import Membership
+
+    member = create_user(admin, account='assistant_member')
+    with app.state.sessions() as db:
+        db.add(Membership(workspace_id=workspace, user_id=member['id'], role='member'))
+        db.commit()
+    base = f'/api/v1/workspaces/{workspace}'
+    original = authorize(admin, base, connection(admin))
+    with TestClient(app) as client:
+        login(client, member['account'])
+        denied = client.post(base + '/assistant-policy', json={**original, 'max_tokens': 8192})
+    assert denied.status_code == 403, denied.text
+    assert admin.get(base + '/assistant-policy').json()['data'] == original

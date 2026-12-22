@@ -20,7 +20,7 @@ def inference_suggestion(db, settings, workspace_id, version):
     if not path.is_file():
         return fallback
     try:
-        rows, metadata = parse_samples(path.read_bytes(), dataset.task_type, data.filename, settings.max_samples)
+        rows, metadata = parse_samples(path.read_bytes(), dataset.task_type, data.filename, max(settings.max_samples, data.sample_count))
     except (Problem, OSError):
         return fallback
     if metadata["sha256"] != data.sha256 or parent.snapshot.get("dataset_sha256") != data.sha256:

@@ -46,3 +46,12 @@ test("获取完整可选列表时按服务端分页读取，保留查询范围",
   assert.deepEqual(await api.all("/workspaces?q=team"), [{ id: 1 }, { id: 2 }]);
   assert.equal(paths.length, 2); assert.match(paths[1], /q=team&page=2/);
 });
+
+test("结构化的业务错误保留可操作提示，只有字段校验改写为表单提示", () => {
+  const limit = new ApiError("样本数超限：当前上限 10,000 条", 422, "SAMPLE_LIMIT_EXCEEDED",
+    [{ limit: 10000, observed_samples: 10001, count_exact: false }]);
+  assert.equal(errorMessage(limit), limit.message);
+  const invalid = new ApiError("输入校验失败", 422, "VALIDATION_ERROR",
+    [{ loc: ["body", "max_samples"], type: "less_than_equal" }]);
+  assert.equal(errorMessage(invalid), "请检查单版本样本上限的内容或格式");
+});

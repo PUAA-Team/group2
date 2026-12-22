@@ -3,6 +3,7 @@ from urllib.parse import urlsplit
 
 from pydantic import Field, ValidationError, field_validator, model_validator
 
+from .config import DEFAULT_DATASET_SAMPLES, MAX_DATASET_SAMPLES, MAX_DATASET_UPLOAD_MIB
 from .schemas import Input, UserCreate
 
 
@@ -11,12 +12,29 @@ class PlatformConfig(Input):
     invitations_enabled: bool = True
     self_registration_enabled: bool = False
     default_group_id: str | None = None
-    max_upload_mib: int = Field(default=10, ge=1, le=10)
-    max_samples: int = Field(default=10000, ge=2, le=10000)
+    max_upload_mib: int = Field(default=MAX_DATASET_UPLOAD_MIB, ge=1, le=MAX_DATASET_UPLOAD_MIB)
+    max_samples: int = Field(default=DEFAULT_DATASET_SAMPLES, ge=2, le=MAX_DATASET_SAMPLES)
+    password_reset_code_minutes: int | None = Field(default=None, ge=5, le=30)
+    worker_credential_days: int | None = Field(default=None, ge=1, le=365)
     global_concurrent_jobs: int = Field(default=16, ge=1, le=100)
     max_queued_jobs: int = Field(default=10000, ge=1, le=1000000)
     user_submit_limit_per_minute: int = Field(default=60, ge=1, le=10000)
     inference_reserved_jobs: int = Field(default=2, ge=0, le=100)
+
+
+class EffectivePlatformLimits(Input):
+    max_upload_bytes: int
+    max_samples: int
+    sample_ceiling: int
+    upload_ceiling_mib: int
+    archive_entry_ceiling: int
+    password_reset_code_minutes: int
+    worker_credential_days: int
+
+
+class PlatformConfigUpdate(PlatformConfig):
+    # Clients may round-trip GET; the computed view is never a writable setting.
+    effective: EffectivePlatformLimits | None = Field(default=None, exclude=True)
 
 
 class CloudModelInput(Input):

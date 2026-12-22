@@ -8,7 +8,7 @@ from pathlib import Path
 import zipfile
 
 from ..errors import Problem
-from .dataset_files import parse_samples, validate_filename
+from .dataset_files import parse_samples, sample_limit_problem, validate_filename
 from .image_files import tar_to_zip, validate_archive
 
 TARGETS = {
@@ -20,18 +20,18 @@ TARGETS = {
 SUFFIX = {'text_classification': '.csv', 'text_multilabel': '.csv', 'llm_sft': '.jsonl', 'image_classification': '.zip'}
 
 
-def prepare_archive(content, task, filename, max_samples):
+def prepare_archive(content, task, filename):
     validate_filename(filename)
     if task != 'image_classification' or not filename.lower().endswith(('.tar', '.tar.gz', '.tgz')):
         return content, filename, None
-    converted = tar_to_zip(content, max_samples)
+    converted = tar_to_zip(content)
     source = {'filename': filename, 'sha256': hashlib.sha256(content).hexdigest(),
               'size_bytes': len(content)}
     return converted, 'converted.zip', source
 
 
 def mapping_error():
-    return Problem(422, 'INVALID_COLUMN_MAPPING', '请检查文件字段、映射、必填值及样本数量')
+    return Problem(422, 'INVALID_COLUMN_MAPPING', '请检查文件字段、列映射和必填值')
 
 
 def unique_object(pairs):
@@ -62,7 +62,7 @@ def source_rows(content, task, filename, max_samples):
     try:
         if task == 'image_classification':
             with zipfile.ZipFile(io.BytesIO(content)) as archive:
-                validate_archive(archive, max_samples)
+                validate_archive(archive)
                 text = archive.read('labels.csv').decode('utf-8-sig')
         else:
             text = content.decode('utf-8-sig')
@@ -78,8 +78,10 @@ def source_rows(content, task, filename, max_samples):
                 for key in row:
                     if key not in columns:
                         columns.append(key)
-                if len(rows) > max_samples or len(columns) > 64:
-                    raise ValueError('limit')
+                if len(rows) > max_samples:
+                    raise sample_limit_problem(max_samples)
+                if len(columns) > 64:
+                    raise ValueError('column limit')
         else:
             reader = csv.DictReader(io.StringIO(text, newline=''), strict=True)
             columns, rows = reader.fieldnames or [], []
@@ -88,7 +90,7 @@ def source_rows(content, task, filename, max_samples):
                     raise ValueError('row')
                 rows.append(row)
                 if len(rows) > max_samples:
-                    raise ValueError('limit')
+                    raise sample_limit_problem(max_samples)
         if not rows or not columns or len(columns) > 64 or len(set(columns)) != len(columns):
             raise ValueError('columns')
         if any(not isinstance(key, str) or not key.strip() or len(key) > 128 or any(ord(c) < 32 for c in key) for key in columns):
@@ -99,7 +101,7 @@ def source_rows(content, task, filename, max_samples):
 
 
 def inspect_columns(content, task, filename, max_samples):
-    prepared, prepared_name, _ = prepare_archive(content, task, filename, max_samples)
+    prepared, prepared_name, _ = prepare_archive(content, task, filename)
     columns, rows = source_rows(prepared, task, prepared_name, max_samples)
     return {'columns': columns, 'sample_count': len(rows),
         'targets': [{'name': name, 'required': required} for name, required in TARGETS[task]],
@@ -109,7 +111,7 @@ def inspect_columns(content, task, filename, max_samples):
 
 def normalize_upload(content, task, filename, max_samples, mapping=None):
     original_content, original_name = content, filename
-    content, filename, archive_source = prepare_archive(content, task, filename, max_samples)
+    content, filename, archive_source = prepare_archive(content, task, filename)
     if mapping is None:
         rows, metadata = parse_samples(content, task, filename, max_samples)
         provenance = {'operation': 'archive_conversion', 'source': archive_source} if archive_source else {}

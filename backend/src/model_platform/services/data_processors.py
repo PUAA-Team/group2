@@ -9,6 +9,7 @@ from PIL import Image, ImageEnhance, ImageOps
 
 from ..errors import Problem
 from .data_samples import encode_rows
+from .dataset_files import sample_limit_problem
 from .multilabel import encode_labels, label_list
 
 
@@ -66,8 +67,9 @@ def process_data(task_type, rows, content, kind, options, check, max_samples):
                 output.extend(part)
         return [(name, *encode_rows(task_type, output, content)) for name, output in zip(("train", "validation", "test"), partitions)]
     methods = options["methods"]
-    if len(rows) * (1 + len(methods)) > max_samples:
-        raise Problem(422, "TOO_MANY_SAMPLES", "增强结果超过当前样本上限")
+    count = len(rows) * (1 + len(methods))
+    if count > max_samples:
+        raise sample_limit_problem(max_samples, count, exact=True)
     result, extra = [], {}
     if task_type in {"text_classification", "text_multilabel"}:
         for i, row in enumerate(rows):
