@@ -116,11 +116,12 @@ def issue_password_reset_code(payload: PasswordResetCodeIssue, request: Request,
     settings = request.app.state.settings
     db.execute(delete(PasswordResetCode).where(
         PasswordResetCode.user_id == user.id, PasswordResetCode.used_at.is_(None)))
+    from ..services.platform_settings import password_reset_minutes, platform_config
     raw = _new_reset_code()
     item = PasswordResetCode(
         id=new_id("prc"), user_id=user.id,
         code_digest=_reset_code_digest(raw, settings.resolved_csrf_secret),
-        expires_at=now + timedelta(minutes=settings.password_reset_code_minutes),
+        expires_at=now + timedelta(minutes=password_reset_minutes(platform_config(db), settings)),
         created_by=actor.id)
     db.add(item)
     audit(db, actor, "auth.password.reset_code.issue", user.id)
@@ -133,7 +134,7 @@ def issue_password_reset_code(payload: PasswordResetCodeIssue, request: Request,
 def reset_password_by_code(payload: PasswordReset, request: Request, db: Db):
     """用户凭重置码自助重置密码（Stage 20A-1）。
 
-    码 15 分钟过期、一次有效；重置成功后改密码、踢出该用户全部历史
+    码在签发指定时间过期、一次有效；重置成功后改密码、踢出该用户全部历史
     会话并清除登录限流计数。未知账号与错误/过期码返回同一错误，
     不泄露账号是否存在；猜码失败计入账号桶，暴力猜码会触发账号锁定，
     但已锁定的账号仍可凭有效码重置（重置即是锁定的恢复路径）。

@@ -2,12 +2,15 @@ import { badge, breadcrumb, btn, can, card, DATASET_TASKS, e, fieldsInfo, input,
 
 const formats = { text_classification: ["CSV", ".csv", "text,label\n示例文本,类别A"], text_multilabel: ["CSV", ".csv", "text,labels\n示例文本,类别A|类别B"], image_classification: ["ZIP / TAR", ".zip,.tar,.tar.gz,.tgz", "labels.csv\nfilename,label\nimages/sample.png,类别A"], llm_sft: ["JSONL", ".jsonl", '{"instruction":"任务指令","input":"输入内容","output":"预期输出"}'] };
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+export const uploadLimitText = bytes => bytes % 1048576 === 0 ? `${bytes / 1048576} MiB`
+  : bytes % 1024 === 0 ? `${bytes / 1024} KiB` : `${bytes} 字节`;
 
 function checkImportFile(draft) {
   if (!draft.file) throw new Error('请选择数据文件');
   const [name, suffix] = formats[draft.task_type] || [];
   if (!suffix || !suffix.split(',').some(extension => draft.file.name.toLowerCase().endsWith(extension))) throw new Error(`当前任务请上传 ${name || '受支持格式'} 文件`);
-  if (draft.file.size > MAX_UPLOAD_BYTES) throw new Error('文件超过 10 MiB 上限，请缩小文件后重试');
+  const limit = draft.limits?.max_upload_bytes ?? MAX_UPLOAD_BYTES;
+  if (draft.file.size > limit) throw new Error(`文件超过 ${uploadLimitText(limit)} 上限，请缩小文件后重试`);
 }
 
 const mappingLabels = { text: "文本", label: "标签", labels: "多标签", filename: "图片路径", instruction: "指令", input: "输入", output: "输出" };
@@ -29,6 +32,7 @@ export function ensureImport(ctx) {
     const dataset = ctx.data.importTarget;
     ctx.importDraft = { key: target, workspaceId: ctx.workspace.id, datasetId: dataset?.id || null, name: dataset?.name || "", task_type: dataset?.task_type || "text_classification", description: "", file: null, preview: null, inspection: null, columnMapping: null, inspecting: false, inspectionToken: 0, error: "" };
   }
+  ctx.importDraft.limits = ctx.data.importLimits;
   return ctx.importDraft;
 }
 
@@ -48,7 +52,7 @@ export function renderDatasetImport(ctx) {
       : '每行一个 JSON 对象，instruction 和 output 必填，input 可留空。';
   const basic = card(`<div class="card-header"><h2>基本信息</h2></div><div class="stack">${input("数据集名称", "name", draft.name, `required maxlength="100" ${draft.datasetId ? "readonly" : ""}`)}${select("任务类型", "task_type", options(Object.entries(DATASET_TASKS), draft.task_type), `data-import-task ${draft.datasetId ? "disabled" : ""}`)}</div>`, "console-import-basic");
   const templateCard = card(`<div class="card-header"><h2>格式模板</h2>${btn("下载模板", "template", draft.task_type)}</div><pre class="template-preview">${e(template)}</pre>`, "console-import-template");
-  const upload = card(`<div class="card-header"><h2>上传文件</h2>${tag(format)}</div>${filePicker(draft, accept)}<p class="live-help">${e(formatHelp)}单文件上限 10 MiB；实际限制以平台设置为准。</p>${fieldsInfo([["文件大小", draft.file ? `${(draft.file.size / 1024).toFixed(1)} KiB` : "--"]])}<div class="heading-actions">${btn("校验并预览", "import-preview", "", "secondary", !draft.file || draft.inspecting)}</div>`, "console-import-upload");
+  const upload = card(`<div class="card-header"><h2>上传文件</h2>${tag(format)}</div>${filePicker(draft, accept)}<p class="live-help">${e(formatHelp)}单文件上限 ${e(uploadLimitText(draft.limits?.max_upload_bytes ?? MAX_UPLOAD_BYTES))}${draft.limits?.max_samples ? `；单版本最多 ${e(new Intl.NumberFormat("zh-CN").format(draft.limits.max_samples))} 条` : ""}。</p>${fieldsInfo([["文件大小", draft.file ? `${(draft.file.size / 1024).toFixed(1)} KiB` : "--"]])}<div class="heading-actions">${btn("校验并预览", "import-preview", "", "secondary", !draft.file || draft.inspecting)}</div>`, "console-import-upload");
   const mapping = card(`<div class="card-header"><h2>字段映射</h2></div>${mappingFields(draft)}`, "console-import-mapping");
   const importingVersion = !!draft.datasetId;
   return breadcrumb([["数据集", "/datasets"], [importingVersion ? "导入数据版本" : "导入数据集"]]) + pageHeader(importingVersion ? "导入数据版本" : "导入数据集") +

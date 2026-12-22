@@ -22,3 +22,19 @@ test("平台设置展示并编辑排队上限与单用户提交频率", () => {
   assert.match(dialog.fields, /name="user_submit_limit_per_minute"[^>]*value="60"/);
   assert.match(dialog.fields, /name="inference_reserved_jobs"[^>]*value="2"/);
 });
+
+test("管理员页面区分配置和运行时限制，允许设置三万以上样本", () => {
+  const data = { settings: { ...config, max_samples: 40000, password_reset_code_minutes: null,
+    worker_credential_days: 45, effective: { max_samples: 40000, sample_ceiling: 50000,
+      max_upload_bytes: 8 * 1048576, archive_entry_ceiling: 10020, password_reset_code_minutes: 17 } }, connections: [] };
+  const ctx = { path: "/admin/settings", data, groups: [] };
+  const html = renderManagement(ctx);
+  assert.match(html, /实际生效：样本数/);
+  assert.match(html, /40,000/);
+  assert.match(html, /8 MiB/);
+  assert.match(html, /10,020/);
+  assert.match(html, /17 分钟（部署默认）/);
+  const { fields } = administrationDialog({ kind: "settings-edit" }, ctx);
+  assert.match(fields, /name="max_samples"[^>]*value="40000"[^>]*max="50000"/);
+  assert.match(fields, /name="worker_credential_days"[^>]*value="45"/);
+});

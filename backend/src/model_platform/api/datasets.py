@@ -160,7 +160,7 @@ def version_report(workspace_id: str, dataset_id: str, version_id: str, request:
         raise Problem(404, "NOT_FOUND", "数据版本不存在")
     settings = request.app.state.settings
     _, content, actual_sha = read_verified(settings, version.storage_key, version.sha256, missing_message="版本文件暂不可读")
-    rows, metadata = parse_samples(content, dataset.task_type, version.filename, settings.max_samples)
+    rows, metadata = parse_samples(content, dataset.task_type, version.filename, max(settings.max_samples, version.sample_count))
     total = len(rows)
     empty_labels = 0
     distribution = []

@@ -7,10 +7,22 @@ import zipfile
 
 from PIL import Image, UnidentifiedImageError
 
+from ..config import DEFAULT_DATASET_SAMPLES
 from ..errors import Problem
+from .dataset_files import sample_limit_problem
 
 
-def tar_to_zip(content, max_samples):
+# 归档结构和解压安全边界不随管理员配置的文本样本上限增加。
+MAX_IMAGE_ARCHIVE_ENTRIES = DEFAULT_DATASET_SAMPLES + 20
+
+
+def archive_entry_problem():
+    return Problem(422, "ARCHIVE_ENTRY_LIMIT_EXCEEDED",
+                   f"图像归档超过 {MAX_IMAGE_ARCHIVE_ENTRIES:,} 个条目上限，请拆分数据包。",
+                   [{"limit": MAX_IMAGE_ARCHIVE_ENTRIES}])
+
+
+def tar_to_zip(content):
     """校验 TAR 条目并转换为下游统一读取的 ZIP，不向磁盘解包。"""
     output = io.BytesIO()
     try:
@@ -19,7 +31,9 @@ def tar_to_zip(content, max_samples):
             for member in source:
                 count += 1
                 name, path = member.name, PurePosixPath(member.name)
-                if (count > max_samples + 20 or name in names or path.is_absolute() or
+                if count > MAX_IMAGE_ARCHIVE_ENTRIES:
+                    raise archive_entry_problem()
+                if (name in names or path.is_absolute() or
                         '..' in name.split('/') or '\\' in name or ':' in name or
                         not (member.isfile() or member.isdir())):
                     raise ValueError('压缩包路径或条目类型无效')
@@ -41,10 +55,10 @@ def tar_to_zip(content, max_samples):
         raise Problem(422, 'INVALID_IMAGE_DATASET', '图像压缩包无效，请检查图片、labels.csv、路径和大小限制') from None
 
 
-def validate_archive(archive, max_samples):
+def validate_archive(archive):
     infos = archive.infolist()
-    if len(infos) > max_samples + 20:
-        raise ValueError("文件数量超过限制")
+    if len(infos) > MAX_IMAGE_ARCHIVE_ENTRIES:
+        raise archive_entry_problem()
     names, total = set(), 0
     for item in infos:
         name, path = item.filename, PurePosixPath(item.filename)
@@ -60,7 +74,7 @@ def validate_archive(archive, max_samples):
 def image_rows(content, max_samples):
     try:
         with zipfile.ZipFile(io.BytesIO(content)) as archive:
-            names = validate_archive(archive, max_samples)
+            names = validate_archive(archive)
             reader = csv.DictReader(io.StringIO(archive.read("labels.csv").decode("utf-8-sig")), strict=True)
             if reader.fieldnames != ["filename", "label"]:
                 raise ValueError("labels.csv 需要 filename,label 两列")
@@ -68,6 +82,8 @@ def image_rows(content, max_samples):
             with warnings.catch_warnings():
                 warnings.simplefilter("error", Image.DecompressionBombWarning)
                 for row in reader:
+                    if len(rows) >= max_samples:
+                        raise sample_limit_problem(max_samples)
                     if None in row or any(value is None for value in row.values()):
                         raise ValueError("标签行无效")
                     filename, label = row["filename"], row["label"].strip()
@@ -79,8 +95,6 @@ def image_rows(content, max_samples):
                             raise ValueError("图片格式或尺寸超限")
                         image.verify()
                     rows.append({"filename": filename, "label": label})
-                    if len(rows) > max_samples:
-                        raise ValueError("样本数量超过限制")
             if not rows:
                 raise ValueError("没有图片样本")
             return rows
