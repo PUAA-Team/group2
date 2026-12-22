@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { api, ctx, navigate } from "@/stores/app";
 import { errorMessage } from "@/api/client";
 
@@ -9,26 +9,73 @@ const emit = defineEmits<{ changed: [] }>();
 const scope = ctx.workspace!.id;
 const path = "/workspaces/" + encodeURIComponent(scope) + "/adaptive-agents";
 const answer = ref(""), busy = ref(false), error = ref("");
+const feed = ref<HTMLElement>(), input = ref<HTMLTextAreaElement>();
+type ChatMessage = { role: "user" | "assistant"; text: string; key?: string; at?: string };
+type Trace = { label: string; tool?: string; value?: Record<string, unknown>; at: string; links?: Array<{ path: string; label: string }> };
+type HistoryItem = { sequence: number; kind: "message"; payload: ChatMessage } | { sequence: number; kind: "event"; payload: Trace };
+type HistoryPage = { items: HistoryItem[]; before: number | null };
+type Timeline = { time: number; key: string; message: ChatMessage } | { time: number; key: string; event: Trace };
+type Destination = { endpoint: string; model: string };
+type QueuedMessage = { text: string; key: string };
+let identity: { text: string; key: string } | undefined;
 type State = {
-  id: string; goal: string; engine: "direct" | "legacy"; status: string; revision: number; round_count: number; round_limit: number;
+  id: string; goal: string; engine: "direct" | "legacy"; status: string; revision: number;
+  messages?: ChatMessage[]; history?: HistoryPage; queued?: QueuedMessage[]; ongoing_delivery?: boolean; model_target?: Destination;
   model_status?: string; preview_stale?: boolean; restricted?: boolean;
   preview?: { request_id: string; digest: string; expires_at: string; details: {
     connection: Connection; text: string; system: string; max_tokens: number } };
   pending?: { tool?: string; nonce?: string; summary?: Record<string, unknown>; message?: string; note?: string;
-    question?: string; path?: string; reusable?: boolean; expires?: string };
+    question?: string; path?: string; reusable?: boolean; expires?: string; retry_model?: boolean };
   observations?: { observe_job?: Record<string,{ kind: string; status: string; metrics?: Record<string, number>; artifact_ready?: boolean }> };
-  trace?: Array<{ label: string; tool?: string; value?: Record<string, unknown>; at: string; links?: Array<{ path: string; label: string }> }>;
+  trace?: Trace[];
 };
 const selected = ref<State | null>(null);
-const jobReceipts = computed(() => Object.entries(selected.value?.observations?.observe_job || {}));
-const jobStatus: Record<string, string> = { succeeded: "成功", failed: "失败", cancelled: "已取消",
-  stopped: "已停止", wait_timeout: "等待超时", draft: "草稿" };
-const metricLabels: Record<string, string> = { accuracy: "准确率", macro_f1: "Macro F1", loss: "Loss", samples: "样本数", sample_count: "样本数" };
-function metricValue(name: string, value: number) {
-  return name === "accuracy" && value >= 0 && value <= 1 ? `${Number((value * 100).toFixed(2))}%` : String(value);
+const earlier = ref<HistoryItem[]>([]), earlierBefore = ref<number | null | undefined>(undefined);
+const before = computed(() => earlierBefore.value === undefined ? selected.value?.history?.before : earlierBefore.value);
+const chat = computed<ChatMessage[]>(() => selected.value?.messages || (selected.value ?
+  [{ role: "user", text: selected.value.goal }] : []));
+const canQueue = computed(() => selected.value && !terminal.has(selected.value.status) && selected.value.status !== "input");
+const canSend = computed(() => selected.value && !selected.value.restricted && (props.legacyArchive ?
+  selected.value.status === "input" : Boolean(selected.value.model_target) &&
+    (selected.value.ongoing_delivery || terminal.has(selected.value.status) || selected.value.status === "input")));
+const quietEvents = new Set(["生成逐次外发预览", "收到后续消息", "需要补充条件", "智能体结束"]);
+const timeline = computed<Timeline[]>(() => {
+  const page = selected.value?.history?.items || [];
+  if (selected.value?.restricted) return [];
+  if (page.length) {
+    const entries = [...new Map([...earlier.value, ...page].map(entry => [entry.sequence, entry])).values()];
+    return entries.sort((a, b) => a.sequence - b.sequence).flatMap<Timeline>(entry => entry.kind === "message"
+      ? [{ message: entry.payload, key: "record-" + entry.sequence, time: entry.sequence }]
+      : quietEvents.has(entry.payload.label) ? [] : [{ event: entry.payload, key: "record-" + entry.sequence, time: entry.sequence }]);
+  }
+  const events = (selected.value?.trace || []).filter(event => !quietEvents.has(event.label));
+  return [
+    ...chat.value.map((message, i) => ({ message, key: "msg-" + (message.key || i), time: Date.parse(message.at || "") || 0 })),
+    ...events.map((event, i) => ({ event, key: "evt-" + event.at + i, time: Date.parse(event.at) || 0 })),
+  ].sort((a, b) => a.time - b.time);
+});
+type ConversationBlock = { key: string; message: ChatMessage } | { key: string; events: Trace[] };
+const blocks = computed(() => {
+  const result: ConversationBlock[] = [];
+  for (const entry of timeline.value) {
+    if ("message" in entry) result.push({ key: entry.key, message: entry.message });
+    else {
+      const previous = result.at(-1);
+      if (previous && "events" in previous) previous.events.push(entry.event);
+      else result.push({ key: entry.key, events: [entry.event] });
+    }
+  }
+  return result;
+});
+function eventCaption(events: Trace[]) {
+  const labels = [...new Set(events.map(entry => entry.tool && tools[entry.tool]).filter(Boolean))];
+  const last = events.at(-1)?.label || "处理记录";
+  if (last === "等待批准工具" || last === "批准工具") return last + (labels.length ? " · " + labels.at(-1) : "");
+  if (labels.length) return labels.length <= 2 ? labels.join(" · ") : labels.slice(0, 2).join(" · ") + " 等操作";
+  return last;
 }
-const labels: Record<string, string> = { planning: "准备下一轮", model: "模型步骤", tool: "处理工具选择", tool_approval: "等待批准工具",
-  waiting_experiment: "等待旧实验结果", waiting_tool: "等待平台任务", input: "需要你的输入", done: "已完成", failed: "已停止", cancelled: "已取消" };
+const labels: Record<string, string> = { planning: "准备中", model: "处理中", tool: "使用工具", tool_approval: "待批准",
+  waiting_experiment: "等待旧实验结果", waiting_tool: "等待平台任务", input: "等你回复", done: "可以继续提问", failed: "已停止", cancelled: "已取消" };
 const tools: Record<string, string> = { find_data: "查找数据版本", find_models: "查找模型版本", find_resources: "查询资源",
   find_jobs: "查询本人训练", split_data: "划分独立数据", observe_data: "查看处理结果", publish_data: "保存处理后数据",
   create_train: "创建训练草稿", submit_job: "提交任务", observe_job: "观察任务及产物",
@@ -62,14 +109,14 @@ async function select(id: string) {
   if (!id) return;
   await update(async () => {
     const state = await load(id);
-    if (onScope()) { selected.value = state; answer.value = ""; }
+    if (onScope()) { selected.value = state; answer.value = ""; earlier.value = []; earlierBefore.value = undefined; }
   });
 }
 async function refresh() {
   if (!onScope() || busy.value || document.hidden) return;
   try {
     const id = selected.value?.id;
-    if (id && selected.value && !terminal.has(selected.value.status)) {
+    if (id && selected.value) {
       const state = await load(id);
       if (onScope() && !busy.value && selected.value?.id === id && state.revision >= selected.value.revision)
         selected.value = state;
@@ -85,9 +132,62 @@ async function act(kind: string, mode?: string) {
   await update(async () => {
     const { data } = await api.request<State>(path + "/" + encodeURIComponent(item.id) + "/" + kind,
                                            { method: "POST", body });
-    if (onScope()) { selected.value = data; answer.value = ""; emit("changed"); }
+    if (onScope()) { selected.value = data; if (kind === "resume") answer.value = ""; emit("changed"); }
   });
 }
+async function submit() {
+  const item = selected.value, text = answer.value.trim();
+  if (!item || !text || !canSend.value || busy.value) return;
+  if (Array.from(text).length > 800) { error.value = "一条消息最多 800 字。"; return; }
+  if (props.legacyArchive) return act("resume");
+  if (identity?.text !== text) identity = { text, key: Array.from(crypto.getRandomValues(new Uint8Array(16)),
+    byte => byte.toString(16).padStart(2, "0")).join("") };
+  const key = identity.key;
+  await update(async () => {
+    const { data } = await api.request<State>(path + "/" + encodeURIComponent(item.id) + "/messages",
+      { method: "POST", body: { key, message: text, delivery: item.model_target } });
+    if (onScope()) {
+      selected.value = data;
+      if (answer.value.trim() === text) answer.value = "";
+      identity = undefined;
+      emit("changed");
+      await nextTick();
+      if (feed.value) feed.value.scrollTop = feed.value.scrollHeight;
+      input.value?.focus();
+    }
+  });
+}
+async function loadEarlier() {
+  const item = selected.value, cursor = before.value;
+  if (!item || !cursor) return;
+  const scroll = feed.value?.scrollTop || 0, height = feed.value?.scrollHeight || 0;
+  await update(async () => {
+    const { data } = await api.request<HistoryPage>(path + "/" + encodeURIComponent(item.id) + "/history?before=" + cursor);
+    if (onScope()) {
+      earlier.value = [...data.items, ...earlier.value];
+      earlierBefore.value = data.before;
+      await nextTick();
+      if (feed.value) feed.value.scrollTop = scroll + feed.value.scrollHeight - height;
+    }
+  });
+}
+async function removeQueued(key: string) {
+  const item = selected.value;
+  if (!item) return;
+  await update(async () => {
+    const { data } = await api.request<State>(path + "/" + encodeURIComponent(item.id) + "/messages/" +
+      encodeURIComponent(key), { method: "DELETE" });
+    if (onScope()) selected.value = data;
+  });
+}
+function enter(event: KeyboardEvent) {
+  if (!event.isComposing && !event.shiftKey) { event.preventDefault(); void submit(); }
+}
+watch(() => [timeline.value.length, selected.value?.status, !!selected.value?.preview], () => {
+  const el = feed.value;
+  const keepPosition = el && el.scrollHeight - el.clientHeight - el.scrollTop > 90;
+  if (!keepPosition) void nextTick(() => { if (feed.value) feed.value.scrollTop = feed.value.scrollHeight; });
+});
 function jump(target: string) {
   if (["/datasets/new", "/datasets/new?source=hf", "/models", "/runs", "/monitor"].includes(target)) navigate(target);
 }
@@ -100,86 +200,174 @@ onUnmounted(() => { disposed = true; clearInterval(interval); });
 
 <template>
   <section class="adaptive" aria-label="助手会话">
-    <p v-if="error" role="alert" class="danger">{{ error }}</p>
-    <p v-if="!selected && busy" role="status">正在读取会话…</p>
-    <button v-if="!selected && error" class="quiet" type="button" @click="select(initialRun)">重试加载</button>
-    <article v-if="selected" aria-label="智能体进度">
-      <h3 class="goal-bubble">{{ selected.goal }}</h3>
-      <p aria-live="polite">{{ labels[selected.status] || selected.status }} · {{ selected.round_count }} / {{ selected.round_limit }} 轮</p>
-      <p v-if="selected.restricted" role="status">业务权限已变化，现有回执不能继续显示或外发。</p>
-      <p v-if="selected.preview_stale" role="alert">该模型预览已失效，请取消后新建，不会自动发送。</p>
-      <p v-if="selected.pending?.message && selected.status === 'failed'" role="alert">{{ selected.pending.message }}</p>
-      <section v-if="selected.preview" class="card" aria-label="本轮模型外发预览">
-        <h4>发送给 {{ selected.preview.details.connection.name }} · {{ selected.preview.details.connection.model }}？</h4>
-        <p>服务地址：{{ selected.preview.details.connection.endpoint }} · 输出上限 {{ selected.preview.details.max_tokens }} Token</p>
-        <p>本次到期：{{ new Date(selected.preview.expires_at).toLocaleString() }}</p>
-        <pre>{{ selected.preview.details.text }}</pre>
-        <details><summary>附带系统指令</summary><pre>{{ selected.preview.details.system }}</pre></details>
-        <button class="action" :disabled="busy" @click="act('model-confirm')">确认本轮外发</button>
-      </section>
-      <p v-else-if="selected.status === 'model' && ['queued','running'].includes(selected.model_status || '')">已确认，等待模型选择下一步。</p>
-      <section v-if="selected.status === 'tool_approval' && selected.pending?.nonce" class="card" aria-label="智能体工具批准">
-        <h4>需要批准：{{ tools[selected.pending.tool || ''] }}</h4>
-        <dl><template v-for="(value, name) in selected.pending.summary" :key="name">
-          <dt>{{ displayKey[name] || name }}</dt><dd>{{ typeof value === "object" ? JSON.stringify(value, null, 2) : value }}</dd>
-        </template></dl>
-        <div class="actions">
-          <button class="action" :disabled="busy" @click="act('decision','once')">仅同意这一次</button>
-          <button v-if="selected.pending.reusable" class="quiet" :disabled="busy" @click="act('decision','always')">在本空间永久允许</button>
-          <button class="quiet" :disabled="busy" @click="act('decision','deny')">拒绝并结束</button>
-        </div>
-      </section>
-      <form v-if="selected.status === 'input' && !selected.restricted" aria-label="补充执行条件" @submit.prevent="act('resume')">
-        <p v-if="selected.pending?.question">{{ selected.pending.question }}</p>
-        <button v-if="selected.pending?.path" type="button" class="quiet" @click="jump(selected.pending.path)">打开建议页面</button>
-        <label>补充条件 <textarea v-model="answer" aria-label="补充条件" maxlength="800" required /></label>
-        <button class="action" type="submit" :disabled="busy || !answer.trim()">继续执行（先预览）</button>
-      </form>
-      <section v-if="jobReceipts.length" class="card job-receipts" aria-label="平台执行结果">
-        <h4>平台执行结果</h4>
-        <div v-for="[id, job] in jobReceipts" :key="id" class="receipt-row">
-          <b>{{ job.kind === "train" ? "训练" : "独立评估" }} · {{ jobStatus[job.status] || job.status }}</b>
-          <span v-if="job.artifact_ready">训练产物可用</span>
-          <dl v-if="Object.keys(job.metrics || {}).length">
-            <template v-for="(value, name) in job.metrics" :key="name">
-              <dt>{{ metricLabels[name] || name }}</dt><dd>{{ metricValue(name, value) }}</dd>
-            </template>
-          </dl>
-        </div>
-      </section>
-      <p v-if="selected.pending?.note && selected.status === 'done'"><b>模型说明：</b>{{ selected.pending.note }}</p>
-      <div class="actions">
-        <button v-if="!terminal.has(selected.status)" class="quiet" :disabled="busy" @click="act('cancel')">停止智能执行</button>
-      </div>
-      <details v-if="selected.trace?.length" >
-        <summary>工具调用与平台回执（{{ selected.trace.length }}）</summary>
-        <ol><li v-for="(event, i) in selected.trace" :key="i">
-          {{ event.label }}<template v-if="event.tool"> · {{ tools[event.tool] || event.tool }}</template>
-          <pre v-if="event.value">{{ JSON.stringify(event.value, null, 2) }}</pre>
-          <template v-for="link in event.links" :key="link.path">
-            <button v-if="localLink(link.path)" type="button" class="quiet" @click="navigate(link.path)">{{ link.label }}</button>
+    <div v-if="selected" class="session-meta">
+      <span aria-live="polite">{{ labels[selected.status] || selected.status }}</span>
+    </div>
+    <div ref="feed" class="chat-feed">
+      <p v-if="error" role="alert" class="danger">{{ error }}</p>
+      <p v-if="!selected && busy" role="status" class="muted">正在读取会话…</p>
+      <button v-if="!selected && error" class="quiet" type="button" @click="select(initialRun)">重试加载</button>
+      <article v-if="selected" aria-label="对话内容">
+        <button v-if="before && !selected.restricted" class="quiet older" type="button" :disabled="busy"
+          @click="loadEarlier">查看更早消息</button>
+        <div class="messages" aria-live="polite">
+          <template v-for="item in blocks" :key="item.key">
+            <div v-if="'message' in item" class="message" :class="item.message.role">
+              <span v-if="item.message.role === 'assistant'" class="assistant-label">训练助手</span>
+              <p>{{ item.message.text }}</p>
+            </div>
+            <details v-else class="activity-line" aria-label="这一步的调用与授权">
+              <summary>{{ eventCaption(item.events) }}</summary>
+              <ol><li v-for="(event, index) in item.events" :key="event.at + index">
+                <details v-if="event.value || event.links?.length">
+                  <summary>{{ event.label }}<template v-if="event.tool"> · {{ tools[event.tool] || event.tool }}</template></summary>
+                  <dl v-if="event.value"><template v-for="(value, name) in event.value" :key="name">
+                    <dt>{{ displayKey[name] || name }}</dt><dd>{{ typeof value === "object" ? JSON.stringify(value, null, 2) : value }}</dd>
+                  </template></dl>
+                  <template v-for="link in event.links" :key="link.path">
+                    <button v-if="localLink(link.path)" type="button" class="quiet" @click="navigate(link.path)">{{ link.label }} ↗</button>
+                  </template>
+                </details>
+                <span v-else>{{ event.label }}<template v-if="event.tool"> · {{ tools[event.tool] || event.tool }}</template></span>
+              </li></ol>
+            </details>
           </template>
-        </li></ol>
-      </details>
-    </article>
+        </div>
+        <p v-if="selected.restricted" role="status" class="muted">业务权限已变化，相关内容不能继续显示或外发。</p>
+        <p v-if="selected.preview_stale" role="alert" class="danger">该模型预览已失效，不会发送。可停止后继续提问。</p>
+        <div v-if="selected.pending?.message && selected.status === 'failed'" role="alert" class="warning">
+          {{ legacyArchive ? selected.pending.message : "已保留进度，可以继续对话。" }}
+          <button v-if="selected.pending.retry_model && selected.model_target" class="quiet" type="button"
+            :disabled="busy" @click="act('retry-model')">继续执行</button>
+        </div>
+
+        <section v-if="legacyArchive && selected.preview" class="review-card" aria-label="本轮模型外发预览">
+          <div class="review-title"><b>确认外发</b><span>{{ selected.preview.details.connection.name }} · {{ selected.preview.details.connection.model }}</span></div>
+          <p class="endpoint">{{ selected.preview.details.connection.endpoint }}</p>
+          <details><summary>查看确切外发内容</summary><pre>{{ selected.preview.details.text }}</pre></details>
+          <details><summary>系统指令与输出限制</summary>
+            <p>输出上限 {{ selected.preview.details.max_tokens }} Token；到期 {{ new Date(selected.preview.expires_at).toLocaleString() }}。</p>
+            <pre>{{ selected.preview.details.system }}</pre></details>
+          <div class="actions">
+            <button class="primary" type="button" :disabled="busy" @click="act('model-confirm')">确认外发</button>
+          </div>
+        </section>
+        <p v-else-if="selected.preview && !selected.ongoing_delivery" class="warning">
+          这是旧版未发送的请求。请先停止，再在此会话继续。
+        </p>
+        <p v-else-if="selected.status === 'model' && ['queued','running'].includes(selected.model_status || '')" class="muted">
+          正在等待模型返回。
+        </p>
+        <section v-if="selected.status === 'tool_approval' && selected.pending?.nonce" class="review-card" aria-label="智能体工具批准">
+          <div class="review-title"><b>批准操作</b><span>{{ tools[selected.pending.tool || ''] || selected.pending.tool }}</span></div>
+          <dl><template v-for="(value, name) in selected.pending.summary" :key="name">
+            <dt>{{ displayKey[name] || name }}</dt><dd>{{ typeof value === "object" ? JSON.stringify(value, null, 2) : value }}</dd>
+          </template></dl>
+          <div class="actions">
+            <button class="primary" type="button" :disabled="busy" @click="act('decision','once')">同意一次</button>
+            <button v-if="selected.pending.reusable" class="quiet" type="button" :disabled="busy" @click="act('decision','always')">本空间永久允许</button>
+            <button class="quiet" type="button" :disabled="busy" @click="act('decision','deny')">拒绝</button>
+          </div>
+        </section>
+        <template v-if="selected.status === 'input' && !selected.restricted">
+          <p v-if="selected.pending?.question && chat.at(-1)?.text !== selected.pending.question" class="assistant-fallback">{{ selected.pending.question }}</p>
+          <button v-if="selected.pending?.path" type="button" class="quiet" @click="jump(selected.pending.path)">打开建议页面 ↗</button>
+        </template>
+        <p v-if="selected.pending?.note && selected.status === 'done' && chat.at(-1)?.text !== selected.pending.note"
+          class="assistant-fallback">{{ selected.pending.note }}</p>
+      </article>
+    </div>
+    <footer v-if="selected" class="chat-controls">
+      <ul v-if="selected.queued?.length" class="queued" aria-label="待处理追加">
+        <li v-for="message in selected.queued" :key="message.key"><span>已排队</span><p>{{ message.text }}</p>
+          <button class="icon-control" type="button" :disabled="busy" aria-label="移除待处理消息" title="移除待处理消息"
+            @click="removeQueued(message.key)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg></button>
+        </li>
+      </ul>
+      <form v-if="canSend" class="reply" aria-label="继续对话" @submit.prevent="submit">
+        <textarea v-model="answer" ref="input" aria-label="继续对话" maxlength="800" rows="2" required
+          :placeholder="canQueue ? '追加消息，等待当前处理完成' : '继续提问或补充条件'" @keydown.enter="enter" />
+        <div class="reply-controls">
+          <span v-if="selected.model_target && !legacyArchive" class="muted disclosure"
+            :title="selected.model_target.endpoint">
+            {{ canQueue ? "当前处理结束后追加 · " : "" }}{{ selected.model_target.model }} · {{ selected.model_target.endpoint }}
+            <span>发送后可连续处理消息和有限工具结果，写操作仍需批准。请勿输入密钥。</span>
+          </span>
+          <span v-else class="muted">旧版记录 · 外发前仍需确认</span>
+          <button v-if="!terminal.has(selected.status)" class="icon-control stop" type="button" :disabled="busy"
+            aria-label="停止助手" title="停止助手" @click="act('cancel')">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.4"/></svg>
+          </button>
+          <button class="primary send icon-control" type="submit" :disabled="busy || !answer.trim()"
+            :aria-label="canQueue ? '排队追加' : '发送后续消息'" :title="canQueue ? '排队追加' : '发送后续消息'">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
+          </button>
+        </div>
+      </form>
+      <button v-else-if="!terminal.has(selected.status)" class="quiet" type="button" :disabled="busy" @click="act('cancel')">停止助手</button>
+    </footer>
   </section>
 </template>
 
 <style scoped>
-.adaptive { width:min(100%,840px); margin:0 auto; flex:1; overflow:auto; box-sizing:border-box; padding:16px; }
-.goal-bubble { margin:0 0 16px auto; max-width:92%; width:fit-content; border-radius:16px 16px 4px 16px; padding:10px 15px; background:#edf2fb; font-size:inherit; font-weight:550; white-space:pre-wrap; }
-.adaptive label { display:grid; gap:5px; margin:8px 0; }
-.adaptive label.check { display:flex; align-items:center; }
-.adaptive select,.adaptive textarea { box-sizing:border-box; width:100%; padding:8px; border:1px solid #cbd5df; border-radius:6px; font:inherit; background:white; color:inherit; }
-.adaptive textarea { min-height:66px; }
-.adaptive pre,.adaptive dd { white-space:pre-wrap; overflow-wrap:anywhere; }
-.adaptive dl { display:grid; grid-template-columns:minmax(84px,max-content) minmax(0,1fr); gap:4px 10px; }
+.adaptive { --accent:#232329; --line:#e5e5e8; --muted:#626572; --wash:#f6f6f8; position:relative;
+  width:100%; flex:1; min-height:0; display:grid; grid-template-rows:auto minmax(0,1fr) auto; color:#24242b; }
+.session-meta,.chat-controls { width:min(100%,760px); margin-inline:auto; padding-inline:20px; box-sizing:border-box; }
+.session-meta { display:flex; align-items:center; justify-content:space-between; color:var(--muted); font-size:12px; min-height:36px; }
+.chat-feed { min-height:0; overflow:auto; overscroll-behavior:contain; padding:14px 20px 24px; }
+.chat-feed > * { max-width:720px; margin-inline:auto; }
+.messages { display:grid; gap:18px; }
+.older { display:block; margin:0 auto 12px; font-size:12px; }
+.message { min-width:0; width:fit-content; max-width:96%; }
+.message p,.assistant-fallback { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font-size:14px; line-height:1.65; }
+.message.user { justify-self:end; background:var(--wash); padding:9px 14px; border-radius:15px 15px 4px 15px; }
+.assistant-label { display:block; font-size:11px; font-weight:650; color:var(--muted); margin-bottom:4px; }
+.assistant-fallback { margin-top:16px; }
+.adaptive .muted { color:var(--muted); font-size:12px; }
+.warning { border-left:2px solid #ad7a3c; padding:6px 10px; }
+.adaptive pre,.adaptive dd { white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; }
+.adaptive pre { max-height:220px; overflow:auto; border:0; background:var(--wash); border-radius:7px; padding:8px; font-size:12px; }
+.adaptive dl { display:grid; grid-template-columns:minmax(64px,max-content) minmax(0,1fr); gap:4px 9px; margin:10px 0; font-size:13px; }
 .adaptive dd { margin:0; }
-.adaptive .card { border:1px solid #d8e0e8; border-radius:8px; padding:10px; margin:10px 0; }
-.adaptive .actions { display:flex; gap:8px; flex-wrap:wrap; }
-.adaptive details { margin:12px 0; }
-.receipt-row + .receipt-row { border-top:1px solid #e5eaf0; margin-top:9px; padding-top:9px; }
-.receipt-row span { margin-left:8px; color:#556274; }
-.receipt-row dl { margin:4px 0; }
-@media(max-width:600px){ .adaptive { padding:12px; } }
+.adaptive .review-card { margin-top:16px; padding:12px; border:1px solid var(--line); border-radius:12px; background:#fff; }
+.review-title { display:flex; flex-wrap:wrap; gap:3px 9px; align-items:baseline; }
+.review-title b { font-weight:660; }
+.review-title span,.endpoint { color:var(--muted); font-size:12px; margin:3px 0 6px; overflow-wrap:anywhere; }
+.adaptive details { margin:6px 0; }
+.adaptive summary { cursor:pointer; color:#4f5261; font-size:13px; }
+.adaptive .actions { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+.adaptive button.primary { color:#fff; background:var(--accent); border:1px solid var(--accent); font-weight:640;
+  font-size:12px; padding:5px 9px; min-height:32px; border-radius:7px; }
+.adaptive button.primary:hover:not(:disabled) { background:#414149; }
+.adaptive button.quiet,.adaptive button.icon-control { color:var(--muted); }
+.adaptive button.icon-control { display:inline-grid; place-items:center; width:32px; height:32px; padding:0; flex:none; }
+.adaptive button.icon-control:hover:not(:disabled),.adaptive button.quiet:hover:not(:disabled) { background:#eeeef2; }
+.adaptive button.icon-control.send { color:#fff; background:var(--accent); }
+.adaptive button:focus-visible,.adaptive summary:focus-visible { outline:2px solid #5a5f76; outline-offset:2px; }
+.adaptive svg { width:17px; height:17px; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; fill:none; }
+.chat-controls { align-self:end; padding-bottom:14px; padding-top:3px; }
+.reply { border:1px solid #d9d9df; border-radius:14px; padding:8px; background:#fff; box-shadow:0 3px 12px #302b4410; }
+.reply:focus-within { border-color:#828496; }
+.reply textarea { display:block; width:100%; min-width:0; padding:2px 5px; box-sizing:border-box; font:inherit; border:0; outline:0;
+  background:transparent; color:inherit; resize:vertical; min-height:42px; max-height:110px; }
+.reply-controls { display:flex; gap:5px; align-items:center; }
+.reply-controls span { margin-right:auto; padding-left:5px; }
+.queued { margin:0 0 7px; padding:0; list-style:none; max-height:100px; overflow:auto; }
+.queued li { display:flex; align-items:center; gap:9px; border:1px solid var(--line); padding:1px 5px 1px 9px;
+  border-radius:8px; margin-top:3px; font-size:12px; }
+.queued li span { color:var(--muted); flex:none; }
+.queued p { margin:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:1; }
+.adaptive .activity-line { color:var(--muted); font-size:12px; min-width:0; margin:0; align-self:start;
+  border-left:1px solid var(--line); padding-left:8px; }
+.activity-line details,.activity-line p { margin:0; min-width:0; }
+.activity-line summary { font-size:12px; }
+.activity-line ol { list-style:none; margin:5px 0 1px; padding:2px 0 0 11px; }
+.activity-line li { margin-bottom:4px; }
+.activity-line dl { border-left:1px solid var(--line); padding:4px 8px; font-size:12px; }
+.disclosure { min-width:0; overflow-wrap:anywhere; line-height:1.35; }
+.disclosure span { display:block; padding-left:0; }
+@media(max-width:550px) {
+  .session-meta,.chat-controls,.chat-feed { padding-inline:12px; }
+  .adaptive button.icon-control { width:38px; height:38px; }
+}
 </style>

@@ -10,11 +10,17 @@ Device = Literal["cpu", "cuda"]
 Label = Annotated[str, Field(min_length=1, max_length=800)]
 
 
+class ModelDelivery(Input):
+    endpoint: str = Field(min_length=1, max_length=1000)
+    model: str = Field(min_length=1, max_length=200)
+
+
 class RunInput(Input):
     key: str = Field(pattern=r"^[a-zA-Z0-9_-]{16,64}$")
     goal: Label
     connection_id: Id
     allow_experiment: StrictBool = False
+    delivery: ModelDelivery | None = None
 
 
 class RunDecision(Input):
@@ -30,27 +36,37 @@ class RunAnswer(RunChange):
     answer: Label
 
 
-class FindData(Input):
+class RunFollowup(Input):
+    key: str = Field(pattern=r"^[a-zA-Z0-9_-]{16,64}$")
+    message: Label
+    delivery: ModelDelivery | None = None
+
+
+class AgentChoice(Input):
+    progress: str | None = Field(default=None, min_length=1, max_length=240)
+
+
+class FindData(AgentChoice):
     tool: Literal["find_data"]
     task_type: Task
 
 
-class FindModels(Input):
+class FindModels(AgentChoice):
     tool: Literal["find_models"]
     task_type: Task
 
 
-class FindResources(Input):
+class FindResources(AgentChoice):
     tool: Literal["find_resources"]
     device: Device
 
 
-class FindJobs(Input):
+class FindJobs(AgentChoice):
     tool: Literal["find_jobs"]
     status: Literal["active", "queued", "failed", "succeeded"]
 
 
-class MakeExperiment(Input):
+class MakeExperiment(AgentChoice):
     tool: Literal["propose_experiment"]
     dataset: str = Field(pattern=r"^D[0-9]{1,3}$")
     model: str = Field(pattern=r"^M[0-9]{1,3}$")
@@ -61,7 +77,7 @@ class MakeExperiment(Input):
     clean: StrictBool = False
 
 
-class ObserveExperiment(Input):
+class ObserveExperiment(AgentChoice):
     tool: Literal["observe_experiment"]
 
 
@@ -72,23 +88,23 @@ PrepRef = Annotated[str, Field(pattern=r"^P[0-9]{1,3}$")]
 Seed = Annotated[StrictInt, Field(ge=0, le=2147483647)]
 
 
-class SplitData(Input):
+class SplitData(AgentChoice):
     tool: Literal["split_data"]
     dataset: DataRef
     seed: Seed = 42
 
 
-class PublishData(Input):
+class PublishData(AgentChoice):
     tool: Literal["publish_data"]
     preparation: PrepRef
 
 
-class ObserveData(Input):
+class ObserveData(AgentChoice):
     tool: Literal["observe_data"]
     preparation: PrepRef
 
 
-class CreateTrain(Input):
+class CreateTrain(AgentChoice):
     tool: Literal["create_train"]
     dataset: DataRef
     model: ModelRef
@@ -98,28 +114,28 @@ class CreateTrain(Input):
     seed: Seed = 42
 
 
-class JobTool(Input):
+class JobTool(AgentChoice):
     tool: Literal["submit_job", "observe_job"]
     job: JobRef
 
 
-class CreateEval(Input):
+class CreateEval(AgentChoice):
     tool: Literal["create_eval"]
     training: JobRef
     dataset: DataRef
 
 
-class Navigate(Input):
+class Navigate(AgentChoice):
     tool: Literal["navigate"]
     destination: Literal["local_import", "hf_import", "models", "jobs", "resources"]
 
 
-class Ask(Input):
+class Ask(AgentChoice):
     tool: Literal["ask"]
     question: Label
 
 
-class Finish(Input):
+class Finish(AgentChoice):
     tool: Literal["finish"]
     note: Label
 

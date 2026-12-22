@@ -12,7 +12,7 @@ from model_platform.database import utcnow
 from model_platform.job_models import Job
 from model_platform.models import DatasetVersion, User
 from model_platform.operations_runner import run_assistant
-from model_platform.services.adaptive_agent import MAX_ROUNDS, run_once
+from model_platform.services.adaptive_agent import LEGACY_MAX_ROUNDS, run_once
 from test_agent_workflows import FILE, decide, setup, tick, wait_approval
 from test_assistants import authorize, connection
 from test_device_purposes import data
@@ -219,7 +219,11 @@ def test_unsafe_schema_acl_stale_model_and_hard_round_cap(app, admin, workspace,
     assert pending(app, admin, after_approval, "failed")["pending"]["error"] == "PREVIEW_STALE"
 
     capped = created(admin, base, provider, allow=False)
-    force_state(app, capped, round_count=MAX_ROUNDS)
+    with app.state.sessions() as db:
+        run = db.get(AdaptiveAgentRun, capped.split("/")[-1])
+        run.memory = {key: value for key, value in run.memory.items() if key != "engine"}
+        run.round_count = LEGACY_MAX_ROUNDS
+        db.commit()
     assert pending(app, admin, capped, "failed")["pending"]["error"] == "AGENT_ROUND_LIMIT"
     assert len(calls) == 1
     stable_target = created(admin, base, provider, allow=False)
@@ -278,6 +282,10 @@ def test_session_migration_refuses_downgrade_while_execution_is_live(app, admin,
     provider = connection(admin)
     authorize(admin, base, provider, scopes=["agent"])
     url = created(admin, base, provider, allow=False)
+    with app.state.sessions() as db:
+        row = db.get(AdaptiveAgentRun, url.split("/")[-1])
+        row.memory = {key: value for key, value in row.memory.items() if key != "engine"}
+        db.commit()
     with pytest.raises(RuntimeError, match="请先结束进行中的智能体执行"):
         with app.state.engine.begin() as db:
             command.downgrade(alembic_config(db), "0024_agent_workflows")

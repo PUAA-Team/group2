@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Request
 from sqlalchemy import func, select
 
-from ..adaptive_schemas import RunAnswer, RunChange, RunDecision, RunInput, RunModelConfirm
+from ..adaptive_schemas import RunAnswer, RunChange, RunDecision, RunFollowup, RunInput, RunModelConfirm
 from ..administration_schemas import PersonalModelInput
 from ..assistant_models import AssistantRequest
 from ..assistant_schemas import (AIPolicyInput, AgentGrant, AgentQuery, AgentSubmit, AgentSubmissionApproval,
@@ -196,6 +196,11 @@ def adaptive_read(workspace_id: str, run_id: str, request: Request, actor: Actor
     return response(request, adaptive_agent.get_run(db, actor, workspace_id, run_id))
 
 
+@router.get(base + "/adaptive-agents/{run_id}/history", response_model=Envelope[dict])
+def adaptive_history(workspace_id: str, run_id: str, request: Request, actor: Actor, db: Db, before: int | None = None):
+    return response(request, adaptive_agent.history(db, actor, workspace_id, run_id, before))
+
+
 @router.post(base + "/adaptive-agents/{run_id}/model-confirm", response_model=Envelope[dict])
 def adaptive_confirm(workspace_id: str, run_id: str, payload: RunModelConfirm, request: Request, actor: Actor, db: Db):
     return response(request, adaptive_agent.approve_model(db, actor, workspace_id, run_id, payload, request.app.state.settings))
@@ -209,6 +214,21 @@ def adaptive_decide(workspace_id: str, run_id: str, payload: RunDecision, reques
 @router.post(base + "/adaptive-agents/{run_id}/resume", response_model=Envelope[dict])
 def adaptive_resume(workspace_id: str, run_id: str, payload: RunAnswer, request: Request, actor: Actor, db: Db):
     return response(request, adaptive_agent.resume(db, actor, workspace_id, run_id, payload))
+
+
+@router.post(base + "/adaptive-agents/{run_id}/messages", response_model=Envelope[dict])
+def adaptive_message(workspace_id: str, run_id: str, payload: RunFollowup, request: Request, actor: Actor, db: Db):
+    return response(request, adaptive_agent.follow_up(db, actor, workspace_id, run_id, payload))
+
+
+@router.delete(base + "/adaptive-agents/{run_id}/messages/{key}", response_model=Envelope[dict])
+def adaptive_unqueue(workspace_id: str, run_id: str, key: str, request: Request, actor: Actor, db: Db):
+    return response(request, adaptive_agent.remove_queued(db, actor, workspace_id, run_id, key))
+
+
+@router.post(base + "/adaptive-agents/{run_id}/retry-model", response_model=Envelope[dict])
+def adaptive_retry_model(workspace_id: str, run_id: str, payload: RunChange, request: Request, actor: Actor, db: Db):
+    return response(request, adaptive_agent.retry_model(db, actor, workspace_id, run_id, payload))
 
 
 @router.post(base + "/adaptive-agents/{run_id}/cancel", response_model=Envelope[dict])
