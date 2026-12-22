@@ -27,34 +27,64 @@ def owned_execution(db, node, execution_id, *, lock=False):
 
 
 def add_event(db, node, execution_id, payload):
+    return add_events(db, node, execution_id, [payload])
+
+
+def add_events(db, node, execution_id, rows):
     execution, job = owned_execution(db, node, execution_id, lock=True)
-    existing = db.scalar(select(ExecutionEvent).where(ExecutionEvent.execution_id == execution.id, ExecutionEvent.seq == payload.seq))
-    if existing:
-        if existing.type != payload.type or existing.payload != payload.payload:
-            raise Problem(409, "EVENT_CONFLICT", "相同序号的事件内容不同")
-        return {"next_seq": execution.event_seq + 1}
-    if execution.finished_at or payload.seq != execution.event_seq + 1:
-        raise Problem(409, "EVENT_SEQUENCE", "事件序号不连续")
-    if job.status not in {"preparing", "running", "ready", "stopping"}:
-        raise Problem(409, "INVALID_STATE", "任务当前状态不允许上报事件")
-    if payload.type == "metric":
-        values = payload.payload
-        if not values or any(not isinstance(value, (float, int)) or isinstance(value, bool) for value in values.values()):
-            raise Problem(422, "INVALID_METRIC", "指标必须是数值")
-    if payload.type == "ready" and job.kind != "service":
-        raise Problem(409, "INVALID_STATE", "该任务不是在线服务")
-    if payload.type == "started" and job.status == "preparing":
-        job.status = "running"
-        job.revision += 1
-    elif payload.type == "ready" and job.status in {"preparing", "running"}:
-        job.status = "ready"
-        job.revision += 1
-    db.add(ExecutionEvent(id=f"{execution.id}:{payload.seq}", execution_id=execution.id, seq=payload.seq, type=payload.type, payload=payload.payload))
-    execution.event_seq = payload.seq
-    execution.status = job.status
-    execution.lease_until = utcnow() + timedelta(seconds=30)
-    commit(db)
-    return {"next_seq": execution.event_seq + 1}
+    existing = {event.seq: event for event in db.scalars(select(ExecutionEvent).where(
+        ExecutionEvent.execution_id == execution.id, ExecutionEvent.seq.in_([row.seq for row in rows]),
+    ))}
+    cursor, status = execution.event_seq, job.status
+    additions = []
+    latest_distribution = None
+    # Validate the complete batch before altering state: conflicts cannot
+    # partially advance the durable stream or the training state.
+    for payload in rows:
+        previous = existing.get(payload.seq)
+        if previous:
+            if previous.type != payload.type or previous.payload != payload.payload:
+                raise Problem(409, "EVENT_CONFLICT", "相同序号的事件内容不同")
+            continue
+        if execution.finished_at or payload.seq != cursor + 1:
+            raise Problem(409, "EVENT_SEQUENCE", "事件序号不连续")
+        if status not in {"preparing", "running", "ready", "stopping"}:
+            raise Problem(409, "INVALID_STATE", "任务当前状态不允许上报事件")
+        if payload.type == "metric":
+            values = payload.payload
+            if not values or any(type(value) not in (float, int) for value in values.values()):
+                raise Problem(422, "INVALID_METRIC", "指标必须是数值")
+        if payload.type == "distribution":
+            if job.kind != "train" or job.mock:
+                raise Problem(422, "INVALID_DISTRIBUTION", "仅真实训练可以报告参数分布")
+            if latest_distribution is None:
+                previous = db.scalar(select(ExecutionEvent.payload).where(
+                    ExecutionEvent.execution_id == execution.id, ExecutionEvent.type == "distribution",
+                ).order_by(ExecutionEvent.seq.desc()).limit(1))
+                latest_distribution = (previous["epoch"], previous["step"]) if previous else (0, 0)
+            epoch, step = payload.payload["epoch"], payload.payload["step"]
+            if epoch <= latest_distribution[0] or step <= latest_distribution[1]:
+                raise Problem(409, "DISTRIBUTION_SEQUENCE", "参数分布每轮最多一次，轮次和优化步须递增")
+            latest_distribution = epoch, step
+        if payload.type == "ready" and job.kind != "service":
+            raise Problem(409, "INVALID_STATE", "该任务不是在线服务")
+        if payload.type == "started" and status == "preparing":
+            status = "running"
+        elif payload.type == "ready" and status in {"preparing", "running"}:
+            status = "ready"
+        additions.append(ExecutionEvent(id=f"{execution.id}:{payload.seq}", execution_id=execution.id,
+                                        seq=payload.seq, type=payload.type, payload=payload.payload))
+        cursor = payload.seq
+    if additions:
+        if job.status != status:
+            job.status = status
+            job.revision += 1
+        db.add_all(additions)
+        execution.event_seq = cursor
+        execution.status = status
+        execution.lease_until = utcnow() + timedelta(seconds=30)
+        commit(db)
+    return {"next_seq": cursor + 1}
 
 
 def control(db, node, execution_id):
@@ -64,7 +94,8 @@ def control(db, node, execution_id):
     if job.kind == "service" and job.status == "ready":
         pending = [{"id": call.id, "input": call.input} for call in db.scalars(select(ServiceCall).where(ServiceCall.job_id == job.id, ServiceCall.status == "pending").order_by(ServiceCall.created_at).limit(16))]
     commit(db)
-    return {"stop": job.status == "stopping", "finished": execution.finished_at is not None, "calls": pending}
+    return {"stop": job.status == "stopping", "finished": execution.finished_at is not None, "calls": pending,
+            "telemetry_batch": 1}
 
 
 def input_path(db, settings, node, execution_id, model=False):

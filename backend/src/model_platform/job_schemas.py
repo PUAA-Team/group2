@@ -1,5 +1,5 @@
 import math
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, Field, field_validator, model_validator
 
@@ -81,7 +81,7 @@ class JobPriorityInput(Input):
 
 class EventInput(Input):
     seq: int = Field(ge=1)
-    type: Literal["log", "metric", "started", "ready"]
+    type: Literal["log", "metric", "started", "ready", "distribution"]
     payload: dict
 
     @field_validator("payload")
@@ -91,6 +91,69 @@ class EventInput(Input):
         if len(json.dumps(value, allow_nan=False)) > 8192:
             raise ValueError("事件过长")
         return value
+
+
+    @model_validator(mode="after")
+    def distribution_payload(self):
+        if self.type == "distribution":
+            self.payload = DistributionSnapshot.model_validate(self.payload).model_dump(mode="json")
+        return self
+
+
+Finite = Annotated[float, Field(strict=True, allow_inf_nan=False)]
+Bin = Annotated[int, Field(strict=True, ge=0, le=2048)]
+
+
+class DistributionSummary(Input):
+    name: str = Field(pattern=r"^[A-Za-z0-9_.]{1,120}$")
+    kind: Literal["weight", "gradient"]
+    elements: int = Field(strict=True, ge=1, le=2**53 - 1)
+    samples: int = Field(strict=True, ge=1, le=2048)
+    min: Finite
+    max: Finite
+    p05: Finite
+    p50: Finite
+    p95: Finite
+    sum: Finite
+    sum_squares: Finite
+    edges: list[Finite] = Field(min_length=1, max_length=16)
+    counts: list[Bin] = Field(min_length=1, max_length=16)
+
+    @model_validator(mode="after")
+    def consistent_statistics(self):
+        if (self.samples > self.elements or len(self.edges) != len(self.counts)
+                or sum(self.counts) != self.samples or self.sum_squares < 0
+                or not self.min <= self.p05 <= self.p50 <= self.p95 <= self.max
+                or not self.min <= self.edges[0] <= self.edges[-1] == self.max
+                or any(a >= b for a, b in zip(self.edges, self.edges[1:]))):
+            raise ValueError("直方图边界、计数或分位数不一致")
+        return self
+
+
+class DistributionSnapshot(Input):
+    epoch: int = Field(strict=True, ge=1, le=100)
+    step: int = Field(strict=True, ge=1, le=2**31 - 1)
+    tensors: list[DistributionSummary] = Field(min_length=1, max_length=8)
+
+    @field_validator("tensors")
+    @classmethod
+    def unique_series(cls, values):
+        if len({(item.name, item.kind) for item in values}) != len(values):
+            raise ValueError("同层参数不能重复上报")
+        return values
+
+
+class EventBatchInput(Input):
+    events: list[EventInput] = Field(min_length=1, max_length=24)
+
+    @model_validator(mode="after")
+    def bounded_contiguous(self):
+        import json
+        if len(json.dumps(self.model_dump(mode="json"), allow_nan=False).encode()) > 64 * 1024:
+            raise ValueError("事件批次超过 64 KiB")
+        if any(a.seq + 1 != b.seq for a, b in zip(self.events, self.events[1:])):
+            raise ValueError("批次内事件必须连续")
+        return self
 
 
 class FinishInput(Input):

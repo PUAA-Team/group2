@@ -2,6 +2,7 @@
 import {computed,ref,onBeforeUnmount,watch} from "vue";
 import {ctx} from "@/stores/app";
 import MetricPlot from "../components/MetricPlot.vue";
+import ParameterObservatory from "../components/ParameterObservatory.vue";
 import {metricRows,finalMetrics,mockMetricsNotice} from "@live/training-series.js";
 import {lineOption,details,keys,fmt,download} from "./trainingCharts.js";
 
@@ -22,9 +23,14 @@ const last=computed(()=>visible.value[0].rows.at(-1)||{});
 const fields=computed(()=>Object.keys(keys).filter(k=>active.value.every(r=>r.rows.some(p=>Number.isFinite(p[k])))));
 watch(fields,f=>{if(!f.includes(field.value))field.value=f[0]}, {immediate:true});
 const groups=computed(()=>compare ? (field.value?[[keys[field.value],field.value]]:[]) :
-  [["损失","loss","val_loss"],["准确率","accuracy","val_accuracy"],["mIoU","mean_iou","val_mean_iou"],["前景 IoU / Dice","val_foreground_iou","val_foreground_dice"],["学习率","learning_rate"],
-   ["资源使用率","cpu_percent","ram_percent","gpu_percent","vram_percent"],["吞吐量","samples_per_second"]]
+  [["损失","loss","val_loss"],["准确率","accuracy","val_accuracy"],["mIoU","mean_iou","val_mean_iou"],
+   ["前景 IoU / Dice","val_foreground_iou","val_foreground_dice"],["学习率","learning_rate"],
+   ["资源使用率","cpu_percent","ram_percent","gpu_percent","vram_percent"],["吞吐量","samples_per_second"],
+   ["梯度范数","gradient_norm"],["验证困惑度","val_perplexity"],["验证 Token","val_response_tokens"]]
    .filter(g=>g.slice(1).some(k=>fields.value.includes(k))));
+const distributions=computed(()=>compare?[]:(ctx.data.events||[])
+  .filter(event=>event.type==="distribution" && event.payload?.epoch<=epoch.value)
+  .map(event=>event.payload));
 const stats=computed(()=>details(first.value.result,ratio.value));
 let timer;
 function stop(){clearInterval(timer);playing.value=false}
@@ -46,6 +52,7 @@ const eta=computed(()=>{
   return Math.max(0,Math.round(p.elapsed_seconds*(first.value.job.config.epochs/p.epoch-1)))+" 秒";
 });
 function printReport(){window.print()}
+function scrollParameters(){document.getElementById("parameter-observatory")?.scrollIntoView({behavior:"smooth"})}
 </script>
 <template>
 <div class="training-view">
@@ -85,6 +92,7 @@ function printReport(){window.print()}
       <span v-for="k in ['val_accuracy','val_loss','samples_per_second','elapsed_seconds'].filter(k=>fields.includes(k))">{{keys[k]}}　<b>{{fmt(k,last[k])}}</b></span>
       <span v-if="first.job.status==='running' && position===null">预计剩余　<b>{{eta}}</b></span>
       <a class="row-link" :href="'#/runs/'+first.job.id+'?tab=analysis'">结果分析</a>
+      <a class="row-link" href="#parameter-observatory" @click.prevent="scrollParameters">权重与梯度 ↓</a>
     </div>
     <div v-if="max" class="tv-row tv-panel">
       <button class="btn btn-primary" @click="play" :disabled="max<2">{{playing?'暂停':'回放'}}</button>
@@ -104,6 +112,7 @@ function printReport(){window.print()}
         :option="lineOption(visible,names,axis,weight,compare)"/>
       <div v-if="!groups.length" class="empty-state">{{compare?'所选实验暂无共同指标':'等待训练指标'}}</div>
     </div>
+    <ParameterObservatory v-if="!compare" :snapshots="distributions" :active="first.job.status==='running'" />
     <div class="tv-scroll" v-if="compare">
       <table><thead><tr><th>实验</th><th>Epoch</th><th>验证损失</th><th>验证准确率</th><th>最终 Macro F1</th><th>批大小</th><th>学习率</th></tr></thead>
       <tbody><tr v-for="r in visible"><td>{{r.job.name}}</td><td>{{r.rows.at(-1)?.epoch??'—'}}</td>

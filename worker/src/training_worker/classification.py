@@ -12,6 +12,7 @@ from .training_data import image_input, read_rows, row_pixels, scores, split_row
 from .result_limits import evaluation_result
 from .epoch_metrics import EpochMetrics
 from .training_logs import log_epoch
+from .parameter_metrics import monitored_parameters, sample_parameters
 
 
 def network(manifest):
@@ -84,7 +85,9 @@ class Classifier:
         step = 0
         val_loss, accuracy, output = 0.0, 0.0, None
         metrics = EpochMetrics(self.spec["device"])
+        observed = monitored_parameters(self.model) if self.spec.get("telemetry_batch") == 1 else []
         for epoch in range(1, config["epochs"] + 1):
+            sampled = []
             self.model.train(); total = 0; correct = 0
             indices = torch.randperm(len(train))
             for start in range(0, len(train), config["batch_size"]):
@@ -94,7 +97,13 @@ class Classifier:
                 optimizer.zero_grad(); logits = self.model(bx); loss = criterion(logits, by)
                 if not torch.isfinite(loss):
                     raise ValueError("loss 非有限值，请调整学习率或数据")
-                loss.backward(); optimizer.step(); step += 1
+                loss.backward()
+                capture = observed and start + len(batch) == len(train)
+                if capture:
+                    sampled = sample_parameters(observed, "gradient")
+                optimizer.step(); step += 1
+                if capture:
+                    sampled += sample_parameters(observed, "weight")
                 total += loss.item() * len(batch); correct += (logits.argmax(-1) == by).sum().item()
             if has_validation:
                 self.model.eval()
@@ -105,6 +114,8 @@ class Classifier:
                       val_loss if has_validation else None, correct / len(train), accuracy if has_validation else None)
             self.runtime.emit("metric", metrics.record(epoch, step, optimizer, len(train), len(validation),
                 loss=total / len(train), accuracy=correct / len(train), val_loss=val_loss, val_accuracy=accuracy))
+            if sampled:
+                self.runtime.emit("distribution", {"epoch": epoch, "step": step, "tensors": sampled})
         self.runtime.check_stop()
         with zipfile.ZipFile(self.runtime.root / "artifact.zip", "w", compression=zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("manifest.json", json.dumps(self.manifest, ensure_ascii=False))

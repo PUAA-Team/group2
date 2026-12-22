@@ -10,6 +10,40 @@ from .client import WorkerError
 from .transfers import download, upload
 
 EXECUTION_CONTRACT_VERSION = 1
+EVENT_BATCH_ROWS = 24
+EVENT_BATCH_BYTES = 60 * 1024
+
+
+def pending_events(path, journal):
+    if not path.exists():
+        return [], False
+    rows, offsets = [], []
+    with path.open("rb") as stream:
+        offset = journal.get("event_offset")
+        if offset is None:
+            # Upgrades resume old journals from their acknowledged line count.
+            for _ in range(journal["cursor"]):
+                stream.readline()
+        else:
+            stream.seek(offset)
+        size = 16
+        for _ in range(EVENT_BATCH_ROWS):
+            line = stream.readline(64 * 1024)
+            if not line:
+                return list(zip(rows, offsets)), False
+            if not line.endswith(b"\n"):
+                return list(zip(rows, offsets)), True
+            try:
+                row = json.loads(line)
+            except ValueError:
+                return list(zip(rows, offsets)), True
+            size += len(json.dumps(row, ensure_ascii=True)) + 2
+            if rows and size > EVENT_BATCH_BYTES:
+                return list(zip(rows, offsets)), True
+            rows.append(row)
+            offsets.append(stream.tell())
+        return list(zip(rows, offsets)), bool(stream.read(1))
+
 
 
 def alive(pid, proc=None):
@@ -93,7 +127,8 @@ class Executor:
 
     def prepare(self, path, journal):
         task = journal["assignment"]; snapshot = task["snapshot"]
-        spec = {**task, "run_dir": str(path), "dataset_path": None, "model_path": None}
+        spec = {**task, "run_dir": str(path), "dataset_path": None, "model_path": None,
+                "telemetry_batch": journal.get("telemetry_batch", 0)}
         prefix = f"/executions/{task['execution_id']}"
         if snapshot.get("dataset_sha256"):
             spec["dataset_path"] = str(download(self.client, prefix + "/input", snapshot["dataset_sha256"], self.agent.root / "cache/objects"))
@@ -142,6 +177,7 @@ class Executor:
                 journal["phase"] = "completed"
             else:
                 try:
+                    journal["telemetry_batch"] = int(command.get("telemetry_batch") == 1)
                     self.prepare(path, journal)
                 except (ValueError, OSError, WorkerError) as error:
                     if isinstance(error, WorkerError) and error.code not in {'FILE_NOT_READY', 'MODEL_NOT_READY'}:
@@ -159,25 +195,39 @@ class Executor:
                 self.client.request(prefix + "/calls/" + call["id"], result)
             elif not (call_dir / (call["id"] + ".json")).exists():
                 write_json(call_dir / (call["id"] + ".json"), call["input"])
-        events_file = path / "events.jsonl"
-        if events_file.exists():
-            lines = events_file.read_text(encoding="utf-8").splitlines()
-            # 尾行未完整写入时等待下一轮。
-            for line in lines[journal["cursor"]:journal["cursor"] + 100]:
-                try:
-                    event = json.loads(line)
-                except ValueError:
-                    break
+        pending, _ = pending_events(path / "events.jsonl", journal)
+        if pending and command.get("telemetry_batch") == 1:
+            reply = self.client.request(prefix + "/events/batch", {"events": [row for row, _ in pending]})
+            if reply.get("next_seq", 0) <= pending[-1][0]["seq"]:
+                raise WorkerError(0, "EVENT_ACK", "控制端未确认事件批次")
+            # Offset and cursor advance together only after a server commit;
+            # losing the response or crashing here simply replays the batch.
+            journal["cursor"] += len(pending)
+            journal["event_offset"] = pending[-1][1]
+            write_json(path / "journal.json", journal)
+        else:
+            for event, offset in pending:
                 self.client.request(prefix + "/events", event)
-                journal["cursor"] += 1; write_json(path / "journal.json", journal)
+                journal["cursor"] += 1
+                journal["event_offset"] = offset
+                write_json(path / "journal.json", journal)
         result = read_json(path / "result.json", {})
         if not result and journal["phase"] == "running" and not alive(journal["pid"], proc):
             result = {"status": "failed", "result": {}, "error": "训练子进程异常退出，请查看 Worker 执行日志"}
             write_json(path / "result.json", result)
-        if result and (not events_file.exists() or journal["cursor"] >= len(events_file.read_text(encoding="utf-8").splitlines())):
-            # 结果文件写成后仍等进程退出，避免提前释放设备。
-            if alive(journal.get("pid"), proc):
+        if result:
+            # The child may have written final rows after the earlier file read.
+            final_rows, tail = pending_events(path / "events.jsonl", journal)
+            # Process is already done before discarding a malformed final
+            # fragment; keep complete lines pending until the next drain.
+            if final_rows or alive(journal.get("pid"), proc):
                 return
+            if tail and result["status"] == "succeeded":
+                # A successful child should always have closed its spool.
+                # Turn corruption into an explicit outcome, not a hung lease.
+                result = {"status": "failed", "result": {"failure_stage": "telemetry_spool"},
+                          "error": "本地事件文件末尾不完整"}
+                write_json(path / "result.json", result)
             if result["status"] == "succeeded" and journal["assignment"]["kind"] == "train":
                 try:
                     upload(self.client, eid, path / "artifact.zip")

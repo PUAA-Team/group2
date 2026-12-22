@@ -241,7 +241,7 @@ async def monitor(workspace_id: str, job_id: str, websocket: WebSocket, after: A
 
 @router.get("/jobs/{job_id}/tensorboard", response_class=Response, responses={
     200: {"content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}},
-    409: {"description": "非训练任务或没有可导出的标量"},
+    409: {"description": "非训练任务或没有可导出的指标"},
     413: {"description": "超出单次导出数量限制"},
 })
 def tensorboard(workspace_id: str, job_id: str, actor: Actor, db: Db):
@@ -249,7 +249,7 @@ def tensorboard(workspace_id: str, job_id: str, actor: Actor, db: Db):
     if job.kind != "train":
         raise Problem(409, "INVALID_JOB_KIND", "仅支持训练任务")
     events = db.scalars(select(ExecutionEvent).join(Execution).where(
-        Execution.job_id == job.id, ExecutionEvent.type == "metric"
+        Execution.job_id == job.id, ExecutionEvent.type.in_(("metric", "distribution"))
     ).order_by(ExecutionEvent.seq).limit(2001)).all()
     if len(events) > 2000:
         raise Problem(413, "TOO_MANY_METRICS", "单次最多导出 2000 条指标")
