@@ -73,7 +73,10 @@ def test_source_trainer_and_status_validation(admin, workspace):
                     model_payload(status="available")]:
         assert admin.post(path, json=payload).status_code == 422
     templates = admin.get("/api/v1/trainer-templates").json()["data"]
-    assert {row["id"] for row in templates} == {"text-classifier-v1", "image-classifier-v1", "qwen-lora-v1"}
+    assert {row["id"]: row["task_type"] for row in templates} == {
+        "text-classifier-v1": "text_classification", "image-classifier-v1": "image_classification",
+        "image-unet-v1": "image_segmentation", "qwen-lora-v1": "llm_sft",
+    }
     assert all(row["execution_available"] for row in templates)
 
 
