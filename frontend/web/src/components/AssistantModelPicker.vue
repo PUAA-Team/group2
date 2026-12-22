@@ -30,7 +30,7 @@ function choose(event: Event) {
       <select :value="pinned ? pinnedValue : model || ''" :disabled="disabled || loading || !connections.length || Boolean(pinned && !alternatives.length)"
         :aria-label="pinned ? '当前会话模型；换模型开启新对话' : '选择模型'" @change="choose">
         <option v-if="pinned" :value="pinnedValue">{{ pinnedConnection ? modelText(pinnedConnection) : pinned.model }} · 当前会话</option>
-        <option v-else value="">{{ loading ? '读取模型…' : '仅本地查询' }}</option>
+        <option v-else value="">{{ loading ? '读取模型…' : '未选择模型' }}</option>
         <optgroup v-if="pinned && alternatives.length" label="换模型 · 新对话">
           <option v-for="item in alternatives" :key="item.id" :value="item.id">{{ modelText(item) }}</option>
         </optgroup>
@@ -41,7 +41,7 @@ function choose(event: Event) {
     <span v-if="target" class="model-recipient" :title="`发送至 ${recipient}：本次消息和有限工具结果，写操作仍需批准。请勿输入密钥。`">
       <span>外发至 </span>{{ recipient }}
     </span>
-    <span v-else-if="!loading" class="model-recipient">不外发</span>
+    <span v-else-if="!loading" class="model-recipient">未选择时不发送</span>
   </div>
 </template>
 

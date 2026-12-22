@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { api, ctx, navigate } from "@/stores/app";
 import { errorMessage } from "@/api/client";
+import AgentResultCard, { type AgentCard } from "./AgentResultCard.vue";
 import AssistantModelPicker from "./AssistantModelPicker.vue";
 
 type Connection = { id: string; name: string; model: string; endpoint: string };
@@ -13,7 +14,7 @@ const path = "/workspaces/" + encodeURIComponent(scope) + "/adaptive-agents";
 const answer = ref(""), busy = ref(false), error = ref("");
 const feed = ref<HTMLElement>(), input = ref<HTMLTextAreaElement>();
 type ChatMessage = { role: "user" | "assistant"; text: string; key?: string; at?: string };
-type Trace = { label: string; tool?: string; value?: Record<string, unknown>; at: string; links?: Array<{ path: string; label: string }> };
+type Trace = { label: string; tool?: string; value?: Record<string, unknown>; card?: AgentCard; at: string; links?: Array<{ path: string; label: string }> };
 type HistoryItem = { sequence: number; kind: "message"; payload: ChatMessage } | { sequence: number; kind: "event"; payload: Trace };
 type HistoryPage = { items: HistoryItem[]; before: number | null };
 type Timeline = { time: number; key: string; message: ChatMessage } | { time: number; key: string; event: Trace };
@@ -56,11 +57,13 @@ const timeline = computed<Timeline[]>(() => {
     ...events.map((event, i) => ({ event, key: "evt-" + event.at + i, time: Date.parse(event.at) || 0 })),
   ].sort((a, b) => a.time - b.time);
 });
-type ConversationBlock = { key: string; message: ChatMessage } | { key: string; events: Trace[] };
+type ConversationBlock = { key: string; message: ChatMessage } | { key: string; events: Trace[] } |
+  { key: string; card: AgentCard };
 const blocks = computed(() => {
   const result: ConversationBlock[] = [];
   for (const entry of timeline.value) {
     if ("message" in entry) result.push({ key: entry.key, message: entry.message });
+    else if (entry.event.card) result.push({ key: entry.key, card: entry.event.card });
     else {
       const previous = result.at(-1);
       if (previous && "events" in previous) previous.events.push(entry.event);
@@ -79,7 +82,8 @@ function eventCaption(events: Trace[]) {
 const labels: Record<string, string> = { planning: "准备中", model: "处理中", tool: "使用工具", tool_approval: "待批准",
   waiting_experiment: "等待旧实验结果", waiting_tool: "等待平台任务", input: "等你回复", done: "可以继续提问", failed: "已停止", cancelled: "已取消" };
 const tools: Record<string, string> = { find_data: "查找数据版本", find_models: "查找模型版本", find_resources: "查询资源",
-  find_jobs: "查询本人训练", split_data: "划分独立数据", observe_data: "查看处理结果", publish_data: "保存处理后数据",
+  find_jobs: "查询本人训练", lookup_jobs: "查找本人任务", read_job_result: "读取任务结果",
+  compare_job_results: "对比平台结果", platform_info: "查询平台信息", split_data: "划分独立数据", observe_data: "查看处理结果", publish_data: "保存处理后数据",
   create_train: "创建训练草稿", submit_job: "提交任务", observe_job: "观察任务及产物",
   create_eval: "创建评估草稿", finish: "完成", propose_experiment: "旧实验计划", observe_experiment: "读取旧实验结果" };
 const displayKey: Record<string, string> = {
@@ -196,7 +200,8 @@ watch(() => [timeline.value.length, selected.value?.status, !!selected.value?.pr
   if (!keepPosition) void nextTick(() => { if (feed.value) feed.value.scrollTop = feed.value.scrollHeight; });
 });
 function jump(target: string) {
-  if (["/datasets/new", "/datasets/new?source=hf", "/models", "/runs", "/monitor"].includes(target)) navigate(target);
+  if (["/datasets/new", "/datasets/new?source=hf", "/models", "/runs", "/monitor",
+       "/data-operations", "/space?tab=manage", "/admin/users"].includes(target)) navigate(target);
 }
 onMounted(() => {
   void select(props.initialRun);
@@ -223,6 +228,7 @@ onUnmounted(() => { disposed = true; clearInterval(interval); });
               <span v-if="item.message.role === 'assistant'" class="assistant-label">训练助手</span>
               <p>{{ item.message.text }}</p>
             </div>
+            <AgentResultCard v-else-if="'card' in item" :card="item.card" />
             <details v-else class="activity-line" aria-label="这一步的调用与授权">
               <summary>{{ eventCaption(item.events) }}</summary>
               <ol><li v-for="(event, index) in item.events" :key="event.at + index">

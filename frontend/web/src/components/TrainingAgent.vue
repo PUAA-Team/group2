@@ -4,7 +4,7 @@ import AdaptiveAgent from "./AdaptiveAgent.vue";
 import AssistantModelPicker from "./AssistantModelPicker.vue";
 import { api, ctx } from "@/stores/app";
 import { errorMessage } from "@/api/client";
-import { assistantIntent } from "@live/agent-compose.js";
+import { assistantAvailability } from "@live/agent-compose.js";
 import { useTrainingAgent } from "@/stores/trainingAgent";
 import { experimentRowLinks, toolNames } from "@live/agent-tools.js";
 import { DATASET_TASKS } from "@live/components.js";
@@ -14,7 +14,7 @@ const props = defineProps<{ fullPage?: boolean; concealed?: boolean }>();
 
 const { threads, index, thread, model, connections, settingsError, busy, status, canRepair,
   defaultId, personal, allowPersonal, loadingModels, savingModel, personalError, modelReady, updatePersonal,
-  suggestions, send, stop, visit, loadOptions, addThread, removeThread, apply, generate, experimentDrafts, openExperimentDraft,
+  suggestions, stop, visit, loadOptions, addThread, removeThread, apply, generate, experimentDrafts, openExperimentDraft,
   approveQuery, permissions, permissionBusy, permissionError, loadPermissions, manageGrant,
   currentDraftJob, review, reviewBusy, reviewError, previewSubmit, finishReview, submissionResult } = useTrainingAgent();
 const activeTools = toolNames as Record<string, string>;
@@ -102,14 +102,10 @@ async function submitPrompt(text: string) {
   if (!question || !modelReady.value || isBusy.value || ctx.loading || !scoped()) return;
   startError.value = "";
   const connection = currentConnection.value;
-  const intent = assistantIntent(question, connection?.id, ctx.access.actions);
-  if (intent.kind === "model-required") {
-    startError.value = "自主执行需要一个模型。请在输入框选择模型，或在设置中添加连接。";
+  const scope = assistantAvailability(connection?.id, ctx.access.actions);
+  if (!scope.providerReady || !connection) {
+    startError.value = "请先在输入框选择模型，或在设置中添加连接。问题已保留，尚未发送。";
     if (!thread.value.input.trim()) thread.value.input = question;
-    return;
-  }
-  if (intent.kind === "local" || !connection) {
-    await send(question);
     return;
   }
   if (Array.from(question).length > 800) {
@@ -117,13 +113,13 @@ async function submitPrompt(text: string) {
     return;
   }
   const delivery = { endpoint: connection.endpoint, model: connection.model };
-  const signature = JSON.stringify([question, connection.id, intent.allowExperiment, delivery]);
+  const signature = JSON.stringify([question, connection.id, scope.mayProposeExperiment, delivery]);
   if (startIdentity?.signature !== signature) startIdentity = { signature, key: Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("") };
   const request = startRequest = new AbortController();
   adaptiveBusy.value = true;
   try {
     const { data } = await api.request<HistoryItem>(base + "/adaptive-agents", { method: "POST", signal: request.signal,
-      body: { key: startIdentity.key, goal: question, connection_id: connection.id, allow_experiment: intent.allowExperiment, delivery } });
+      body: { key: startIdentity.key, goal: question, connection_id: connection.id, allow_experiment: scope.mayProposeExperiment, delivery } });
     if (request.signal.aborted || !scoped()) return;
     if (data.engine !== "direct") throw new Error("当前服务尚未启用直接调用工具，请联系空间管理员。");
     startIdentity = undefined;
@@ -511,7 +507,7 @@ watch([open, index, status, () => props.fullPage, () => thread.value.turns.lengt
         <footer v-if="view === 'chat'">
           <p v-if="startError" class="danger" role="alert">{{ startError }}</p>
           <form class="composer" @submit.prevent="submitPrompt(thread.input)">
-            <textarea v-model="thread.input" ref="input" rows="2" maxlength="1200" aria-label="向训练助手提问"
+            <textarea v-model="thread.input" ref="input" rows="2" maxlength="800" aria-label="向训练助手提问"
               placeholder="描述你想做的事" @keydown.enter="enter" />
             <div class="line">
               <AssistantModelPicker :connections="connections" :model="model" :loading="loadingModels"

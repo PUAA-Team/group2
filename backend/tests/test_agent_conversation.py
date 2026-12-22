@@ -91,8 +91,9 @@ def test_continue_without_step_limit_and_pause_repeated_reads(app, admin, worksp
         deliver(app, admin, another)
         assert advance(app, admin, another)["status"] == "planning"
     deliver(app, admin, another)
-    stopped = pending(app, admin, another, "failed")
-    assert stopped["pending"]["error"] == "AGENT_NO_PROGRESS"
+    stopped = pending(app, admin, another, "done")
+    assert "没有查到更多新结果" in stopped["pending"]["note"]
+    assert calls[-1]["repeated_read"]["tool"] == "find_data"
 
 
 def test_queue_followup_keep_context_and_retract_without_sending(app, admin, workspace, monkeypatch):

@@ -48,7 +48,8 @@ class AgentChoice(Input):
 
 class FindData(AgentChoice):
     tool: Literal["find_data"]
-    task_type: Task
+    task_type: Task | None = None
+    page: StrictInt = Field(default=1, ge=1, le=1000)
 
 
 class FindModels(AgentChoice):
@@ -66,11 +67,39 @@ class FindJobs(AgentChoice):
     status: Literal["active", "queued", "failed", "succeeded"]
 
 
+ReadJobRef = Annotated[str, Field(pattern=r"^R[0-9]{1,6}$")]
+
+
+class LookupJobs(AgentChoice):
+    tool: Literal["lookup_jobs"]
+    query: Annotated[str, Field(min_length=1, max_length=160)]
+    kind: Literal["train", "evaluate", "service"] | None = None
+
+
+class ReadJobResult(AgentChoice):
+    tool: Literal["read_job_result"]
+    job: ReadJobRef
+
+
+class CompareJobResults(AgentChoice):
+    tool: Literal["compare_job_results"]
+    jobs: list[ReadJobRef] = Field(min_length=2, max_length=6)
+
+
+PlatformTopic = Literal["workspace", "permissions", "members", "users", "services", "failed"]
+
+
+class PlatformInfo(AgentChoice):
+    tool: Literal["platform_info"]
+    topic: PlatformTopic
+    limit: StrictInt = Field(default=5, ge=1, le=10)
+
+
 class MakeExperiment(AgentChoice):
     tool: Literal["propose_experiment"]
-    dataset: str = Field(pattern=r"^D[0-9]{1,3}$")
-    model: str = Field(pattern=r"^M[0-9]{1,3}$")
-    evaluation: str | None = Field(default=None, pattern=r"^D[0-9]{1,3}$")
+    dataset: str = Field(pattern=r"^D[0-9]{1,6}$")
+    model: str = Field(pattern=r"^M[0-9]{1,6}$")
+    evaluation: str | None = Field(default=None, pattern=r"^D[0-9]{1,6}$")
     device: Device = "cpu"
     epochs: StrictInt = Field(default=3, ge=1, le=20)
     batch_size: StrictInt = Field(default=8, ge=1, le=64)
@@ -81,10 +110,10 @@ class ObserveExperiment(AgentChoice):
     tool: Literal["observe_experiment"]
 
 
-DataRef = Annotated[str, Field(pattern=r"^D[0-9]{1,3}$")]
-ModelRef = Annotated[str, Field(pattern=r"^M[0-9]{1,3}$")]
-JobRef = Annotated[str, Field(pattern=r"^J[0-9]{1,3}$")]
-PrepRef = Annotated[str, Field(pattern=r"^P[0-9]{1,3}$")]
+DataRef = Annotated[str, Field(pattern=r"^D[0-9]{1,6}$")]
+ModelRef = Annotated[str, Field(pattern=r"^M[0-9]{1,6}$")]
+JobRef = Annotated[str, Field(pattern=r"^J[0-9]{1,6}$")]
+PrepRef = Annotated[str, Field(pattern=r"^P[0-9]{1,6}$")]
 Seed = Annotated[StrictInt, Field(ge=0, le=2147483647)]
 
 
@@ -127,7 +156,8 @@ class CreateEval(AgentChoice):
 
 class Navigate(AgentChoice):
     tool: Literal["navigate"]
-    destination: Literal["local_import", "hf_import", "models", "jobs", "resources"]
+    destination: Literal["local_import", "hf_import", "models", "jobs", "resources", "data_process",
+                         "manage_members", "manage_users", "manage_workspace"]
 
 
 class Ask(AgentChoice):
@@ -141,7 +171,7 @@ class Finish(AgentChoice):
 
 
 PlannerChoice = TypeAdapter(Annotated[
-    FindData | FindModels | FindResources | FindJobs | MakeExperiment | ObserveExperiment | Navigate | Ask | Finish
+    FindData | FindModels | FindResources | FindJobs | LookupJobs | ReadJobResult | CompareJobResults | PlatformInfo | MakeExperiment | ObserveExperiment | Navigate | Ask | Finish
     | SplitData | PublishData | ObserveData | CreateTrain | JobTool | CreateEval,
     Field(discriminator="tool"),
 ])

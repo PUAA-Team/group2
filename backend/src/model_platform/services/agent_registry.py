@@ -81,10 +81,10 @@ def enabled_operations(db, actor, workspace_id):
     return enabled
 
 
-def run_query(db, settings, actor, workspace_id, payload, space, operation):
+def run_query(db, settings, actor, workspace_id, payload, space, operation, *, persist=True):
     if payload.tool in {"recent", "active", "queued", "failed", "succeeded", "detail",
                         "resources", "datasets", "models", "evaluations", "services"}:
-        return query_tool(db, settings, actor, workspace_id, payload)
+        return query_tool(db, settings, actor, workspace_id, payload, persist=persist)
     rows, total = [], 0
     if payload.tool == "workspace":
         member = db.get(Membership, (workspace_id, actor.id))
@@ -112,7 +112,8 @@ def run_query(db, settings, actor, workspace_id, payload, space, operation):
         rows = [{"label": row.display_name, "value": row.role if row.active else row.role + " · 停用"}
                 for row in db.execute(query.order_by(User.display_name, User.id).limit(payload.limit))]
     audit(db, actor, "agent." + payload.tool, f"{len(rows)}/{total}", workspace_id)
-    commit(db)
+    if persist:
+        commit(db)
     return {"tool": payload.tool, "rows": rows, "total": total, "observed_at": utcnow().isoformat(),
             "local_display": True, "path": operation.path, "label": operation.label}
 
@@ -124,7 +125,7 @@ WORKFLOW_OPS = {
     "planner_data": ("智能体查询可用数据版本", ("datasets.read",)),
     "planner_models": ("智能体查询可用模型版本", ("models.read",)),
     "planner_resources": ("智能体查询授权训练资源", ("resources.read",)),
-    "planner_jobs": ("智能体查询本人训练状态", ("training.read",)),
+    "planner_jobs": ("智能体查询本人任务与结果", ("training.read",)),
     "planner_observe": ("智能体读取本人实验回执", ("training.read", "datasets.read", "models.read")),
 }
 
