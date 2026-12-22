@@ -13,7 +13,7 @@ from ..job_models import ServiceCall
 from ..job_schemas import CallInput
 from ..models import Dataset, DatasetVersion, User
 from ..schemas import HfDatasetImport
-from . import workflow_hf
+from . import agent_annotation_actions, agent_authorization, agent_membership_actions, workflow_hf
 from .common import audit, commit
 from .data_samples import image_sample, read_source
 from .datasets import store_versions
@@ -27,14 +27,16 @@ ACTIONS = {
     "copy_uploaded_dataset": DATA_WRITE,
     "import_public_dataset": DATA_WRITE,
     "invoke_image": (*DATA_READ, "services.read", "services.invoke"),
+    **agent_annotation_actions.ACTIONS, **agent_membership_actions.ACTIONS,
 }
-WRITE = set(ACTIONS)
+WRITE = {"copy_uploaded_dataset", "import_public_dataset", "invoke_image"} | agent_annotation_actions.WRITE | agent_membership_actions.WRITE
 TOOLS = {
     "copy_uploaded_dataset": {"dataset": "已上传且校验的本空间数据版本 D", "name": "新数据集名称"},
     "import_public_dataset": {"repo_id": "公开 HF 数据集 org/name", "file_path": "仓库内 CSV/JSONL/ZIP 文件",
         "revision": "用户指定的 40 位小写提交 SHA", "name": "新数据集名称", "task_type": "数据任务类型",
         "column_mapping": "可选列映射，不传数据内容"},
     "invoke_image": {"job": "本人已就绪图像服务 R/J", "dataset": "本空间图像版本 D", "index": "用户选择的从0起样本下标"},
+    **agent_annotation_actions.TOOLS, **agent_membership_actions.TOOLS,
 }
 
 
@@ -188,6 +190,19 @@ def _image(db, settings, actor, run, choice):
 
 
 def execute(db, settings, actor, run, choice, alias):
+    if choice.tool in {"find_annotation_sources", "find_annotation_batches", "list_workspace_joins"}:
+        from .adaptive_agent import TOOL_PRIVILEGES, _tool_prompt, _valid_once
+        capability = TOOL_PRIVILEGES[choice.tool]
+        summary = {"查询": choice.model_dump(mode="json", exclude={"progress", "tool"}),
+                   "范围": "本空间当前权限；名称、源样本和名单不外发"}
+        if not _valid_once(run, choice, summary) and not agent_authorization.consume_workflow_grant(
+                db, actor, run.workspace_id, capability):
+            _tool_prompt(db, run, choice, summary, True)
+            return
+    if choice.tool in agent_membership_actions.ACTIONS:
+        return agent_membership_actions.execute(db, actor, run, choice)
+    if choice.tool in agent_annotation_actions.ACTIONS:
+        return agent_annotation_actions.execute(db, settings, actor, run, choice, alias)
     if choice.tool == "copy_uploaded_dataset":
         return _copy(db, settings, actor, run, choice)
     if choice.tool == "import_public_dataset":

@@ -5,7 +5,7 @@ export type AgentCard = {
   kind: "datasets" | "dataset_assets" | "models" | "jobs" | "results" | "comparison" | "platform";
   title?: string; page?: number; total?: number; code?: string; match?: string;
   rows: { ref: string; title: string; path: string; kind?: string; status?: string; task_type?: string;
-    version?: number; versions?: number; version_label?: string; partition?: string; samples?: number; basis?: string;
+    device?: string; mock?: boolean; version?: number; versions?: number; version_label?: string; partition?: string; samples?: number; basis?: string;
     metrics?: Record<string, number>; deltas?: Record<string, number>;
     artifact_ready?: boolean; detail?: string; advice?: string }[];
 };
@@ -42,7 +42,7 @@ function delta(key: string, n: number) {
   return sign + String(Math.round(n * 10000) / 10000);
 }
 function open(path: string) {
-  if (/^\/(runs|datasets|models)\/[a-z]+_[a-z0-9]+$/.test(path)) navigate(path);
+  if (/^\/(runs|datasets|models)\/[a-z]+_[a-z0-9]+$/.test(path) || path === "/annotation") navigate(path);
 }
 </script>
 
@@ -54,13 +54,16 @@ function open(path: string) {
     <p v-if="props.card.match === 'ambiguous'">匹配多个条目，请确认要使用哪一项。</p>
     <p v-if="props.card.match === 'candidate'">未找到精确匹配，下面是候选条目。</p>
     <p v-if="props.card.code && help[props.card.code]">{{ help[props.card.code] }}</p>
-    <p v-if="props.card.kind === 'jobs' && props.card.total != null">第 {{ props.card.page }} 页 · 共 {{ props.card.total }} 项</p>
+    <p v-if="props.card.kind === 'jobs' && props.card.total != null">当前空间 · 本人 · 第 {{ props.card.page }} 页 · 共 {{ props.card.total }} 项</p>
     <p v-if="props.card.kind === 'platform' && props.card.total != null">共 {{ props.card.total }} 项</p>
     <p v-if="!props.card.rows.length && !props.card.code">未找到符合条件的条目。</p>
     <ul v-if="props.card.rows.length">
       <li v-for="row in props.card.rows" :key="row.ref">
         <button v-if="row.path" type="button" @click="open(row.path)" :aria-label="'打开 ' + row.title">{{ row.title }} <span aria-hidden="true">↗</span></button><strong v-else>{{ row.title }}</strong>
         <div class="metadata">
+          <template v-if="props.card.kind === 'jobs' && /^R[0-9]+$/.test(row.ref)">{{ row.ref }} · </template>
+          <template v-if="row.device">{{ row.device.toUpperCase() }} · </template>
+          <template v-if="row.mock">模拟 · </template>
           <template v-if="row.detail">{{ row.detail }}</template>
           <template v-if="row.versions != null">{{ row.versions }} 个版本 · </template>
           <template v-if="row.version != null">v{{ row.version }} · </template>

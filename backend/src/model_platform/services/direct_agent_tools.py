@@ -416,7 +416,7 @@ def execute(db, settings, actor, run, choice, alias, *, continuing=False):
         raise Problem(403, "AGENT_TOOL_NOT_OFFERED", "此运行不能调用该工具")
     check(db, actor, run, name)
     if not continuing and not run.pending.get("decision"):
-        fields = {"dataset", "model", "gpu", "job", "training", "preparation", "call"}
+        fields = {"dataset", "model", "gpu", "job", "training", "preparation", "call", "batch"}
         missing = {field: value for field, value in choice.model_dump(exclude_none=True).items()
                    if field in fields and value not in run.memory["catalog"]}
         if missing:

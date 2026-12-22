@@ -86,6 +86,8 @@ class FindResources(AgentChoice):
 class FindJobs(AgentChoice):
     tool: Literal["find_jobs"]
     status: Literal["active", "queued", "failed", "succeeded"]
+    kind: Literal["train", "evaluate"] = "train"
+    page: StrictInt = Field(default=1, ge=1, le=1000)
 
 
 ReadJobRef = Annotated[str, Field(pattern=r"^R[0-9]{1,6}$")]
@@ -109,7 +111,7 @@ class CompareJobResults(AgentChoice):
 
 class ListRuns(AgentChoice):
     tool: Literal["list_training_runs", "list_services"]
-    status: Literal["draft", "queued", "preparing", "running", "ready", "stopping",
+    status: Literal["active", "draft", "queued", "preparing", "running", "ready", "stopping",
                     "succeeded", "failed", "stopped", "cancelled"] | None = None
     page: StrictInt = Field(default=1, ge=1, le=1000)
 
@@ -281,6 +283,59 @@ class InvokeImage(AgentChoice):
     index: StrictInt = Field(ge=0, le=49999)
 
 
+class AnnotationLookup(AgentChoice):
+    tool: Literal["find_annotation_sources", "find_annotation_batches"]
+    query: str = Field(min_length=1, max_length=100)
+    version: StrictInt | None = Field(default=None, ge=1, le=2147483647)
+
+
+BatchRef = Annotated[str, Field(pattern=r"^A[0-9]{1,6}$")]
+
+
+class CreateAnnotation(AgentChoice):
+    tool: Literal["create_annotation"]
+    dataset: DataRef
+    name: str = Field(min_length=1, max_length=100)
+    labels: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(default_factory=list, max_length=32)
+    limit: StrictInt = Field(default=20, ge=1, le=1000)
+
+
+class LabelSample(AgentChoice):
+    tool: Literal["label_sample"]
+    batch: BatchRef
+    index: StrictInt = Field(ge=0, le=10000)
+    value: str = Field(min_length=1, max_length=4000)
+    submit: StrictBool = False
+
+
+class ReviewAnnotation(AgentChoice):
+    tool: Literal["review_annotation"]
+    batch: BatchRef
+    indices: list[StrictInt] = Field(min_length=1, max_length=100)
+    decision: Literal["approved", "rejected"]
+
+
+class PublishAnnotation(AgentChoice):
+    tool: Literal["publish_annotation"]
+    batch: BatchRef
+
+
+class ManageMemberLifecycle(AgentChoice):
+    tool: Literal["add_workspace_member", "remove_workspace_member"]
+    account: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{2,63}$")
+    role: Literal["editor", "viewer", "annotator"] | None = None
+
+
+class ReviewWorkspaceJoin(AgentChoice):
+    tool: Literal["review_workspace_join"]
+    account: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{2,63}$")
+    decision: Literal["approve", "reject"]
+
+
+class ListWorkspaceJoins(AgentChoice):
+    tool: Literal["list_workspace_joins"]
+
+
 class Navigate(AgentChoice):
     tool: Literal["navigate"]
     destination: Literal["local_import", "hf_import", "models", "jobs", "resources", "data_process",
@@ -300,7 +355,7 @@ class Finish(AgentChoice):
 PlannerChoice = TypeAdapter(Annotated[
     FindData | ListDatasets | LookupData | LookupModels | FindModels | FindResources | FindJobs | LookupJobs | LookupServices | ListRuns | ReadJobResult | CompareJobResults | PlatformInfo | MakeExperiment | ObserveExperiment | Navigate | Ask | Finish
     | SplitData | CleanData | AugmentData | PublishData | ObserveData | CreateTrain | SubmitJob | ObserveJob | CreateEval
-    | CreateService | ManageRun | InvokeService | ObserveCall | ProfileChange | SpaceChange | MemberRoleChange | CopyDataset | PublicDatasetImport | InvokeImage,
+    | CreateService | ManageRun | InvokeService | ObserveCall | ProfileChange | SpaceChange | MemberRoleChange | CopyDataset | PublicDatasetImport | InvokeImage | AnnotationLookup | CreateAnnotation | LabelSample | ReviewAnnotation | PublishAnnotation | ManageMemberLifecycle | ReviewWorkspaceJoin | ListWorkspaceJoins,
     Field(discriminator="tool"),
 ])
 

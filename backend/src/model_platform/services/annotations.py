@@ -50,7 +50,7 @@ def batch_view(db, batch):
     return data
 
 
-def create_batch(db, settings, actor, workspace_id, payload):
+def create_batch(db, settings, actor, workspace_id, payload, *, finalize=None):
     dataset, version = source(db, workspace_id, payload.version_id)
     ensure_active(dataset)
     if payload.assigned_to:
@@ -68,6 +68,9 @@ def create_batch(db, settings, actor, workspace_id, payload):
         sample_indices=list(range(min(payload.limit, version.sample_count))), created_by=actor.id)
     db.add(batch)
     audit(db, actor, "annotations.create", batch.id, workspace_id)
+    if finalize:
+        db.flush()
+        finalize(batch)
     commit(db)
     return batch_view(db, batch)
 
@@ -86,7 +89,7 @@ def batch_detail(db, settings, actor, batch, page, page_size):
         "pagination": {"page": page, "page_size": page_size, "total": len(batch.sample_indices)}}
 
 
-def save_result(db, actor, batch, index, payload):
+def save_result(db, actor, batch, index, payload, *, finalize=None):
     lock_batch(db, batch)
     if batch.assigned_to and batch.assigned_to != actor.id and not reviewer(db, actor, batch):
         raise Problem(403, "FORBIDDEN", "此批次已分配给其他成员")
@@ -120,6 +123,8 @@ def save_result(db, actor, batch, index, payload):
     result.edits = dict(payload.edits)
     result.origin = origin_with_edits(result.origin, payload.edits, actor.id)
     audit(db, actor, "annotations.submit" if payload.submit else "annotations.save", batch.id, batch.workspace_id)
+    if finalize:
+        finalize(result)
     commit(db)
     return serialize(result)
 
@@ -172,7 +177,7 @@ def apply_candidates(db, actor, batch, candidates, revisions, origin):
     return batch_view(db, batch)
 
 
-def review_results(db, actor, batch, payload):
+def review_results(db, actor, batch, payload, *, finalize=None):
     if not reviewer(db, actor, batch):
         raise Problem(403, "FORBIDDEN", "此操作需要批次创建人或空间所有者复核")
     previous_revision = batch.revision
@@ -188,11 +193,14 @@ def review_results(db, actor, batch, payload):
         result.state, result.reviewed_by = payload.decision, actor.id
         result.revision += 1
     audit(db, actor, "annotations.review", batch.id, batch.workspace_id)
+    if finalize:
+        db.flush()
+        finalize(batch)
     commit(db)
     return batch_view(db, batch)
 
 
-def publish_batch(db, settings, actor, batch):
+def publish_batch(db, settings, actor, batch, *, finalize=None):
     if not reviewer(db, actor, batch):
         raise Problem(403, "FORBIDDEN", "此操作需要批次创建人或空间所有者复核")
     if batch.output_version_id:
@@ -218,6 +226,8 @@ def publish_batch(db, settings, actor, batch):
     def finalized(versions):
         batch.status, batch.output_version_id = "published", versions[0].id
         audit(db, actor, "annotations.publish", batch.id, batch.workspace_id)
+        if finalize:
+            finalize(dataset, versions[0])
 
     return serialize(store_versions(db, settings, actor, dataset, [(filename, output, provenance)],
         parent=version, finalize=finalized)[0])
