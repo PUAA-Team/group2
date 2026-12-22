@@ -6,6 +6,7 @@ import { ctx } from "@/stores/app";
 const props = defineProps<{
   title: string;
   hasCustomBreadcrumb?: boolean;
+  assistantPage?: boolean;
 }>();
 
 const activePath = computed(() => (ctx.path === "/train/new" ? "/projects" : ctx.path || "/home"));
@@ -27,12 +28,12 @@ function isLinkActive(href: string) {
   <div
     id="shell"
     class="app-shell"
-    :class="{ 'sidebar-collapsed': ctx.ui.sidebarCollapsed, 'menu-open': ctx.ui.menuOpen }"
+    :class="{ 'sidebar-collapsed': ctx.ui.sidebarCollapsed, 'menu-open': ctx.ui.menuOpen, 'assistant-page-shell': assistantPage }"
     :inert="Boolean(ctx.ui.modal)"
   >
     <header class="topbar">
       <div class="topbar-left">
-        <button class="icon-button mobile-menu" aria-label="打开菜单" data-action="open-menu" v-html="icon('menu')" />
+        <button v-if="!assistantPage" class="icon-button mobile-menu" aria-label="打开菜单" data-action="open-menu" v-html="icon('menu')" />
         <a class="console-brand" href="#/home">
           <span class="brand-mark" v-html="icon('models', 22)" />
           <strong>{{ platformName }}</strong>
@@ -61,9 +62,9 @@ function isLinkActive(href: string) {
       </div>
     </header>
 
-    <div class="sidebar-overlay" data-action="close-menu" />
+    <div v-if="!assistantPage" class="sidebar-overlay" data-action="close-menu" />
 
-    <aside class="sidebar" aria-label="主导航">
+    <aside v-if="!assistantPage" class="sidebar" aria-label="主导航">
       <div class="nav-product">
         <strong>模型开发</strong>
         <button
@@ -144,3 +145,7 @@ function isLinkActive(href: string) {
     </main>
   </div>
 </template>
+
+<style scoped>
+.assistant-page-shell .main-area { margin-left:0; }
+</style>

@@ -27,7 +27,7 @@ def created(admin, base, identifier, *, allow=True, goal="根据现有资产给�
 def advance(app, admin, url):
     with app.state.sessions() as db:
         run = db.get(AdaptiveAgentRun, url.split("/")[-1])
-        if run.state in {"model", "waiting_experiment"}:
+        if run.state in {"model", "waiting_experiment", "waiting_tool"}:
             run.next_at = utcnow() - timedelta(seconds=1)
             db.commit()
     run_once(app.state.sessions, app.state.settings)
@@ -114,6 +114,12 @@ def test_same_model_branches_on_real_observations_and_hands_off_to_workflow(app,
 
     monkeypatch.setattr("model_platform.operations_runner.completion", model)
     full = created(admin, base, provider, goal="做文本分类实验 token=synthetic-only")
+    with app.state.sessions() as db:
+        run = db.get(AdaptiveAgentRun, full.split("/")[-1])
+        run.memory = {**{key: value for key, value in run.memory.items()
+                         if key not in {"engine", "allow_direct_experiment"}}, "allow_experiment": True}
+        db.commit()
+    assert data(admin.get(full))["engine"] == "legacy"
     data_wait = call_model(app, admin, full, "tool_approval", calls)
     assert data_wait["pending"]["tool"] == "find_data" and not data_wait["observations"]
     authorize_tool(admin, full, data_wait, "once")

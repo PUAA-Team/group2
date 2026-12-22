@@ -7,11 +7,13 @@ import AuthView from "@/components/AuthView.vue";
 import ModalHost from "@/components/ModalHost.vue";
 import ToastHost from "@/components/ToastHost.vue";
 import WorkspaceContent from "@/views/WorkspaceContent.vue";
+import LegacyExperiments from "@/views/LegacyExperiments.vue";
 import TrainingAgent from "@/components/TrainingAgent.vue";
 import { agentPage, assistantView } from "@live/agent-page.js";
 
 const hasCustomBreadcrumb = ref(false);
-const title = computed(() => ctx.path === agentPage ? "训练助手" : pageTitle(ctx.path || "/home"));
+const archives = computed(() => ctx.path === "/experiments/archive");
+const title = computed(() => archives.value ? "既有实验档案" : ctx.path === agentPage ? "训练助手" : pageTitle(ctx.path || "/home"));
 const agentView = computed(() => assistantView(ctx.path, Boolean(ctx.session), Boolean(ctx.workspace), ctx.access.actions));
 
 watch(
@@ -34,13 +36,17 @@ onMounted(() => {
 
 <template>
   <AuthView v-if="!ctx.session" />
-  <AppShell v-else :title="title" :has-custom-breadcrumb="ctx.path !== agentPage && hasCustomBreadcrumb">
-    <WorkspaceContent v-if="ctx.path !== agentPage" @breadcrumb="hasCustomBreadcrumb = $event" />
+  <AppShell v-else :title="title" :has-custom-breadcrumb="!archives && ctx.path !== agentPage && hasCustomBreadcrumb" :assistant-page="ctx.path === agentPage">
+    <div v-if="archives && ctx.loading" class="live-loading" role="status">正在加载…</div>
+    <div v-else-if="archives && ctx.error" class="notice notice-danger" role="alert">{{ ctx.error }}</div>
+    <div v-else-if="archives && (!ctx.workspace || !ctx.access.actions.includes('assistants.use'))" class="empty-state"><h1>当前账号无法查看实验档案</h1><a href="#/home">返回工作台</a></div>
+    <LegacyExperiments v-else-if="archives" :key="[ctx.session.user.id, ctx.workspace?.id].join(':')" />
+    <WorkspaceContent v-else-if="ctx.path !== agentPage" @breadcrumb="hasCustomBreadcrumb = $event" />
     <div v-else-if="ctx.loading" class="live-loading" role="status">正在加载训练助手…</div>
     <div v-else-if="ctx.error" class="notice notice-danger" role="alert">{{ ctx.error }}</div>
     <div v-else-if="agentView === 'no-workspace'" class="empty-state"><h1>请选择工作空间</h1><a class="row-link" href="#/space">打开用户空间</a></div>
     <div v-else-if="agentView === 'forbidden'" class="empty-state"><h1>没有使用训练助手的权限</h1><a class="row-link" href="#/home">返回工作台</a></div>
-    <TrainingAgent v-if="ctx.session && ctx.workspace && ctx.access.actions.includes('assistants.use')"
+    <TrainingAgent v-if="!archives && ctx.session && ctx.workspace && ctx.access.actions.includes('assistants.use')"
       :concealed="ctx.path === agentPage && (ctx.loading || Boolean(ctx.error) || agentView !== 'full')"
       :full-page="ctx.path === agentPage"
       :key="[ctx.session.user.id, ctx.workspace.id, ...ctx.access.actions.slice().sort()].join(':')" />
