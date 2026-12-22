@@ -10,6 +10,7 @@ export async function loadResults(api, ctx, signal) {
   if (ctx.path === "/evaluation/compare") {
     const query = new URLSearchParams();
     for (const id of ctx.params.getAll("ids")) query.append("ids", id);
+    if (ctx.params.has("baseline")) query.set("baseline", ctx.params.get("baseline"));
     return (await api.request(`${base}/evaluation-comparison?${query}`, { signal })).data;
   }
   const id = ctx.path.split("/").at(-1);
@@ -29,10 +30,20 @@ export function renderResults(ctx) {
   }
   const items = data.items || [], metrics = Object.keys(METRICS).filter(key => items.some(item => key in item.metrics));
   const headers = ["指标", ...items.map(item => item.name)];
-  return breadcrumb([["模型评估", "/evaluation"], ["结果对比"]]) + pageHeader("评估对比") +
+  const query = new URLSearchParams(items.map(item => ["ids", item.id]));
+  if (data.baseline_id) query.set("baseline", data.baseline_id);
+  const download = `/api/v1/workspaces/${encodeURIComponent(ctx.workspace.id)}/evaluation-comparison/export?${query}`;
+  const actions = items.length >= 2 ? `<a class="btn btn-secondary" href="${e(download)}&amp;format=csv">下载 CSV</a><a class="btn btn-secondary" href="${e(download)}&amp;format=json">下载 JSON</a>` : "";
+  const baseline = items.length >= 2 ? `<label>对比基准 <select class="select" data-query-filter="baseline">${options(items.map(item => [item.id, item.name]), data.baseline_id || items[0].id)}</select></label>` : "";
+  const delta = (key, item) => {
+    const value = item.deltas?.[key];
+    return value == null ? "—" : `${value > 0 ? "+" : ""}${Number(value.toFixed(4))}${key === "accuracy" ? " 个百分点" : ""}`;
+  };
+  return breadcrumb([["模型评估", "/evaluation"], ["结果对比"]]) + pageHeader("评估对比", "", actions) + baseline +
     fieldsInfo([["任务", tag(TASKS[data.task_type])], ["数据版本", link(`${data.dataset.name} / v${data.dataset.number}`, `/datasets/${data.dataset.id}`)]]) +
     table(headers, [["模型", ...items.map(item => raw(link(`${item.model_name} / ${item.model_version}`, `/models/${item.model_id}`)))],
-      ...metrics.map(key => [METRICS[key], ...items.map(item => format(key, item.metrics[key]))]),
+      ...metrics.flatMap(key => [[METRICS[key], ...items.map(item => format(key, item.metrics[key]))],
+        ...(items.some(item => key in (item.deltas || {})) ? [[METRICS[key] + "变化", ...items.map(item => delta(key, item))]] : [])]),
       ["评估时间", ...items.map(item => date(item.created_at))], ["样本分析", ...items.map(item => item.errors_available ? raw(link("错误样本", `/evaluation/errors/${item.id}`)) : "—")]]) +
     `<div class="section-heading"><h2>评估配置</h2></div>${fieldsInfo(Object.entries(data.config || {}).filter(([key, value]) => value != null && (data.task_type === 'llm_sft' || !['max_length', 'lora_rank'].includes(key))).map(([key, value]) => [PARAMETERS[key] || key, e(value)]))}` +
     items.filter(item => Array.isArray(item.confusion_matrix) && Array.isArray(item.labels)).map(item =>

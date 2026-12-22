@@ -73,18 +73,20 @@ class Qwen:
         optimizer = torch.optim.AdamW((p for p in self.model.parameters() if p.requires_grad), lr=config["learning_rate"])
         self.runtime.log(f"LoRA 可训练参数 {sum(p.numel() for p in self.model.parameters() if p.requires_grad)}；梯度累积 {config['batch_size']}")
         step = 0
+        batch_size = config["batch_size"]
         metrics = EpochMetrics(self.spec["device"])
         for epoch in range(1, config["epochs"] + 1):
             self.model.train(); total = 0; optimizer.zero_grad()
-            for index, row in enumerate(train):
-                self.runtime.check_stop(); ids, labels = self.encoded(row)
-                output = self.model(input_ids=ids, attention_mask=torch.ones_like(ids), labels=labels)
-                raw_loss = output.loss
-                if not torch.isfinite(raw_loss):
-                    raise ValueError("loss 非有限值，请调整学习率或数据")
-                (raw_loss / config["batch_size"]).backward(); total += raw_loss.item()
-                if (index + 1) % config["batch_size"] == 0 or index + 1 == len(train):
-                    torch.nn.utils.clip_grad_norm_(self.model.parameters(), 1.0); optimizer.step(); optimizer.zero_grad(); step += 1
+            for start in range(0, len(train), batch_size):
+                batch = train[start:start + batch_size]
+                for row in batch:
+                    self.runtime.check_stop(); ids, labels = self.encoded(row)
+                    output = self.model(input_ids=ids, attention_mask=torch.ones_like(ids), labels=labels)
+                    raw_loss = output.loss
+                    if not torch.isfinite(raw_loss):
+                        raise ValueError("loss 非有限值，请调整学习率或数据")
+                    (raw_loss / len(batch)).backward(); total += raw_loss.item()
+                torch.nn.utils.clip_grad_norm_(self.model.parameters(), 1.0); optimizer.step(); optimizer.zero_grad(); step += 1
             val_loss, tokens = self.validation(validation)
             log_epoch(self.runtime, epoch, config["epochs"], step, total / len(train), val_loss if tokens else None)
             self.runtime.emit("metric", metrics.record(epoch, step, optimizer, len(train), len(validation),

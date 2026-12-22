@@ -43,3 +43,19 @@ test("密钥轮换经过确认弹窗，新值仅留内存", async () => {
   await saveWorkflow({ async request(path) { endpoint = path; return { data: { key: "one-time-value" } }; } }, modal, new FormData(), ctx);
   assert.ok(endpoint.endsWith("/k1/rotate")); assert.equal(ctx.generatedKey, "one-time-value");
 });
+
+test("评估对比切换基准，导出保留全部评估及选择，显示百分点", async () => {
+  const ctx = context("/evaluation/compare");
+  ctx.params = new URLSearchParams("ids=one&ids=two&baseline=two");
+  let endpoint;
+  await loadResults({ async request(path) { endpoint = path; return { data: {} }; } }, ctx);
+  assert.equal(new URLSearchParams(endpoint.split("?")[1]).get("baseline"), "two");
+  ctx.data = { dataset: { id: "d1", name: "固定数据", number: 1 }, task_type: "text_classification", baseline_id: "two",
+    items: [{ id: "one", name: "第一次", metrics: { accuracy: 0 }, deltas: { accuracy: -50 } },
+      { id: "two", name: "第二次", metrics: { accuracy: 0.5 }, deltas: { accuracy: 0 } }] };
+  const html = renderResults(ctx);
+  assert.match(html, /data-query-filter="baseline"/);
+  assert.match(html, /baseline=two&amp;format=csv/);
+  assert.match(html, /ids=one&amp;ids=two&amp;baseline=two&amp;format=json/);
+  assert.match(html, /-50 个百分点/);
+});

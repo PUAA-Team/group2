@@ -1,4 +1,6 @@
 """隔离元数据夹具验证评估、调用记录和密钥边界，不代表真实训练。"""
+import csv
+import io
 from datetime import timedelta
 
 import pytest
@@ -10,7 +12,7 @@ from model_platform.database import new_id, utcnow
 from model_platform.errors import Problem
 from model_platform.job_models import Job, ServiceCall, ServiceKey
 from model_platform.job_schemas import JobInput
-from model_platform.models import DatasetVersion, User
+from model_platform.models import DatasetVersion, ModelVersion, User
 from model_platform.services import service_calls
 from model_platform.services.evaluation_errors import validate_errors
 from model_platform.services.call_lifecycle import finish_call
@@ -143,3 +145,46 @@ def test_call_creation_rechecks_current_service_status(app, admin, workspace):
             service = other.get(Job, service_id); service.status = 'stopped'; other.commit()
         with pytest.raises(Problem):
             service_calls.create_call(db, actor, cached, CallInput(text='合成请求'))
+
+def test_comparison_download_baseline_deltas_order_csv_and_visibility(app, admin, workspace):
+    base, jobs, _ = fixtures(app, admin, workspace)
+    with app.state.sessions() as db:
+        early, late = [db.get(Job, identifier) for identifier in jobs]
+        version = db.get(ModelVersion, early.model_version_id)
+        next_version = ModelVersion(id=new_id("mvr"), version="导出后期版本", model_id=version.model_id,
+            source_ref=version.source_ref, created_by=late.created_by,
+            created_at=version.created_at + timedelta(days=1))
+        db.add(next_version)
+        db.flush()
+        late.model_version_id = next_version.id
+        late.name = "+普通报告名"
+        late.result = {**late.result, "loss": 0.2, "error_samples": [{"text": "private-row"}]}
+        next_id, data_id = next_version.id, late.dataset_version_id
+        db.commit()
+    reversed_ids = [("ids", value) for value in reversed(jobs)]
+    path = base + "/evaluation-comparison"
+    assert admin.get(path, params=reversed_ids).json()["data"]["baseline_id"] == jobs[1]
+    params = reversed_ids + [("baseline", jobs[0])]
+    live = admin.get(path, params=params).json()["data"]
+    assert next(row for row in live["items"] if row["id"] == jobs[1])["deltas"]["accuracy"] == 50
+    report = admin.get(path + "/export", params=params)
+    assert report.status_code == 200 and "attachment" in report.headers["Content-Disposition"]
+    value = report.json()
+    assert value["dataset"]["version_id"] == data_id and value["baseline_id"] == jobs[0]
+    assert value["accuracy_delta_unit"] == "percentage_points"
+    assert [row["id"] for row in value["items"]] == jobs
+    first, last = value["items"]
+    assert first["metrics"]["accuracy"] == 0 and last["model_version_id"] == next_id
+    assert last["deltas"] == {"accuracy": 50, "macro_f1": 0}
+    assert "private-row" not in report.text and "error_samples" not in report.text
+    download = admin.get(path + "/export", params=params + [("format", "csv")])
+    assert download.status_code == 200 and download.headers["content-type"].startswith("text/csv")
+    table = list(csv.DictReader(io.StringIO(download.content.decode("utf-8-sig"))))
+    assert table[1]["评估名称"] == "'+普通报告名"
+    assert float(table[1]["accuracy 变化（百分点）"]) == 50 and table[1]["loss 变化"] == ""
+    assert admin.get(path + "/export", params=reversed_ids + [("baseline", "not-selected")]).status_code == 422
+    assert admin.get(path + "/export", params=params + [("format", "txt")]).status_code == 422
+    other = admin.post("/api/v1/workspaces", json={"name": "隔离导出"}).json()["data"]["id"]
+    assert admin.get(f"/api/v1/workspaces/{other}/evaluation-comparison/export", params=params).status_code == 404
+    with TestClient(app) as anonymous:
+        assert anonymous.get(path + "/export", params=params).status_code == 401
