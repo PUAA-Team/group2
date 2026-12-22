@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, JSON, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .database import Base
@@ -59,3 +59,25 @@ class AgentAuthorization(Base):
     limit: Mapped[int] = mapped_column(Integer)
     target_revision: Mapped[int | None] = mapped_column(Integer)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AgentWorkflow(Timestamp, Revision, Base):
+    __tablename__ = "agent_workflows"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "actor_id", "request_key", name="uq_agent_workflow_request"),
+        Index("ix_agent_workflow_due", "state", "next_at"),
+        Index("ix_agent_workflow_owner", "workspace_id", "actor_id", "created_at"),
+    )
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    request_key: Mapped[str] = mapped_column(String(64))
+    state: Mapped[str] = mapped_column(String(20))
+    step: Mapped[str] = mapped_column(String(24))
+    next_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    plan: Mapped[dict] = mapped_column(JSON)
+    context: Mapped[dict] = mapped_column(JSON, default=dict)
+    approval: Mapped[dict] = mapped_column(JSON, default=dict)
+    trace: Mapped[list] = mapped_column(JSON, default=list)
+    error: Mapped[dict] = mapped_column(JSON, default=dict)
+    retries: Mapped[int] = mapped_column(Integer, default=0)

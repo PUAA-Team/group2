@@ -1,16 +1,26 @@
 import { explainFailure } from "./training-diagnosis.js?v=stage22a-sample-scroll-2";
 
-// 一次发送沿用服务端脱敏、摘要校验和额度检查。只处理本次新创建的请求。
-export async function sendAgentQuestion(api, requests, selected, turn, signal) {
+// Prepare is local only. Never call confirm until the user sees this exact preview.
+export async function prepareAgentQuestion(api, requests, selected, question, signal) {
   const { data } = await api.request(requests, { method: "POST", signal,
-    body: { purpose: "agent", question: turn.question, connection_id: selected.id } });
+    body: { purpose: "agent", question, connection_id: selected.id } });
   if (signal.aborted) return;
-  const target = data.preview.connection;
-  if (target.id !== selected.id || target.model !== selected.model || target.endpoint !== selected.endpoint)
+  if (!sameConnection(data.preview.connection, selected))
     throw new Error("模型连接已变更。本次未发送，请重新打开助手刷新连接。");
-  turn.requestId = data.id;
-  await api.request(requests + "/" + data.id + "/confirm", {
-    method: "POST", signal, body: { input_digest: data.input_digest },
+  return { id: data.id, digest: data.input_digest, expires: data.expires_at, preview: data.preview, question };
+}
+
+function sameConnection(a, b) {
+  return a && b && a.id === b.id && a.model === b.model && a.endpoint === b.endpoint;
+}
+
+export async function confirmAgentQuestion(api, requests, prepared, selected, question, signal, now = Date.now()) {
+  if (signal.aborted) return;
+  if (!sameConnection(prepared.preview.connection, selected) || prepared.question !== question
+      || !prepared.digest || !(Date.parse(prepared.expires) > now))
+    throw new Error("预览已变化或过期，本次未发送。请重新生成外发预览。");
+  await api.request(requests + "/" + encodeURIComponent(prepared.id) + "/confirm", {
+    method: "POST", signal, body: { input_digest: prepared.digest },
   });
 }
 
@@ -38,6 +48,9 @@ export function planQuestion(text, previous = [], currentId = "") {
   const limit = count ? Math.min(10, Math.max(1, countNumber(count))) : 5;
   if (/(?:预览|核对)提交/.test(q)) return { tool: "reviewSubmission" };
   if (/删除|停止|终止|取消|提交|重跑|重启|执行命令|改密码|撤销成员|创建用户|授予角色|改权限/.test(q) && !/如何|怎么|怎样/.test(q)) return { tool: "blocked" };
+  if (/实验流程|实验向导|完整实验|从数据到模型|端到端实验|实验工作流/.test(q)
+      || (/(?:训练|微调)/.test(q) && /评估|报告/.test(q) && /导入|跑|完成|帮我|然后/.test(q)))
+    return { tool: "workflow" };
   if (/hugging.?face|\bhf\b|hf导入/.test(q)) return { tool: "hf_import", limit };
   if (/本地导入|导入数据|上传数据/.test(q)) return { tool: "local_import", limit };
   if (/数据处理|清洗数据|数据增强/.test(q)) return { tool: "data_process", limit };
@@ -48,7 +61,6 @@ export function planQuestion(text, previous = [], currentId = "") {
   if (/查看.*用户|用户状态|用户列表/.test(q)) return { tool: "users", limit };
   if (/成员|角色/.test(q)) return { tool: "members", limit };
   if (/工作空间|当前空间/.test(q) && !/训练|模型|数据集|评估|推理|资源/.test(q)) return { tool: "workspace", limit };
-  if (/实验流程|实验向导|完整实验|从数据到模型|端到端实验/.test(q)) return { tool: "workflow" };
   if (/填表|配置|参数|学习率|批量|轮数|batch|epoch|learning_rate|\blr\b|短训练|试跑|快速验证|新建训练|创建训练/.test(q) && !/失败|诊断/.test(q)) return { tool: "configure" };
   const ordinal = q.match(/第\s*(\d+|[一二三四五六七八九十两])/);
   if (ordinal || /这个|当前任务|当前训练|这条|刚才那个|它为什么|怎么修/.test(q)) {

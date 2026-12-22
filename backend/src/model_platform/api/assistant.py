@@ -5,7 +5,7 @@ from ..administration_schemas import PersonalModelInput
 from ..assistant_models import AssistantRequest
 from ..assistant_schemas import (AIPolicyInput, AgentGrant, AgentQuery, AgentSubmit, AgentSubmissionApproval,
                                  AssistantApply, AssistantConfirm, AssistantPrepare)
-from ..services import agent_authorization
+from ..services import agent_authorization, agent_workflows
 from ..errors import Problem, response
 from ..outputs import Envelope
 from ..permissions import workspace_access, effective_policy
@@ -14,6 +14,7 @@ from ..services.personal_agent import change_personal, own_connection, personal_
 from ..services.assistant_requests import cancel, confirm, find_request, prepare, request_view, visible
 from ..services.assistant_requests import apply as apply_result
 from ..services.assistant_sources import permission
+from ..workflow_schemas import WorkflowChange, WorkflowDecision, WorkflowInput
 from .deps import Actor, Db, Expected, Page, PageSize
 
 router = APIRouter(tags=["智能辅助"])
@@ -142,3 +143,33 @@ def cancel_request(workspace_id: str, request_id: str, request: Request, actor: 
 def apply_request(workspace_id: str, request_id: str, payload: AssistantApply, request: Request, actor: Actor, db: Db):
     workspace_access(db, actor, workspace_id, "assistants.use")
     return response(request, apply_result(db, actor, find_request(db, workspace_id, request_id), payload))
+
+
+@router.get(base + "/agent-workflows", response_model=Envelope[list[dict]])
+def workflows(workspace_id: str, request: Request, actor: Actor, db: Db):
+    return response(request, agent_workflows.list_flows(db, actor, workspace_id))
+
+
+@router.post(base + "/agent-workflows", status_code=201, response_model=Envelope[dict])
+def create_workflow(workspace_id: str, payload: WorkflowInput, request: Request, actor: Actor, db: Db):
+    return response(request, agent_workflows.create(db, actor, workspace_id, payload))
+
+
+@router.get(base + "/agent-workflows/{flow_id}", response_model=Envelope[dict])
+def workflow(workspace_id: str, flow_id: str, request: Request, actor: Actor, db: Db):
+    return response(request, agent_workflows.view(db, actor, workspace_id, flow_id))
+
+
+@router.post(base + "/agent-workflows/{flow_id}/decision", response_model=Envelope[dict])
+def decide_workflow(workspace_id: str, flow_id: str, payload: WorkflowDecision, request: Request, actor: Actor, db: Db):
+    return response(request, agent_workflows.decide(db, actor, workspace_id, flow_id, payload))
+
+
+@router.post(base + "/agent-workflows/{flow_id}/cancel", response_model=Envelope[dict])
+def cancel_workflow(workspace_id: str, flow_id: str, payload: WorkflowChange, request: Request, actor: Actor, db: Db):
+    return response(request, agent_workflows.cancel(db, actor, workspace_id, flow_id, payload.revision))
+
+
+@router.post(base + "/agent-workflows/{flow_id}/retry", response_model=Envelope[dict])
+def retry_workflow(workspace_id: str, flow_id: str, payload: WorkflowChange, request: Request, actor: Actor, db: Db):
+    return response(request, agent_workflows.retry(db, actor, workspace_id, flow_id, payload.revision))

@@ -10,7 +10,8 @@ from ..database import aware, new_id, utcnow
 from ..errors import Problem
 from ..job_schemas import JobInput
 from ..permissions import require_training_type, workspace_access
-from .agent_registry import check_access, enabled_operations, entry, run_query
+from .agent_registry import (WORKFLOW_OPS, check_access, enabled_operations, entry, run_query,
+                             workflow_access, workflow_grant_entries)
 from .common import audit, commit
 from .jobs import get_job, inputs, submit_job
 
@@ -52,13 +53,17 @@ def list_grants(db, actor, space):
     workspace_access(db, actor, space, "assistants.use")
     rows = db.scalars(select(Grant).where(Grant.workspace_id == space, Grant.actor_id == actor.id,
         Grant.state.in_(("active", "pending"))).order_by(Grant.operation, Grant.id).limit(200))
-    return {"operations": enabled_operations(db, actor, space), "grants": [_view(row) for row in rows if _live(row)]}
+    return {"operations": enabled_operations(db, actor, space) + workflow_grant_entries(db, actor, space),
+            "grants": [_view(row) for row in rows if _live(row)]}
 
 
 def grant_tool(db, actor, space, payload):
     target = payload.job_id or ""
-    check_access(db, actor, space, payload.tool, target)
-    row = _upsert(db, actor, space, payload.tool, target, payload.mode, "active", payload.limit)
+    if payload.tool in WORKFLOW_OPS:
+        row = save_workflow_grant(db, actor, space, payload.tool, payload.mode)
+    else:
+        check_access(db, actor, space, payload.tool, target)
+        row = _upsert(db, actor, space, payload.tool, target, payload.mode, "active", payload.limit)
     audit(db, actor, "agent.authorize." + payload.tool, row.id, space)
     value = _view(row)
     commit(db)
@@ -146,3 +151,21 @@ def approve_submission(db, settings, actor, space, approval):
     # 公共提交函数在成功时统一提交状态、授权消费、审计和排队记录。
     submitted = submit_job(db, settings, actor, job, row.target_revision)
     return {"id": submitted.id, "kind": submitted.kind, "status": submitted.status, "already_submitted": False}
+
+
+def save_workflow_grant(db, actor, workspace_id, tool, mode):
+    workflow_access(db, actor, workspace_id, tool)
+    return _upsert(db, actor, workspace_id, tool, "", mode, "active", 1)
+
+
+def consume_workflow_grant(db, actor, workspace_id, tool):
+    workflow_access(db, actor, workspace_id, tool)
+    row = _scope(db, workspace_id, actor, tool, "")
+    if row is None or not _live(row):
+        return False
+    _lock(db, row)
+    if row.state != "active" or not _live(row):
+        return False
+    if row.mode == "once":
+        row.state = "used"
+    return True

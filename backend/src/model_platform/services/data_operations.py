@@ -26,7 +26,7 @@ def operation_view(operation):
     return data
 
 
-def create_operation(db, actor, workspace_id, payload):
+def create_operation(db, actor, workspace_id, payload, *, finalize=None):
     dataset, version = source(db, workspace_id, payload.version_id)
     ensure_active(dataset)
     if dataset.task_type == "text_multilabel" and payload.kind == "clean":
@@ -44,6 +44,8 @@ def create_operation(db, actor, workspace_id, payload):
         name=payload.name, kind=payload.kind, options=payload.options.model_dump(), created_by=actor.id)
     db.add(operation)
     audit(db, actor, "data_operations.create", operation.id, workspace_id)
+    if finalize:
+        finalize(operation)
     commit(db)
     return operation_view(operation)
 
@@ -68,7 +70,7 @@ def candidate_source(db, settings, operation, candidate_index):
     return dataset, SimpleNamespace(**candidate)
 
 
-def publish_operation(db, settings, actor, operation):
+def publish_operation(db, settings, actor, operation, *, finalize=None):
     result = db.execute(
         update(DataOperation)
         .where(DataOperation.id == operation.id, DataOperation.revision == operation.revision)
@@ -97,6 +99,8 @@ def publish_operation(db, settings, actor, operation):
     def finalized(versions):
         operation.status, operation.output_version_ids = "published", [item.id for item in versions]
         audit(db, actor, "data_operations.publish", operation.id, operation.workspace_id)
+        if finalize:
+            finalize(versions)
 
     store_versions(db, settings, actor, dataset, files, parent=version, finalize=finalized)
     return operation_view(operation)

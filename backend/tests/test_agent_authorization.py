@@ -172,12 +172,13 @@ def test_consent_downgrade_does_not_remove_active_authorizations(app, admin, wor
         with app.state.engine.begin() as conn:
             command.downgrade(alembic_config(conn), "0022_job_device_selection")
     with app.state.engine.begin() as conn:
-        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0023_agent_authorizations"
+        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0024_agent_workflows"
         assert "agent_authorizations" in inspect(conn).get_table_names()
+        assert "agent_workflows" in inspect(conn).get_table_names()
     assert admin.post(base + f"/agent-authorizations/{permission['id']}/revoke").is_success
     with app.state.engine.begin() as conn:
         command.downgrade(alembic_config(conn), "0022_job_device_selection")
         assert "agent_authorizations" not in inspect(conn).get_table_names()
     with app.state.engine.begin() as conn:
         command.upgrade(alembic_config(conn), "head")
-        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0023_agent_authorizations"
+        assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0024_agent_workflows"

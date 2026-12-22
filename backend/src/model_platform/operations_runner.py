@@ -5,6 +5,7 @@ import logging
 import os
 import sqlite3
 import time
+from threading import Event, Thread
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
@@ -226,26 +227,48 @@ def failed(sessions, request_id, error, *, usage=None):
                     error={"code": error.code, "message": error.message}, usage=counted_usage(usage))
 
 
+def workflow_loop(sessions, settings, stop):
+    from .services.agent_workflows import run_workflow
+
+    while not stop.is_set():
+        try:
+            if run_workflow(sessions, settings):
+                continue
+        except (Problem, SQLAlchemyError) as error:
+            logging.warning("workflow_cycle_failed type=%s", type(error).__name__)
+        stop.wait(1)
+
+
 def main():
     from .services.mock_worker import run_mock
+    from .services.agent_workflows import recover_workflows
 
     settings = Settings()
     engine = make_engine(settings.db_url)
     sessions = make_session_factory(engine)
+    stop = Event()
     try:
         with exclusive_runner(settings):
             recover_interrupted(sessions)
-            while True:
-                # 各队列各运行一轮。模拟任务不调用训练或外部模型。
-                try:
-                    busy = run_mock(sessions, settings)
-                except (Problem, SQLAlchemyError) as error:
-                    logging.warning("mock_cycle_failed type=%s", type(error).__name__)
-                    busy = False
-                busy = run_one(sessions, settings) or busy
-                busy = run_assistant(sessions, settings) or busy
-                if not busy:
-                    time.sleep(1)
+            recover_workflows(sessions)
+            workflow = Thread(target=workflow_loop, args=(sessions, settings, stop), name="agent-workflows", daemon=True)
+            workflow.start()
+            try:
+                while True:
+                    # Workflow downloads do not hold up the existing queues.
+                    try:
+                        busy = run_mock(sessions, settings)
+                    except (Problem, SQLAlchemyError) as error:
+                        logging.warning("mock_cycle_failed type=%s", type(error).__name__)
+                        busy = False
+                    busy = run_one(sessions, settings) or busy
+                    busy = run_assistant(sessions, settings) or busy
+                    if not busy:
+                        time.sleep(1)
+            finally:
+                stop.set()
+                # Hold the exclusive runner lock until any claimed bounded download has retired.
+                workflow.join()
     finally:
         engine.dispose()
 

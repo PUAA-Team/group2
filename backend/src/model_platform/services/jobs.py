@@ -103,7 +103,7 @@ def requested_device(db, workspace_id, payload, *actors, lock=False):
     payload.node_id = node.id
 
 
-def create_job(db, actor, workspace_id, payload):
+def create_job(db, actor, workspace_id, payload, *, finalize=None):
     workspace_access(db, actor, workspace_id, action_for(payload.kind, True))
     model, _, _, _ = inputs(db, workspace_id, payload)
     if payload.kind == "train":
@@ -111,7 +111,11 @@ def create_job(db, actor, workspace_id, payload):
     requested_device(db, workspace_id, payload, actor, lock=True)
     values = payload.model_dump(mode="json")
     job = Job(id=new_id("job"), workspace_id=workspace_id, created_by=actor.id, **values)
-    db.add(job); audit(db, actor, "jobs.create", job.id, workspace_id); commit(db)
+    db.add(job)
+    audit(db, actor, "jobs.create", job.id, workspace_id)
+    if finalize:
+        finalize(job)
+    commit(db)
     return job
 
 
@@ -128,7 +132,7 @@ def job_devices(db, job, owner):
     return configured_devices(db, job.workspace_id, owner, device_kind=job.device_kind, node_id=job.node_id, device_id=job.device_id)
 
 
-def submit_job(db, settings, actor, job, expected):
+def submit_job(db, settings, actor, job, expected, *, finalize=None):
     if job.status != "draft":
         if job.revision == expected + 1 and job.status == "queued":
             return job
@@ -213,7 +217,10 @@ def submit_job(db, settings, actor, job, expected):
     snapshot["sha256"] = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
     revision_update(db, job, {"snapshot": snapshot, "status": "queued"}, expected)
     db.add(JobSubmission(id=new_id("jsub"), user_id=actor.id, job_id=job.id, submitted_at=now))
-    audit(db, actor, "jobs.submit", job.id, job.workspace_id); commit(db)
+    audit(db, actor, "jobs.submit", job.id, job.workspace_id)
+    if finalize:
+        finalize(job)
+    commit(db)
     return job
 
 

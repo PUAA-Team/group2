@@ -115,3 +115,27 @@ def run_query(db, settings, actor, workspace_id, payload, space, operation):
     commit(db)
     return {"tool": payload.tool, "rows": rows, "total": total, "observed_at": utcnow().isoformat(),
             "local_display": True, "path": operation.path, "label": operation.label}
+
+
+# 不能通过普通对话查询接口调用这些工具；只由已持久化的工作流调用。
+WORKFLOW_OPS = {
+    "workflow_inspect": ("检查实验数据与模型版本", ("datasets.read", "models.read", "training.read")),
+    "workflow_prepare": ("生成本地清洗或划分候选", ("datasets.read", "datasets.write")),
+}
+
+
+def workflow_access(db, actor, workspace_id, tool):
+    workspace_access(db, actor, workspace_id, "assistants.use")
+    for action in WORKFLOW_OPS[tool][1]:
+        workspace_access(db, actor, workspace_id, action)
+
+
+def workflow_grant_entries(db, actor, workspace_id):
+    values = []
+    for tool, (label, actions) in WORKFLOW_OPS.items():
+        try:
+            workflow_access(db, actor, workspace_id, tool)
+        except Problem:
+            continue
+        values.append({"tool": tool, "label": label, "risk": "workflow", "limit": 1, "action": actions[0]})
+    return values
