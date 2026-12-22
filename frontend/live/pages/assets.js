@@ -30,7 +30,8 @@ export function renderAssetDetail(kind, ctx) {
   return breadcrumb([[models ? "模型仓库" : "数据集", `/${kind}`], [item.name]]) +
       pageHeader(item.name, "", actions) + `<div class="live-detail-meta">${tag((models ? TASKS : DATASET_TASKS)[item.task_type])}${item.archived ? tag('已归档') : ''}</div>` +
     fieldsInfo(metadata) + `<div class="section-heading"><h2>历史版本</h2>${!models && uploadSupported ? btn("下载模板", "template", item.task_type) : ""}</div>` +
-    table(models ? ["版本", "模型来源", "文件大小", "状态", "登记时间"] : ["版本", "文件", "格式", "样本数", "大小", "来源", "状态", "操作"], rows, "暂无版本") +
+    (models ? toolbar(ctx.q, "", "搜索版本、来源、ID 或摘要") : "") +
+    table(models ? ["版本", "模型来源", "文件大小", "状态", "登记时间"] : ["版本", "文件", "格式", "样本数", "大小", "来源", "状态", "操作"], rows, models && ctx.q ? "没有匹配的版本" : "暂无版本") +
     (!models && item.task_type === "text_multilabel" ? '<div class="notice">多标签数据已可导入和处理；训练、评估与推理需接入对应模型和训练器。</div>' : "") +
     (can(ctx, "training.write") && trainableVersion && !item.archived && (models || item.task_type !== "text_multilabel") ? `<div class="heading-actions console-section-actions"><a class="btn btn-primary" href="#/train/new?${models ? "model_version" : "dataset_version"}=${e(trainableVersion.id)}">新建训练</a></div>` : "") +
     pager(ctx.data.versions?.pagination) + (!models && ctx.data.preview ? renderPreview(ctx.data.preview) : "");

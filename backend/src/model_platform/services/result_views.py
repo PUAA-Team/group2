@@ -1,8 +1,10 @@
 """评估对比与服务调用元数据；不在汇总接口返回输入正文。"""
 import math
+from datetime import timezone
 
 from sqlalchemy import func, select
 
+from ..database import aware
 from ..errors import Problem
 from ..job_models import Job, ServiceCall
 from ..models import Dataset, DatasetVersion, ModelAsset, ModelVersion, User
@@ -33,10 +35,14 @@ def compare_evaluations(db, actor, workspace_id, identifiers):
     items = []
     for job in jobs:
         model_version = db.get(ModelVersion, job.model_version_id)
-        model = db.get(ModelAsset, model_version.model_id)
+        model = db.get(ModelAsset, model_version.model_id) if model_version else None
+        if not model or model.workspace_id != workspace_id:
+            raise Problem(409, "INVALID_SOURCE", "评估模型版本无法核对")
         metrics = {key: value for key in METRICS if type(value := job.result.get(key)) in (float, int) and math.isfinite(value)}
         items.append({"id": job.id, "name": job.name, "model_id": model.id, "model_name": model.name,
-            "model_version": model_version.version, "created_at": serialize(job)["created_at"], "metrics": metrics,
+            "model_version": model_version.version, "model_version_id": model_version.id,
+            "version_created_at": aware(model_version.created_at).astimezone(timezone.utc).isoformat(),
+            "created_at": aware(job.created_at).astimezone(timezone.utc).isoformat(), "metrics": metrics,
             "labels": job.result.get("labels"), "confusion_matrix": job.result.get("confusion_matrix"),
             "errors_available": "error_samples" in job.result})
     return {"task_type": task, "dataset": {"id": dataset.id, "name": dataset.name,

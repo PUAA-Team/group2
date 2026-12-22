@@ -1,6 +1,6 @@
 import { badge, breadcrumb, btn, can, card, date, e, fieldsInfo, icon, pageHeader, table, tag, TASKS } from "./components.js?v=stage22a-sample-scroll-2";
 import { reviewButton } from './governance.js?v=stage22a-sample-scroll-2';
-import { finalMetrics } from "./training-series.js?v=stage22a-sample-scroll-2";
+import { finalMetrics, metricRows, mockMetricsNotice } from "./training-series.js?v=stage22a-sample-scroll-2";
 import { diagnosisPanel } from "./training-diagnosis.js?v=stage22a-sample-scroll-2";
 
 const statusNames = { draft: "草稿", queued: "排队中", preparing: "准备中", running: "运行中", stopping: "停止中", stopped: "已停止", cancelled: "已取消", succeeded: "已完成", failed: "失败" };
@@ -21,6 +21,9 @@ export function renderTrainingDetail(ctx, metricChart) {
   const outcomes = [["准确率", result.accuracy == null ? "—" : `${(result.accuracy * 100).toFixed(1)}%`], ["Macro F1", result.macro_f1 == null ? "—" : result.macro_f1.toFixed(3)], ["Loss", result.validation_loss == null && result.loss == null ? "—" : Number(result.validation_loss ?? result.loss).toFixed(4)]];
   let panel;
   if (ctx.advancedTraining && ["metrics","analysis"].includes(tab)) panel = "";
+  else if (tab === "metrics" && job.mock && job.status === "succeeded" && !metricRows({ item:job, events }).length) {
+    panel = `<div class="empty-state">${mockMetricsNotice(job, [])}</div>`;
+  }
   else if (tab === "metrics") panel = `<div class="execution-charts ${llm ? "execution-single-chart" : ""}">${metricChart(events, ["loss", "val_loss"], "训练损失")}${llm ? "" : metricChart(events, ["accuracy", "val_accuracy"], "准确率")}</div>` +
     (events.some(event => event.type === "metric") ? table(["Epoch", "Loss", "验证 Loss", ...(llm ? [] : ["准确率", "验证准确率"])], events.filter(event => event.type === "metric").map(({ payload: row }) => [row.epoch, ...["loss", "val_loss", ...(llm ? [] : ["accuracy", "val_accuracy"])].map(key => row[key] == null ? "—" : Number(row[key]).toFixed(4))])) : "");
   else if (tab === "logs" && ctx.trainingLogs) panel = diagnosisPanel(ctx, job);

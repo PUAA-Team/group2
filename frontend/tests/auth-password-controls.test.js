@@ -69,3 +69,21 @@ test("密码可见时切换为闭眼，隐藏时恢复睁眼，且两个密码�
     globalThis.document = previousDocument;
   }
 });
+
+test("登录布局保留流程图、密码重置和按策略显示的注册入口", () => {
+  const closed = renderAuth({ platform_name: "<测试平台>" });
+  assert.match(closed, /准备数据.*运行训练.*评估模型.*发布服务/s);
+  assert.match(closed, /&lt;测试平台&gt;/);
+  assert.match(closed, /data-form="login"/);
+  assert.match(closed, /href="#\/reset-password"/);
+  assert.doesNotMatch(closed, /href="#\/register"/);
+  assert.match(closed, /pattern="\[a-zA-Z0-9\]\[a-zA-Z0-9_\.\\-/);
+  const invite = renderAuth({ registration: true, invitations_enabled: true, invitation: "test-invite" });
+  assert.match(invite, /href="#\/register" aria-current="page"/);
+  assert.match(invite, /data-form="register"/);
+  assert.match(invite, /name="invitation" value="test-invite" required/);
+  const open = renderAuth({ registration: true, self_registration_enabled: true });
+  assert.match(open, /<h1>注册账号<\/h1>/);
+  assert.match(open, /autocomplete="new-password"/);
+  assert.match(renderAuth({ reset: true }), /data-form="reset-password"/);
+});

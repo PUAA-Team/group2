@@ -30,3 +30,25 @@ test("平滑保留原值并使用真实步数，矩阵按行归一化",()=>{
   assert.equal(d.rows[0].scores[0],0.6);
   assert.equal(d.matrix.series[0].data[1][2],25);
 });
+
+test("完成的模拟调度不显示等待提示，其他任务的曲线保持不变", async () => {
+  const { mockMetricsNotice } = await import("../live/training-series.js");
+  const { renderTrainingDetail } = await import("../live/job-detail.js");
+  const mock = {...item, mock:true, status:"succeeded", result:{simulated:true}, config:{epochs:3}};
+  const log = {type:"log", payload:{message:"完成"}};
+  const point = {type:"metric", payload:{epoch:1, loss:0.25}};
+  const rows = events => metricRows({item:mock, events});
+  const notice = "模拟训练已完成，不生成真实训练指标";
+  assert.equal(mockMetricsNotice(mock, rows([log])), notice);
+  assert.equal(mockMetricsNotice({...mock, status:"running"}, []), "");
+  assert.equal(mockMetricsNotice({...mock, mock:false}, []), "");
+  assert.deepEqual(rows([point]), [{epoch:1, loss:0.25}]);
+  assert.equal(mockMetricsNotice(mock, rows([point])), "");
+
+  const render = (job, events) => renderTrainingDetail({
+    data: {item:job, events}, params: new URLSearchParams("tab=metrics")
+  }, () => "<div>测试曲线</div>");
+  assert.match(render(mock, [log]), new RegExp(notice));
+  assert.doesNotMatch(render(mock, [log]), /测试曲线/);
+  assert.match(render({...mock, mock:false}, [point]), /测试曲线/);
+});
