@@ -4,7 +4,7 @@ from sqlalchemy import func, select
 from ..adaptive_schemas import RunAnswer, RunChange, RunDecision, RunFollowup, RunInput, RunModelConfirm
 from ..administration_schemas import PersonalModelInput
 from ..assistant_models import AssistantRequest
-from ..assistant_schemas import (AIPolicyInput, AgentGrant, AgentQuery, AgentSubmit, AgentSubmissionApproval,
+from ..assistant_schemas import (AI_OUTPUT_TOKEN_LIMIT, AIPolicyInput, AgentGrant, AgentQuery, AgentSubmit, AgentSubmissionApproval,
                                  AssistantApply, AssistantConfirm, AssistantPrepare)
 from ..services import adaptive_agent, agent_authorization, agent_workflows
 from ..errors import Problem, response
@@ -41,6 +41,7 @@ def options(workspace_id: str, request: Request, actor: Actor, db: Db):
     manager = (actor.is_admin or space.owner_id == actor.id) and "members.manage" in effective_policy(db, actor)[0]
     return response(request, {"policy": policy, "connections": public_connections(db, None if manager else policy["connection_ids"]),
         "agent_default_id": agent_default(db, policy), "personal_agent": personal_view(own_connection(db, actor, workspace_id)),
+        "policy_limits": {"max_tokens": AI_OUTPUT_TOKEN_LIMIT},
         "purposes": [{"key": "annotation", "name": "智能标注"}, {"key": "parameters", "name": "智能参数"},
                      {"key": "logs", "name": "智能解释"}, {"key": "agent", "name": "训练助手"}]})
 

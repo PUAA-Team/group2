@@ -120,6 +120,8 @@ const connectionChoices = (ctx, capability) => (ctx.assistantOptions?.connection
 function policyDialog(ctx) {
   const policy = ctx.assistantOptions?.policy || {};
   const connections = ctx.assistantOptions?.connections || [];
+  const outputLimit = ctx.assistantOptions?.policy_limits?.max_tokens;
+  const maxOutput = Number.isSafeInteger(outputLimit) && outputLimit >= 128 ? outputLimit : 4096;
   const checks = (name, label, entries) => `<fieldset class="live-check-field"><legend>${label}</legend><div class="live-checks">${entries.map(([key, text]) => `<label><input type="checkbox" name="${name}" value="${e(key)}" ${(policy[name] || []).includes(key) ? "checked" : ""}/>${e(text)}</label>`).join("")}</div></fieldset>`;
   return { title: "智能辅助授权", wide: true,
     fields: `<div class="live-checks"><label><input type="checkbox" name="enabled" ${policy.enabled ? "checked" : ""}/>启用智能辅助</label></div>` +
@@ -130,7 +132,8 @@ function policyDialog(ctx) {
         ...connections.filter(c => c.capabilities.includes("text")).map(c => [c.id, `${c.name} · ${c.model}`])], policy.agent_default_id || "")) +
       `<label class="check-item"><input type="checkbox" name="allow_personal_agent" ${policy.allow_personal_agent ? "checked" : ""}/>允许成员为训练助手配置个人云端 API</label>` +
       '<p class="muted">默认模型需在上方勾选对应连接。助手会直接发送脱敏后的本轮提问，两种方式都需授权「训练助手提问」。</p>' +
-      `<div class="live-field-grid">${input("每日请求上限", "daily_requests", policy.daily_requests ?? 30, 'required type="number" min="1" max="1000"')}${input("单次样本数", "max_samples", policy.max_samples ?? 5, 'required type="number" min="1" max="20"')}${input("单次文字上限", "max_characters", policy.max_characters ?? 12000, 'required type="number" min="1000" max="30000"')}${input("输出上限 Token", "max_tokens", policy.max_tokens ?? 1024, 'required type="number" min="128" max="4096"')}</div>` };
+      `<div class="live-field-grid">${input("每日请求上限", "daily_requests", policy.daily_requests ?? 30, 'required type="number" min="1" max="1000"')}${input("单次样本数", "max_samples", policy.max_samples ?? 5, 'required type="number" min="1" max="20"')}${input("单次文字上限", "max_characters", policy.max_characters ?? 12000, 'required type="number" min="1000" max="30000"')}${input("每次模型输出上限（Token）", "max_tokens", policy.max_tokens ?? 1024, `required type="number" min="128" max="${maxOutput}" aria-describedby="assistant-quota-help"`)}</div>` +
+      `<p class="muted" id="assistant-quota-help">每日请求次数按空间内每位成员计算。输出上限按单次模型请求计算，可设为 128–${maxOutput.toLocaleString("zh-CN")} Token，实际输出仍受所选模型限制。</p>` };
 }
 
 function requestDialog(modal, ctx) {
