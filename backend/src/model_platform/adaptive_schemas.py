@@ -52,6 +52,26 @@ class FindData(AgentChoice):
     page: StrictInt = Field(default=1, ge=1, le=1000)
 
 
+class ListDatasets(AgentChoice):
+    tool: Literal["list_datasets"]
+    task_type: Task | None = None
+    page: StrictInt = Field(default=1, ge=1, le=1000)
+
+
+class LookupData(AgentChoice):
+    tool: Literal["lookup_data"]
+    query: Annotated[str, Field(min_length=1, max_length=160)]
+    version: StrictInt | None = Field(default=None, ge=1, le=2147483647)
+    task_type: Task | None = None
+
+
+class LookupModels(AgentChoice):
+    tool: Literal["lookup_models"]
+    query: Annotated[str, Field(min_length=1, max_length=160)]
+    version: str | None = Field(default=None, min_length=1, max_length=64)
+    task_type: Task | None = None
+
+
 class FindModels(AgentChoice):
     tool: Literal["find_models"]
     task_type: Task
@@ -171,7 +191,7 @@ class Finish(AgentChoice):
 
 
 PlannerChoice = TypeAdapter(Annotated[
-    FindData | FindModels | FindResources | FindJobs | LookupJobs | ReadJobResult | CompareJobResults | PlatformInfo | MakeExperiment | ObserveExperiment | Navigate | Ask | Finish
+    FindData | ListDatasets | LookupData | LookupModels | FindModels | FindResources | FindJobs | LookupJobs | ReadJobResult | CompareJobResults | PlatformInfo | MakeExperiment | ObserveExperiment | Navigate | Ask | Finish
     | SplitData | PublishData | ObserveData | CreateTrain | JobTool | CreateEval,
     Field(discriminator="tool"),
 ])

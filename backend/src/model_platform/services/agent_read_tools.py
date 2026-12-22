@@ -1,15 +1,20 @@
 """Authoritative projections: privacy-bounded tool observations and actor-only cards."""
 import math
 
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 
 from ..errors import Problem
 from ..job_models import Job
-from ..models import Dataset, DatasetVersion, ModelVersion
+from ..models import Dataset, DatasetVersion, ModelAsset, ModelVersion
+from ..permissions import allowed_training_types
 from . import result_views
 from .common import search_query
+from .jobs import BUILTINS
 
 TOOLS = {
+    "list_datasets": {"task_type": "可选任务类型", "page": "正整数，默认 1；一项一个数据集"},
+    "lookup_data": {"query": "用户给出的数据集名称或 ID", "version": "可选版本整数，例如 v2 填 2", "task_type": "可选任务类型"},
+    "lookup_models": {"query": "用户给出的模型名称或 ID", "version": "可选完整模型版本字符串", "task_type": "可选任务类型"},
     "lookup_jobs": {"query": "任务名或 ID；避免只给任务类型", "kind": "可选 train|evaluate|service"},
     "read_job_result": {"job": "查找任务返回的 R 代号；区分训练验证和独立测试"},
     "compare_job_results": {"jobs": "2～6 个经过核对的 R 代号；同口径评估对比或训练与独立测试说明"},
@@ -17,27 +22,119 @@ TOOLS = {
 PAGE = 5
 
 
-def dataset_page(db, run, choice, alias):
-    query = (select(DatasetVersion, Dataset).join(Dataset, DatasetVersion.dataset_id == Dataset.id)
-             .where(Dataset.workspace_id == run.workspace_id, Dataset.archived.is_(False),
-                    DatasetVersion.status == "available"))
-    if choice.task_type:
-        query = query.where(Dataset.task_type == choice.task_type)
-    total = db.scalar(select(func.count()).select_from(query.subquery()))
-    rows = db.execute(query.order_by(DatasetVersion.created_at.desc(), DatasetVersion.id)
-                      .offset((choice.page - 1) * PAGE).limit(PAGE))
+def _data_rows(run, rows, alias):
     items, local = [], []
     for version, dataset in rows:
         part = (version.provenance or {}).get("partition")
         part = part if part in {"train", "validation", "test"} else "unassigned"
-        key = alias(run, "D", {"id": version.id, "task_type": dataset.task_type, "sha256": version.sha256, "partition": part})
-        row = {"ref": key, "partition": part, "samples": version.sample_count, "task_type": dataset.task_type}
+        key = alias(run, "D", {"id": version.id, "task_type": dataset.task_type,
+                               "sha256": version.sha256, "partition": part})
+        row = {"ref": key, "partition": part, "samples": version.sample_count, "task_type": dataset.task_type,
+               "version": version.number}
         items.append(row)
-        local.append({**row, "title": dataset.name, "version": version.number, "path": "/datasets/" + dataset.id})
-    result = {"task_type": choice.task_type, "page": choice.page, "total": total,
-              "items": items, "truncated": total > choice.page * PAGE,
-              "next_page": choice.page + 1 if total > choice.page * PAGE and choice.page < 1000 else None}
-    return result, {"kind": "datasets", "rows": local, "page": choice.page, "total": total}
+        local.append({**row, "title": dataset.name, "path": "/datasets/" + dataset.id})
+    return items, local
+
+
+def _dataset_versions(run, task_type):
+    query = (select(DatasetVersion, Dataset).join(Dataset, DatasetVersion.dataset_id == Dataset.id)
+             .where(Dataset.workspace_id == run.workspace_id, Dataset.archived.is_(False),
+                    DatasetVersion.status == "available"))
+    return query.where(Dataset.task_type == task_type) if task_type else query
+
+
+def _page_info(choice, total):
+    more = total > choice.page * PAGE
+    return {"task_type": choice.task_type, "page": choice.page, "total": total, "truncated": more,
+            "next_page": choice.page + 1 if more and choice.page < 1000 else None}
+
+
+def dataset_page(db, run, choice, alias):
+    query = _dataset_versions(run, choice.task_type)
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    rows = db.execute(query.order_by(DatasetVersion.created_at.desc(), DatasetVersion.id)
+                      .offset((choice.page - 1) * PAGE).limit(PAGE))
+    items, local = _data_rows(run, rows, alias)
+    return {**_page_info(choice, total), "items": items}, {
+        "kind": "datasets", "rows": local, "page": choice.page, "total": total}
+
+
+def dataset_assets(db, run, choice, alias):
+    # Aggregate before paging; count assets, not every historical version or split.
+    grouped = (select(DatasetVersion.dataset_id.label("dataset_id"), func.max(DatasetVersion.number).label("latest"),
+                      func.count().label("versions"))
+               .join(Dataset, Dataset.id == DatasetVersion.dataset_id)
+               .where(Dataset.workspace_id == run.workspace_id, Dataset.archived.is_(False),
+                      DatasetVersion.status == "available"))
+    if choice.task_type:
+        grouped = grouped.where(Dataset.task_type == choice.task_type)
+    grouped = grouped.group_by(DatasetVersion.dataset_id).subquery()
+    total = db.scalar(select(func.count()).select_from(grouped))
+    rows = db.execute(select(DatasetVersion, Dataset, grouped.c.versions)
+                      .join(Dataset, Dataset.id == DatasetVersion.dataset_id)
+                      .join(grouped, and_(grouped.c.dataset_id == Dataset.id, grouped.c.latest == DatasetVersion.number))
+                      .order_by(DatasetVersion.created_at.desc(), Dataset.id)
+                      .offset((choice.page - 1) * PAGE).limit(PAGE)).all()
+    items, local = _data_rows(run, [(version, asset) for version, asset, _ in rows], alias)
+    for item, card, row in zip(items, local, rows, strict=True):
+        item["versions"] = card["versions"] = row[2]
+    return {**_page_info(choice, total), "items": items}, {
+        "kind": "dataset_assets", "rows": local, "page": choice.page, "total": total}
+
+
+def _lookup(db, query, term, asset, version):
+    order = (version.created_at.desc(), version.id)
+    exact_id = version.id == term
+    by_id = db.execute(query.where(exact_id).limit(1)).all()
+    if by_id:
+        return by_id, "exact"
+    exact = db.execute(query.where(or_(asset.id == term, func.lower(asset.name) == term.lower()))
+                       .order_by(*order).limit(PAGE + 1)).all()
+    if exact:
+        return exact, "exact" if len(exact) == 1 else "ambiguous"
+    candidates = db.execute(search_query(query, term, asset.name).order_by(*order).limit(PAGE + 1)).all()
+    return candidates, ("candidate" if len(candidates) == 1 else "ambiguous" if candidates else "none")
+
+
+def lookup_data(db, run, choice, alias):
+    query = _dataset_versions(run, choice.task_type)
+    if choice.version is not None:
+        query = query.where(DatasetVersion.number == choice.version)
+    term = choice.query.strip()
+    rows, match = _lookup(db, query, term, Dataset, DatasetVersion) if term else ([], "none")
+    items, local = _data_rows(run, rows[:PAGE], alias)
+    return {"match": match, "items": items, "truncated": len(rows) > PAGE}, {
+        "kind": "datasets", "title": "匹配的数据版本", "rows": local, "match": match}
+
+
+def lookup_models(db, actor, run, choice, alias):
+    builtins = or_(*(and_(ModelAsset.trainer_id == name, ModelVersion.source_ref == source)
+                    for name, source in BUILTINS.items()))
+    checkpoint = and_(ModelVersion.status == "available", or_(ModelVersion.source_ref.startswith("artifact://"),
+        and_(ModelVersion.source_ref.startswith("upload://"), ModelVersion.storage_key.is_not(None))))
+    query = (select(ModelVersion, ModelAsset).join(ModelAsset, ModelAsset.id == ModelVersion.model_id)
+             .where(ModelAsset.workspace_id == run.workspace_id, ModelAsset.archived.is_(False),
+                    ModelAsset.trainer_id.in_(BUILTINS), ModelVersion.status.in_(("registered", "available")),
+                    or_(builtins, checkpoint)))
+    if choice.task_type:
+        query = query.where(ModelAsset.task_type == choice.task_type)
+    if choice.version is not None:
+        query = query.where(func.lower(ModelVersion.version) == choice.version.strip().lower())
+    term = choice.query.strip()
+    rows, match = _lookup(db, query, term, ModelAsset, ModelVersion) if term else ([], "none")
+    items, local = [], []
+    allowed = set(allowed_training_types(db, actor))
+    for version, asset in rows[:PAGE]:
+        form = "builtin" if version.source_ref == BUILTINS[asset.trainer_id] else "checkpoint"
+        ref = alias(run, "M", {"id": version.id, "task_type": asset.task_type, "trainer": asset.trainer_id,
+                               "source": version.source_ref, "sha256": version.sha256, "status": version.status})
+        # Model version labels are user-defined and may contain private project names.
+        row = {"ref": ref, "trainer": asset.trainer_id, "type": form, "task_type": asset.task_type,
+               "training_allowed": asset.task_type in allowed, "service_eligible": form == "checkpoint"}
+        items.append(row)
+        local.append({**row, "title": asset.name, "version_label": version.version, "path": "/models/" + asset.id})
+    return {"match": match, "items": items, "truncated": len(rows) > PAGE}, {
+        "kind": "models", "rows": local, "match": match}
 
 
 def lookup_jobs(db, run, choice, alias):

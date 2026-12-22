@@ -31,7 +31,9 @@ from .resource_policies import configured_devices, node_accepts_tasks, purpose_m
 
 TOOL_PRIVILEGES = {"find_data": "planner_data", "find_models": "planner_models", "find_resources": "planner_resources",
                    "find_jobs": "planner_jobs", "observe_experiment": "planner_observe",
-                   **{tool: "planner_jobs" for tool in agent_read_tools.TOOLS}}
+                   **dict.fromkeys(("lookup_jobs", "read_job_result", "compare_job_results"), "planner_jobs"),
+                   **dict.fromkeys(("list_datasets", "lookup_data"), "planner_data"),
+                   "lookup_models": "planner_models"}
 ROUTES = {"local_import": ("/datasets/new", "datasets.write"), "hf_import": ("/datasets/new?source=hf", "datasets.write"),
           "models": ("/models", "models.read"), "jobs": ("/runs", "training.read"), "resources": ("/monitor", "resources.read")}
 TERMINAL = {"done", "failed", "cancelled"}
@@ -59,7 +61,9 @@ DIRECT_INSTRUCTION = BASE_INSTRUCTION + (
     "使用各自工具直接行动，结合最新对话决定是否需要划分、创建草稿、提交、等待、评估或结束。"
     "D/M/J/P 都是当前会话提供的代号。submit_job 仅提交对应草稿；用 observe_job 取得真实状态与指标。"
     "未产生模型产物、数据不独立或任务失败时不能宣称评估成功；可在适当步骤直接询问或结束。"
-    "只查看目录时 find_data 可省略任务类型；有 next_page 才翻页，不反复问类别。"
+    "问有哪些数据集用 list_datasets（每个数据集一个条目）；问各版本用 find_data，有 next_page 才翻页。"
+    "用户提到数据集名称/版本时优先 lookup_data（v2 填 version=2）；模型名称用 lookup_models。"
+    "卡片本地有真实名称，对模型隐藏；不要要求用户找 D/M 代号。唯一精确回执可继续，多项或模糊候选先核对。"
     "问既有任务用 lookup_jobs，以 R 读取指标或对比，优先唯一精确项；多个候选先澄清。"
     "authoritative_cards 表示用户已看到平台结果，不复述猜测的数值；未找到也要如实说明。"
     "prior_observations 是此前不同参数的回执；收到 repeated_read 后换方向或依据已有结果用 finish，勿重复。"
@@ -687,12 +691,13 @@ def _observe(run, tool, value, *, links=None, card=None):
     if direct and (tool in (set(TOOL_PRIVILEGES) | {"observe_data", "observe_job", "platform_info"}) or value.get("reused")):
         parameters = {key: item for key, item in (run.pending.get("choice") or {}).items()
                       if key not in {"progress", "tool"}}
-        public_args = parameters if tool != "lookup_jobs" else {"kind": parameters.get("kind")}
+        private = {"query", "version"} if tool == "lookup_models" else {"query"}
+        public_args = {key: value for key, value in parameters.items() if key not in private}
         # Compare the requested operation and its real receipt, not the latest unrelated result.
         # Keep lookup text out of the outward observation memory: the user input already contains it.
         arguments = {**parameters}
-        if tool == "lookup_jobs":
-            arguments["query"] = " ".join(arguments.get("query", "").split()).casefold()
+        if "query" in arguments:
+            arguments["query"] = arguments["query"].strip().lower()
         key = sha256(json.dumps([tool, arguments], sort_keys=True, separators=(",", ":"),
                                 ensure_ascii=False).encode()).hexdigest()
         fingerprint = sha256(json.dumps([key, value], sort_keys=True, separators=(",", ":"),
@@ -995,6 +1000,12 @@ def _registered_read(db, settings, actor, run, choice):
         value = _flow_receipt(flow)
     elif direct_agent_tools.enabled(run) and name == "find_data":
         value, card = agent_read_tools.dataset_page(db, run, choice, _alias)
+    elif name == "list_datasets":
+        value, card = agent_read_tools.dataset_assets(db, run, choice, _alias)
+    elif name == "lookup_data":
+        value, card = agent_read_tools.lookup_data(db, run, choice, _alias)
+    elif name == "lookup_models":
+        value, card = agent_read_tools.lookup_models(db, actor, run, choice, _alias)
     elif name == "lookup_jobs":
         value, card = agent_read_tools.lookup_jobs(db, run, choice, _alias)
     elif name == "read_job_result":

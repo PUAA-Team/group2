@@ -81,7 +81,8 @@ function eventCaption(events: Trace[]) {
 }
 const labels: Record<string, string> = { planning: "准备中", model: "处理中", tool: "使用工具", tool_approval: "待批准",
   waiting_experiment: "等待旧实验结果", waiting_tool: "等待平台任务", input: "等你回复", done: "可以继续提问", failed: "已停止", cancelled: "已取消" };
-const tools: Record<string, string> = { find_data: "查找数据版本", find_models: "查找模型版本", find_resources: "查询资源",
+const tools: Record<string, string> = { find_data: "查找数据版本", list_datasets: "列出数据集", lookup_data: "按名查数据版本",
+  lookup_models: "按名查模型版本", find_models: "查找模型版本", find_resources: "查询资源",
   find_jobs: "查询本人训练", lookup_jobs: "查找本人任务", read_job_result: "读取任务结果",
   compare_job_results: "对比平台结果", platform_info: "查询平台信息", split_data: "划分独立数据", observe_data: "查看处理结果", publish_data: "保存处理后数据",
   create_train: "创建训练草稿", submit_job: "提交任务", observe_job: "观察任务及产物",
