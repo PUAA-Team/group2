@@ -80,6 +80,7 @@ class FindModels(AgentChoice):
 class FindResources(AgentChoice):
     tool: Literal["find_resources"]
     device: Device
+    purpose: Literal["train", "evaluate", "service"] = "train"
 
 
 class FindJobs(AgentChoice):
@@ -106,7 +107,12 @@ class CompareJobResults(AgentChoice):
     jobs: list[ReadJobRef] = Field(min_length=2, max_length=6)
 
 
-PlatformTopic = Literal["workspace", "permissions", "members", "users", "services", "failed"]
+class LookupServices(AgentChoice):
+    tool: Literal["lookup_services"]
+    query: Annotated[str, Field(min_length=1, max_length=160)]
+
+
+PlatformTopic = Literal["workspace", "workspaces", "profile", "permissions", "members", "users", "services", "failed"]
 
 
 class PlatformInfo(AgentChoice):
@@ -174,6 +180,43 @@ class CreateEval(AgentChoice):
     dataset: DataRef
 
 
+AnyJobRef = Annotated[str, Field(pattern=r"^[JR][0-9]{1,6}$")]
+CallRef = Annotated[str, Field(pattern=r"^C[0-9]{1,6}$")]
+
+
+class CreateService(AgentChoice):
+    tool: Literal["create_service"]
+    model: ModelRef
+    device: Device = "cpu"
+    name: str = Field(min_length=1, max_length=100)
+
+
+class ManageRun(AgentChoice):
+    tool: Literal["deploy_service", "observe_service", "stop_run"]
+    job: AnyJobRef
+
+
+class InvokeService(AgentChoice):
+    tool: Literal["invoke_service"]
+    job: AnyJobRef
+    text: str = Field(min_length=1, max_length=1000)
+
+
+class ObserveCall(AgentChoice):
+    tool: Literal["observe_call"]
+    call: CallRef
+
+
+class ProfileChange(AgentChoice):
+    tool: Literal["update_profile"]
+    display_name: str = Field(min_length=1, max_length=100)
+
+
+class SpaceChange(AgentChoice):
+    tool: Literal["create_workspace", "rename_workspace"]
+    name: str = Field(min_length=1, max_length=100)
+
+
 class Navigate(AgentChoice):
     tool: Literal["navigate"]
     destination: Literal["local_import", "hf_import", "models", "jobs", "resources", "data_process",
@@ -191,8 +234,9 @@ class Finish(AgentChoice):
 
 
 PlannerChoice = TypeAdapter(Annotated[
-    FindData | ListDatasets | LookupData | LookupModels | FindModels | FindResources | FindJobs | LookupJobs | ReadJobResult | CompareJobResults | PlatformInfo | MakeExperiment | ObserveExperiment | Navigate | Ask | Finish
-    | SplitData | PublishData | ObserveData | CreateTrain | JobTool | CreateEval,
+    FindData | ListDatasets | LookupData | LookupModels | FindModels | FindResources | FindJobs | LookupJobs | LookupServices | ReadJobResult | CompareJobResults | PlatformInfo | MakeExperiment | ObserveExperiment | Navigate | Ask | Finish
+    | SplitData | PublishData | ObserveData | CreateTrain | JobTool | CreateEval
+    | CreateService | ManageRun | InvokeService | ObserveCall | ProfileChange | SpaceChange,
     Field(discriminator="tool"),
 ])
 

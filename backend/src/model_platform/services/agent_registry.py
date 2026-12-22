@@ -6,8 +6,8 @@ from sqlalchemy import func, select
 from ..database import utcnow
 from ..errors import Problem
 from ..job_models import Job
-from ..models import Membership, User
-from ..permissions import ACTIONS, require_admin, workspace_access
+from ..models import Membership, User, Workspace
+from ..permissions import ACTIONS, require_admin, visible_workspaces, workspace_access
 from .agent_tools import query_tool
 from .common import audit, commit
 
@@ -33,6 +33,8 @@ OPS = {
     "models": Operation("模型版本", "models.read"),
     "evaluations": Operation("本人评估与指标", "training.read"),
     "services": Operation("本人推理服务状态", "services.read"),
+    "profile": Operation("本人资料", "assistants.use"),
+    "workspaces": Operation("本人可见空间", "assistants.use"),
     "workspace": Operation("当前工作空间", "assistants.use", "read", path="/space"),
     "members": Operation("本空间成员与角色", "members.manage", "management", path="/space?tab=manage"),
     "users": Operation("本空间用户状态", "users.manage", "management", admin=True, path="/admin/users"),
@@ -86,7 +88,16 @@ def run_query(db, settings, actor, workspace_id, payload, space, operation, *, p
                         "resources", "datasets", "models", "evaluations", "services"}:
         return query_tool(db, settings, actor, workspace_id, payload, persist=persist)
     rows, total = [], 0
-    if payload.tool == "workspace":
+    if payload.tool == "profile":
+        rows = [{"label": actor.display_name, "value": "登录账号：" + actor.account}]
+        total = 1
+    elif payload.tool == "workspaces":
+        query = visible_workspaces(db, actor)
+        total = db.scalar(select(func.count()).select_from(query.subquery()))
+        rows = [{"label": row.name, "value": ("当前空间 · " if row.id == workspace_id else "")
+                 + ("本人所有" if row.owner_id == actor.id else "可访问")}
+                for row in db.scalars(query.order_by(Workspace.name, Workspace.id).limit(payload.limit))]
+    elif payload.tool == "workspace":
         member = db.get(Membership, (workspace_id, actor.id))
         rows = [{"label": space.name, "value": "空间所有者" if space.owner_id == actor.id else
                  (member.role if member else "平台管理员")}]
@@ -125,6 +136,7 @@ WORKFLOW_OPS = {
     "planner_data": ("智能体查询可用数据版本", ("datasets.read",)),
     "planner_models": ("智能体查询可用模型版本", ("models.read",)),
     "planner_resources": ("智能体查询授权训练资源", ("resources.read",)),
+    "planner_services": ("智能体查询本人推理服务", ("services.read",)),
     "planner_jobs": ("智能体查询本人任务与结果", ("training.read",)),
     "planner_observe": ("智能体读取本人实验回执", ("training.read", "datasets.read", "models.read")),
 }

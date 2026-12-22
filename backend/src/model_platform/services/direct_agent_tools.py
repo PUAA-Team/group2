@@ -10,6 +10,7 @@ from ..job_models import Job
 from ..job_schemas import JobInput, TrainConfig
 from ..models import ModelAsset, ModelVersion
 from ..permissions import require_training_type, workspace_access
+from . import agent_platform_actions
 from .asset_lifecycle import ensure_active
 from .common import audit, commit
 from .data_operations import create_operation, publish_operation
@@ -24,8 +25,10 @@ JOB_WRITE = (*JOB_READ, "training.write")
 ACTIONS = {
     "split_data": DATA_WRITE, "observe_data": DATA_READ, "publish_data": DATA_WRITE,
     "create_train": JOB_WRITE, "submit_job": JOB_WRITE, "observe_job": JOB_READ, "create_eval": JOB_WRITE,
+    **agent_platform_actions.ACTIONS,
 }
-WRITE = {"split_data", "publish_data", "create_train", "submit_job", "create_eval"}
+EXPERIMENT_WRITE = {"split_data", "publish_data", "create_train", "submit_job", "create_eval"}
+WRITE = EXPERIMENT_WRITE | agent_platform_actions.WRITE
 TOOLS = {
     "split_data": {"dataset": "未划分的 D", "seed": "0..2147483647 可选，默认42（各标签按 70/10/20 划分）"},
     "observe_data": {"preparation": "P（等待本空间的数据划分候选）"},
@@ -35,6 +38,7 @@ TOOLS = {
     "submit_job": {"job": "草稿 J（提交真实任务，需要单独确认）"},
     "observe_job": {"job": "已创建的 J（等待真实结果，返回指标或模型产物是否可用）"},
     "create_eval": {"training": "成功且有产物的训练 J", "dataset": "独立测试 D"},
+    **agent_platform_actions.TOOLS,
 }
 MAX_WAIT = timedelta(hours=12)
 
@@ -55,36 +59,21 @@ def check(db, actor, run, name, *, historical=False):
     workspace_access(db, actor, run.workspace_id, "assistants.use")
     for action in ACTIONS.get(name, ()):
         workspace_access(db, actor, run.workspace_id, action)
-    if name in WRITE and not historical and not writes_enabled(run):
+    if name in agent_platform_actions.ACTIONS:
+        agent_platform_actions.check(db, actor, run, name, historical=historical)
+    if name in EXPERIMENT_WRITE and not historical and not writes_enabled(run):
         raise Problem(403, "AGENT_RUN_READ_ONLY", "本轮未授权智能体提出实验操作")
 
 
 def choices(db, actor, run):
-    observation = run.memory.get("observations", {})
-    catalog = run.memory.get("catalog", {})
-    preparations = {key: item for key, item in catalog.items() if key.startswith("P")}
-    jobs = {key: item for key, item in catalog.items() if key.startswith("J")}
-    observed_jobs = observation.get("observe_job", {})
-    recent_submit = observation.get("submit_job", {}).get("job")
-    offers = {
-        "split_data": any(item.get("partition") == "unassigned" for key, item in catalog.items() if key.startswith("D")),
-        "observe_data": bool(preparations),
-        "publish_data": any((op := db.get(DataOperation, item["id"])) is not None and op.status == "review"
-                            for item in preparations.values()),
-        "create_train": any(key.startswith("M") for key in catalog) and any(key.startswith("D") for key in catalog),
-        "submit_job": any(not item.get("submitted") and key != recent_submit and
-                          observed_jobs.get(key, {}).get("status", "draft") == "draft" for key, item in jobs.items()),
-        "observe_job": bool(jobs),
-        "create_eval": any(item["kind"] == "train" and observed_jobs.get(key, {}).get("artifact_ready", False)
-                           for key, item in jobs.items()) and any(key.startswith("D") for key in catalog),
-    }
-    for name, offered in offers.items():
-        if offered:
-            try:
-                check(db, actor, run, name)
-            except Problem:
-                continue
-            yield name, {"tool": name, **TOOLS[name]}
+    # Capability discovery is permission-based, never dependent on which tool the
+    # model happened to call first. Each invocation still validates its receipts.
+    for name in ACTIONS:
+        try:
+            check(db, actor, run, name)
+        except Problem:
+            continue
+        yield name, {"tool": name, **TOOLS[name]}
 
 
 def _changed():
@@ -353,7 +342,15 @@ def _observe_target(db, actor, run, choice, *, continuing=False):
         if item.status == "succeeded":
             value["metrics"] = _metric_receipt(item)
             if item.kind == "train":
-                value["artifact_ready"] = bool(item.output_model_version_id and item.artifact_key)
+                from .adaptive_agent import _alias
+                version = db.get(ModelVersion, item.output_model_version_id) if item.output_model_version_id else None
+                asset = db.get(ModelAsset, version.model_id) if version else None
+                value["artifact_ready"] = bool(item.artifact_key and asset and not asset.archived
+                                               and asset.workspace_id == run.workspace_id and version.status == "available")
+                if value["artifact_ready"]:
+                    value["artifact_model"] = _alias(run, "M", {"id": version.id, "task_type": asset.task_type,
+                        "trainer": asset.trainer_id, "source": version.source_ref, "sha256": version.sha256,
+                        "status": version.status})
         observed = run.memory["observations"].get(name, {})
         _finish(db, actor, run, name, {**observed, choice.job: value}, links=_job_link(item))
     commit(db)
@@ -364,6 +361,8 @@ def execute(db, settings, actor, run, choice, alias, *, continuing=False):
     if not enabled(run) or name not in ACTIONS or (continuing and not name.startswith("observe_")):
         raise Problem(403, "AGENT_TOOL_NOT_OFFERED", "此运行不能调用该工具")
     check(db, actor, run, name)
+    if name in agent_platform_actions.ACTIONS:
+        return agent_platform_actions.execute(db, settings, actor, run, choice, continuing=continuing)
     if name == "split_data":
         return _prepare_data(db, actor, run, choice)
     if name == "publish_data":

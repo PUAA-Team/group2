@@ -86,7 +86,10 @@ const tools: Record<string, string> = { find_data: "查找数据版本", list_da
   find_jobs: "查询本人训练", lookup_jobs: "查找本人任务", read_job_result: "读取任务结果",
   compare_job_results: "对比平台结果", platform_info: "查询平台信息", split_data: "划分独立数据", observe_data: "查看处理结果", publish_data: "保存处理后数据",
   create_train: "创建训练草稿", submit_job: "提交任务", observe_job: "观察任务及产物",
-  create_eval: "创建评估草稿", finish: "完成", propose_experiment: "旧实验计划", observe_experiment: "读取旧实验结果" };
+  create_eval: "创建评估草稿", lookup_services: "按名查推理服务", create_service: "创建推理草稿",
+  deploy_service: "提交推理部署", observe_service: "查看推理服务状态", invoke_service: "发起内部推理",
+  observe_call: "查看推理回执", stop_run: "停止本人任务", update_profile: "修改本人显示名",
+  create_workspace: "新建工作空间", rename_workspace: "重命名当前空间", finish: "完成", propose_experiment: "旧实验计划", observe_experiment: "读取旧实验结果" };
 const displayKey: Record<string, string> = {
   dataset: "数据", dataset_id: "数据集", dataset_version_id: "数据版本", model_id: "模型",
   model_version_id: "模型版本", revision: "修订", job: "任务", job_id: "任务编号",

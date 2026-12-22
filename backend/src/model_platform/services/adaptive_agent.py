@@ -33,7 +33,7 @@ TOOL_PRIVILEGES = {"find_data": "planner_data", "find_models": "planner_models",
                    "find_jobs": "planner_jobs", "observe_experiment": "planner_observe",
                    **dict.fromkeys(("lookup_jobs", "read_job_result", "compare_job_results"), "planner_jobs"),
                    **dict.fromkeys(("list_datasets", "lookup_data"), "planner_data"),
-                   "lookup_models": "planner_models"}
+                   "lookup_models": "planner_models", "lookup_services": "planner_services"}
 ROUTES = {"local_import": ("/datasets/new", "datasets.write"), "hf_import": ("/datasets/new?source=hf", "datasets.write"),
           "models": ("/models", "models.read"), "jobs": ("/runs", "training.read"), "resources": ("/monitor", "resources.read")}
 TERMINAL = {"done", "failed", "cancelled"}
@@ -59,7 +59,10 @@ INSTRUCTION = BASE_INSTRUCTION + (
 )
 DIRECT_INSTRUCTION = BASE_INSTRUCTION + (
     "使用各自工具直接行动，结合最新对话决定是否需要划分、创建草稿、提交、等待、评估或结束。"
-    "D/M/J/P 都是当前会话提供的代号。submit_job 仅提交对应草稿；用 observe_job 取得真实状态与指标。"
+    "D/M/J/P/R/C 是会话工具回执代号。训练先找 D 和 M，再 create_train→submit_job→observe_job；"
+    "不需要用户手建草稿，创建和提交先各批准一次。评估用成功训练和独立 D。"
+    "推理用训练产物 M 或查询所得 checkpoint M：create_service→deploy_service→observe_service；已有服务用 lookup_services。"
+    "内部文字预测用 invoke_service 再 observe_call；预测内容只在平台卡片展示。仅写用户要求的变更。"
     "未产生模型产物、数据不独立或任务失败时不能宣称评估成功；可在适当步骤直接询问或结束。"
     "问有哪些数据集用 list_datasets（每个数据集一个条目）；问各版本用 find_data，有 next_page 才翻页。"
     "用户提到数据集名称/版本时优先 lookup_data（v2 填 version=2）；模型名称用 lookup_models。"
@@ -75,7 +78,7 @@ TOOLS = {
     "find_data": {"task_type": "可选 text_classification|image_classification|llm_sft；省略查所有",
                   "page": "正整数；默认 1，后续按 next_page"},
     "find_models": {"task_type": "text_classification|image_classification|llm_sft"},
-    "find_resources": {"device": "cpu|cuda"},
+    "find_resources": {"device": "cpu|cuda", "purpose": "可选 train|evaluate|service；默认 train"},
     "find_jobs": {"status": "active|queued|failed|succeeded"},
     "propose_experiment": {"dataset": "D代号", "model": "M代号", "evaluation": "可选D代号，不填则分层划分",
                            "device": "cpu|cuda", "epochs": "1..20", "batch_size": "1..64", "clean": "true|false"},
@@ -222,6 +225,11 @@ def _view_access(db, actor, run):
     current_tool = run.pending.get("tool")
     if current_tool == "propose_experiment" or current_tool in direct_agent_tools.ACTIONS:
         _check_observations(db, actor, run, [current_tool])
+    if current_tool == "stop_run" and run.pending.get("summary"):
+        # The approval preview names the target. Recheck that exact job kind's
+        # permission before viewing it, rather than the union used in discovery.
+        from .agent_platform_actions import _job
+        _job(db, actor, run, run.pending["choice"]["job"], write=True)
 
 
 def _history(db, run, before=None):
@@ -784,11 +792,11 @@ def _models(db, actor, run, task):
             "training_allowed": task in allowed_training_types(db, actor)}
 
 
-def _resources(db, settings, actor, run, device):
+def _resources(db, settings, actor, run, device, purpose="train"):
     approved = [(node, card, policy) for node, card, policy in configured_devices(
         db, run.workspace_id, actor, device_kind=device) if not (node.inventory or {}).get("is_mock")
-        and purpose_matches(policy, "train")]
-    return {"device": device, "visible_devices": len(approved),
+        and purpose_matches(policy, purpose)]
+    return {"device": device, **({"purpose": purpose} if purpose != "train" else {}), "visible_devices": len(approved),
             "unreserved_devices": sum(node_accepts_tasks(node, settings) and card.reserved_execution_id is None
                                       for node, card, _ in approved)}
 
@@ -937,7 +945,7 @@ def _platform_info(db, settings, actor, run, choice):
         raise Problem(403, "AGENT_TOOL_NOT_OFFERED", "此会话不提供平台信息查询")
     scope, operation = agent_registry.check_access(db, actor, run.workspace_id, choice.topic)
     payload = AgentQuery(tool=choice.topic, limit=choice.limit)
-    summary = {"项目": operation.label, "上限": choice.limit, "范围": "本空间，名单及详细内容不外发"}
+    summary = {"项目": operation.label, "上限": choice.limit, "范围": "本人可访问范围，名单及详细内容不外发"}
     if _valid_once(run, choice, summary):
         answer = agent_registry.run_query(db, settings, actor, run.workspace_id, payload, scope, operation, persist=False)
     else:
@@ -950,7 +958,7 @@ def _platform_info(db, settings, actor, run, choice):
         identifier = row.get("id")
         diagnosis = row.get("diagnosis") or {}
         results.append({"ref": str(i), "title": row.get("name") or row.get("label") or operation.label,
-                        "path": "/runs/" + identifier if identifier else "",
+                        "path": row.get("path") or ("/runs/" + identifier if identifier else ""),
                         "detail": row.get("value") or diagnosis.get("label") or row.get("state") or "",
                         "advice": diagnosis.get("advice") or ""})
     _observe(run, choice.tool, {"topic": choice.topic, "total": answer["total"], "shown": len(results)},
@@ -1007,7 +1015,10 @@ def _registered_read(db, settings, actor, run, choice):
     elif name == "lookup_models":
         value, card = agent_read_tools.lookup_models(db, actor, run, choice, _alias)
     elif name == "lookup_jobs":
+        # A service lookup uses its own capability, not training.read.
         value, card = agent_read_tools.lookup_jobs(db, run, choice, _alias)
+    elif name == "lookup_services":
+        value, card = agent_read_tools.lookup_jobs(db, run, choice, _alias, services=True)
     elif name == "read_job_result":
         value, card = agent_read_tools.job_result(db, run, choice)
     elif name == "compare_job_results":
@@ -1015,7 +1026,7 @@ def _registered_read(db, settings, actor, run, choice):
     else:
         adapters = {"find_data": lambda: _data(db, run, choice.task_type),
                     "find_models": lambda: _models(db, actor, run, choice.task_type),
-                    "find_resources": lambda: _resources(db, settings, actor, run, choice.device),
+                    "find_resources": lambda: _resources(db, settings, actor, run, choice.device, choice.purpose),
                     "find_jobs": lambda: _jobs(db, run, choice.status)}
         value = adapters[name]()
     _observe(run, name, value, card=card)

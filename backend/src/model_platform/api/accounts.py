@@ -12,8 +12,9 @@ from ..models import Membership, SessionToken, User, UserGroup, Workspace
 from ..permissions import effective_policy, require_admin, workspace_access
 from ..security import digest, hash_password, verify_password
 from ..schemas import WorkspaceCreate
-from ..services.common import audit, commit, revision_update, serialize
+from ..services.common import audit, commit, serialize
 from ..services.platform_settings import platform_config
+from ..services.account_mutations import update_profile, update_workspace_name
 from .deps import Actor, Db, Expected
 
 router = APIRouter(prefix="/api/v1", tags=["账号与协作"])
@@ -21,9 +22,7 @@ router = APIRouter(prefix="/api/v1", tags=["账号与协作"])
 
 @router.patch("/auth/profile")
 def profile(payload: ProfileInput, request: Request, actor: Actor, db: Db, expected: Expected):
-    revision_update(db, actor, payload.model_dump(), expected)
-    audit(db, actor, "users.profile", actor.id); commit(db)
-    return response(request, serialize(actor))
+    return response(request, serialize(update_profile(db, actor, payload, expected)))
 
 
 def change_password(db, actor, user, payload):
@@ -111,10 +110,7 @@ def register(payload: RegisterInput, request: Request, db: Db):
 
 @router.patch("/workspaces/{workspace_id}")
 def rename_workspace(workspace_id: str, payload: WorkspaceCreate, request: Request, actor: Actor, db: Db, expected: Expected):
-    space = workspace_access(db, actor, workspace_id, "members.manage")
-    revision_update(db, space, {"name": payload.name}, expected)
-    audit(db, actor, "workspaces.update", space.id, space.id); commit(db)
-    return response(request, serialize(space))
+    return response(request, serialize(update_workspace_name(db, actor, workspace_id, payload, expected)))
 
 
 @router.post("/workspaces/{workspace_id}/members/{user_id}/remove")

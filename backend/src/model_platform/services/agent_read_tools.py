@@ -15,7 +15,8 @@ TOOLS = {
     "list_datasets": {"task_type": "可选任务类型", "page": "正整数，默认 1；一项一个数据集"},
     "lookup_data": {"query": "用户给出的数据集名称或 ID", "version": "可选版本整数，例如 v2 填 2", "task_type": "可选任务类型"},
     "lookup_models": {"query": "用户给出的模型名称或 ID", "version": "可选完整模型版本字符串", "task_type": "可选任务类型"},
-    "lookup_jobs": {"query": "任务名或 ID；避免只给任务类型", "kind": "可选 train|evaluate|service"},
+    "lookup_jobs": {"query": "训练或评估的名字或 ID", "kind": "可选 train|evaluate"},
+    "lookup_services": {"query": "本人服务的名称或 ID（同空间）"},
     "read_job_result": {"job": "查找任务返回的 R 代号；区分训练验证和独立测试"},
     "compare_job_results": {"jobs": "2～6 个经过核对的 R 代号；同口径评估对比或训练与独立测试说明"},
 }
@@ -137,13 +138,19 @@ def lookup_models(db, actor, run, choice, alias):
         "kind": "models", "rows": local, "match": match}
 
 
-def lookup_jobs(db, run, choice, alias):
+def lookup_jobs(db, run, choice, alias, *, services=False):
     term = " ".join(choice.query.split())
     query = select(Job).where(Job.workspace_id == run.workspace_id, Job.created_by == run.actor_id)
     if not term:
         return {"match": "none", "items": []}, {"kind": "jobs", "rows": [], "match": "none"}
-    if choice.kind:
+    if services:
+        query = query.where(Job.kind == "service")
+    elif choice.kind and choice.kind != "service":
         query = query.where(Job.kind == choice.kind)
+    elif choice.kind == "service":
+        return {"match": "none", "items": [], "use": "lookup_services"}, {"kind": "jobs", "rows": [], "match": "none"}
+    else:
+        query = query.where(Job.kind.in_(("train", "evaluate")))
     exact_name = func.lower(Job.name) == term.lower()
     exact_id = Job.id == term
     exact = db.scalars(query.where(or_(exact_id, exact_name))
@@ -169,7 +176,8 @@ def _job_matches(run, jobs, alias, match):
 def _resolve(db, run, ref):
     item = run.memory["catalog"].get(ref)
     return db.scalar(select(Job).where(Job.id == item["id"], Job.kind == item["kind"],
-                     Job.workspace_id == run.workspace_id, Job.created_by == run.actor_id)) if item and ref.startswith("R") else None
+                     Job.workspace_id == run.workspace_id, Job.created_by == run.actor_id,
+                     Job.kind.in_(("train", "evaluate")))) if item and ref.startswith("R") else None
 
 
 def _numbers(data, keys):

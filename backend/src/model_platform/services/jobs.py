@@ -224,15 +224,23 @@ def submit_job(db, settings, actor, job, expected, *, finalize=None):
     return job
 
 
-def stop_job(db, actor, job):
+def stop_job(db, actor, job, *, expected=None, finalize=None):
     # CAS 防止取消和 Worker 派发互相覆盖。
     desired = "cancelled" if job.status in {"draft", "queued"} else "stopping"
     if job.status in TERMINAL or job.status == "stopping":
         return job
-    result = db.execute(update(Job).where(Job.id == job.id, Job.status == job.status).values(status=desired, revision=Job.revision + 1).execution_options(synchronize_session=False))
+    predicate = [Job.id == job.id, Job.status == job.status]
+    if expected is not None:
+        predicate.append(Job.revision == expected)
+    result = db.execute(update(Job).where(*predicate).values(status=desired, revision=Job.revision + 1)
+                        .execution_options(synchronize_session=False))
     if not result.rowcount:
         db.rollback(); raise Problem(409, "STATE_CHANGED", "任务状态已变化，请刷新重试")
-    audit(db, actor, "jobs.stop", job.id, job.workspace_id); commit(db); db.refresh(job)
+    db.refresh(job)
+    audit(db, actor, "jobs.stop", job.id, job.workspace_id)
+    if finalize:
+        finalize(job)
+    commit(db)
     return job
 
 

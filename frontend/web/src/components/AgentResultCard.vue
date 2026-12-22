@@ -12,7 +12,7 @@ export type AgentCard = {
 const props = defineProps<{ card: AgentCard }>();
 const tasks: Record<string, string> = {text_classification: "文本分类", image_classification: "图像分类", llm_sft: "大语言模型微调"};
 const kinds: Record<string, string> = {train: "训练", evaluate: "评估", service: "在线服务"};
-const statuses: Record<string, string> = {draft: "草稿", queued: "排队中", running: "运行中", succeeded: "成功",
+const statuses: Record<string, string> = {draft: "草稿", queued: "排队中", running: "运行中", ready: "已就绪", stopped: "已停止", succeeded: "成功",
   failed: "失败", cancelled: "已取消", preparing: "准备中", stopping: "正在停止"};
 const partitions: Record<string, string> = {train: "训练集", validation: "验证集", test: "测试集", unassigned: "尚未分区"};
 const bases: Record<string, string> = {training: "训练结果（未记录最终验证指标）", validation: "训练时的最终验证",
