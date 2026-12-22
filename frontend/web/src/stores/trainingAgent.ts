@@ -1,7 +1,7 @@
 import { computed, onBeforeUnmount, reactive, ref } from "vue";
 import { api, ctx, navigate, openModal, triggerRender } from "@/stores/app";
 import { errorMessage } from "@/api/client";
-import { prepareAgentQuestion, confirmAgentQuestion, applyConfig, describeQuery, planQuestion, proposeConfig, toolNames, allowedExperimentSteps, downstreamDraft } from "@live/agent-tools.js";
+import { applyConfig, describeQuery, planQuestion, proposeConfig, toolNames, downstreamDraft } from "@live/agent-tools.js";
 import { captureDraft } from "@live/training-wizard.js";
 
 type Query = { tool: string; limit: number; job_id?: string };
@@ -10,16 +10,11 @@ type Grant = { id: string; tool: string; target: string; mode: string; expires_a
 type Review = Grant & { nonce: string; name: string; kind: string; revision: number;
   model: string; dataset?: string; device_kind: string; device_id?: string; gpu_count: number; mock: boolean;
   config: Record<string, number | null> };
-type ModelConnection = { id: string; name: string; model: string; endpoint: string };
 type Turn = {
-  question: string; text?: string; error?: string; answer?: string; rows?: any[]; trace?: any;
-  requestId?: string; proposal?: ReturnType<typeof proposeConfig>; applied?: boolean;
-  link?: string; caption?: string; steps?: ReturnType<typeof allowedExperimentSteps>;
+  question: string; text?: string; error?: string; rows?: any[]; trace?: any;
+  proposal?: ReturnType<typeof proposeConfig>; applied?: boolean;
+  link?: string; caption?: string;
   consent?: { query: Query; operation: Operation }; localRows?: { label: string; value: string }[];
-  modelOffer?: ModelConnection;
-  modelPreview?: { id: string; digest: string; expires: string; question: string;
-    preview: { connection: ModelConnection; text: string; system: string;
-      max_tokens: number; redactions?: Record<string, number> } };
 };
 type Thread = { title: string; turns: Turn[]; input: string };
 type Personal = { id?: string; model?: string; endpoint?: string; revision: number };
@@ -28,7 +23,6 @@ const newThread = (): Thread => ({ title: "新对话", turns: [], input: "" });
 export function useTrainingAgent() {
   const workspace = ctx.workspace!.id;
   const base = "/workspaces/" + workspace;
-  const requests = base + "/assistant-requests";
   const authorization = base + "/agent-authorizations";
   const submission = base + "/agent-submissions";
   const permissions = ref<{ operations: Operation[]; grants: Grant[] }>({ operations: [], grants: [] });
@@ -102,7 +96,7 @@ export function useTrainingAgent() {
       const own = allowPersonal.value && personal.value.id;
       if (own) connections.value.push({ id: own, name: "个人模型", model: personal.value.model!, endpoint: personal.value.endpoint! });
       if (usingDefault || (model.value && !connections.value.some(c => c.id === model.value)))
-        model.value = defaultId.value || own || "";
+        model.value = connections.value.some(c => c.id === defaultId.value) ? defaultId.value : own || connections.value[0]?.id || "";
       settingsError.value = "";
     } catch (err) {
       if (request.signal.aborted) return;
@@ -180,20 +174,15 @@ export function useTrainingAgent() {
     } catch (err) { turn.error = errorMessage(err); }
   }
 
-  async function runTool(turn: Turn, signal: AbortSignal, override?: string) {
+  async function runTool(turn: Turn, signal: AbortSignal) {
     const previous = thread.value.turns.slice(0, -1).reverse().find(row => row.rows?.[0]?.kind === "train")?.rows ?? [];
     const local = planQuestion(turn.question, previous, currentJob.value);
-    const tool = override || local.tool;
+    const tool = local.tool;
     if (tool === "none") return;
     if (tool === "reviewSubmission") {
       turn.text = currentDraftJob.value ? "请从当前草稿打开提交预览，再逐项核对。" : "请先保存并打开一个自己的任务草稿。";
       turn.link = currentDraftJob.value ? undefined : "/runs";
       turn.caption = "查看训练任务";
-      return;
-    }
-    if (tool === "workflow") {
-      turn.steps = allowedExperimentSteps(ctx.access.actions);
-      turn.text = "可以创建可续跑的实验计划。从数据准备走到训练、独立评估和报告；敏感步骤先由你确认。";
       return;
     }
     if (tool === "configure") return configure(turn);
@@ -296,76 +285,16 @@ export function useTrainingAgent() {
     thread.value.input = "";
     const turn = reactive<Turn>({ question });
     thread.value.turns.push(turn);
-    await execute(turn, async signal => {
-      const earlier = thread.value.turns.slice(0, -1).reverse().find(row => row.rows?.[0]?.kind === "train")?.rows;
-      if (!model.value || planQuestion(question, earlier, currentJob.value).tool !== "help")
-        return runTool(turn, signal);
-      const selected = connections.value.find(connection => connection.id === model.value);
-      if (!selected) throw new Error("请重新选择模型。");
-      turn.modelOffer = { ...selected };
-    });
+    await execute(turn, signal => runTool(turn, signal));
   }
 
-  async function previewModel(turn: Turn) {
-    const selected = turn.modelOffer;
-    if (!selected) return;
-    await execute(turn, async signal => {
-      status.value = "正在生成本地预览";
-      turn.modelPreview = await prepareAgentQuestion(api, requests, selected, turn.question, signal);
-    });
-  }
-
-  async function declineModel(turn: Turn) {
-    const preview = turn.modelPreview;
-    turn.modelOffer = undefined; turn.modelPreview = undefined;
-    turn.text = "没有发送给模型。";
-    if (preview) await execute(turn, async signal => {
-      await api.request(requests + "/" + encodeURIComponent(preview.id) + "/cancel", { method: "POST", signal });
-    });
-  }
-
-  async function approveModel(turn: Turn) {
-    const preview = turn.modelPreview, selected = connections.value.find(connection => connection.id === model.value);
-    if (!preview) return;
-    await execute(turn, async signal => {
-      turn.modelPreview = undefined;
-      turn.requestId = preview.id;
-      status.value = "正在确认发送";
-      await confirmAgentQuestion(api, requests, preview, selected, turn.question, signal);
-      if (signal.aborted) return;
-      turn.modelOffer = undefined; turn.requestId = preview.id;
-      const path = requests + "/" + turn.requestId;
-      status.value = "等待模型处理";
-      for (let i = 0; i < 45; i++) {
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        if (signal.aborted) return;
-        const { data } = await api.request(path, { signal });
-        if (signal.aborted) return;
-        if (data.status === "succeeded") {
-          turn.answer = data.result.answer;
-          return runTool(turn, signal, data.result.tool);
-        }
-        if (!["queued", "running"].includes(data.status)) throw new Error(data.error?.message || "本次调用已结束，请查看请求记录。");
-      }
-      turn.text = "模型尚未返回，请查看请求记录。不要重复发送。";
-    });
-  }
-
-  async function stop() {
+  function stop() {
     const turn = running;
     if (!turn) return;
     controller?.abort();
     controller = null; running = null;
     turn.text = "已停止。";
     status.value = "";
-    if (turn.requestId && !turn.answer) {
-      status.value = "正在取消";
-      try {
-        await api.request(requests + "/" + turn.requestId + "/cancel", { method: "POST" });
-        turn.text = "请求已取消。已发出的调用仍可能产生费用。";
-      } catch (err) { turn.error = errorMessage(err); }
-      finally { status.value = ""; }
-    }
   }
 
   const currentDraftJob = computed(() => {
@@ -428,6 +357,6 @@ export function useTrainingAgent() {
   return { threads, index, thread, model, connections, settingsError, busy, status, writable, canRepair, suggestions,
     defaultId, personal, allowPersonal, loadingModels, savingModel, personalError, modelReady, updatePersonal,
     send, stop, visit, loadOptions, addThread, removeThread, apply, generate, experimentDrafts, openExperimentDraft,
-    approveQuery, previewModel, declineModel, approveModel, permissions, permissionBusy, permissionError, loadPermissions, manageGrant,
+    approveQuery, permissions, permissionBusy, permissionError, loadPermissions, manageGrant,
     currentDraftJob, review, reviewBusy, reviewError, previewSubmit, finishReview, submissionResult };
 }
