@@ -78,6 +78,9 @@ services:
   operations:
     <<: *control
     command: [operations]
+    environment:
+      <<: *control_environment
+      MT_HF_PROXY_URL: ${MT_HF_PROXY_URL:-}
     restart: unless-stopped
     depends_on:
       api:
