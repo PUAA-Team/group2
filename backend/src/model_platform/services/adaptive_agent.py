@@ -37,7 +37,7 @@ TOOL_PRIVILEGES = {"find_data": "planner_data", "find_models": "planner_models",
 ROUTES = {"local_import": ("/datasets/new", "datasets.write"), "hf_import": ("/datasets/new?source=hf", "datasets.write"),
           "models": ("/models", "models.read"), "jobs": ("/runs", "training.read"), "resources": ("/monitor", "resources.read")}
 TERMINAL = {"done", "failed", "cancelled"}
-RUNNABLE = ("planning", "model", "tool", "tool_approval", "waiting_experiment", "waiting_tool")
+RUNNABLE = ("planning", "model", "tool", "tool_approval", "waiting_experiment", "waiting_tool", "fetching_hf")
 # Existing archived sessions retain their compatibility contract. Direct sessions have no turn cap.
 LEGACY_MAX_ROUNDS = 12
 MAX_CHAT_MESSAGES = 32
@@ -62,7 +62,8 @@ DIRECT_INSTRUCTION = BASE_INSTRUCTION + (
     "D/M/J/P/R/C 是会话工具回执代号。训练先找 D 和 M，再 create_train→submit_job→observe_job；"
     "不需要用户手建草稿，创建和提交先各批准一次。评估用成功训练和独立 D。"
     "推理用训练产物 M 或查询所得 checkpoint M：create_service→deploy_service→observe_service；已有服务用 lookup_services。"
-    "内部文字预测用 invoke_service 再 observe_call；预测内容只在平台卡片展示。仅写用户要求的变更。"
+    "文字预测用 invoke_service，已授权图像版本与下标用 invoke_image，然后 observe_call；内容只在本地卡片。"
+    "导入公开 HF 文件只能用用户指定仓库、原始文件路径与固定提交；不能扫描文件盘。仅写用户要求的变更。"
     "未产生模型产物、数据不独立或任务失败时不能宣称评估成功；可在适当步骤直接询问或结束。"
     "问有哪些数据集用 list_datasets（每个数据集一个条目）；问各版本用 find_data，有 next_page 才翻页。"
     "用户提到数据集名称/版本时优先 lookup_data（v2 填 version=2）；模型名称用 lookup_models。"
@@ -1102,6 +1103,7 @@ def run_once(sessions, settings):
         return False
     revision = None
     try:
+        claim = None
         with sessions() as db:
             db.execute(update(Run).where(Run.id == ident).values(revision=Run.revision)
                        .execution_options(synchronize_session=False))
@@ -1111,8 +1113,15 @@ def run_once(sessions, settings):
             revision = run.revision
             actor = db.get(User, run.actor_id)
             _access(db, actor, run.workspace_id)
+            if run.state == "fetching_hf":
+                raise Problem(409, "AGENT_IMPORT_INTERRUPTED", "公开导入中断；重新批准后才能再次下载")
             from .agent_graph import tick
             tick(db, actor, run, settings)
+            if run.state == "fetching_hf":
+                claim = (run.id, run.revision, run.pending["choice"], run.pending["max_bytes"])
+        if claim:
+            from .agent_asset_actions import finish_public_import
+            finish_public_import(sessions, settings, *claim)
     except SQLAlchemyError:
         raise
     except Exception as error:

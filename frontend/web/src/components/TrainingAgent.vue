@@ -38,7 +38,7 @@ let historyRequest: AbortController | undefined;
 let startRequest: AbortController | undefined;
 let startIdentity: { signature: string; key: string } | undefined;
 const historyLabels: Record<string, string> = {
-  model: "处理中", tool_approval: "待批准", approval: "待批准", input: "待补充", waiting: "运行中",
+  model: "处理中", fetching_hf: "读取公开数据文件", tool_approval: "待批准", approval: "待批准", input: "待补充", waiting: "运行中",
    planning: "准备中", runnable: "准备中", failed: "未完成",
   done: "已完成", succeeded: "已完成", cancelled: "已取消",
 };

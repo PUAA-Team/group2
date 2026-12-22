@@ -258,6 +258,29 @@ class MemberRoleChange(AgentChoice):
     role: Literal["editor", "viewer", "annotator"]
 
 
+class CopyDataset(AgentChoice):
+    tool: Literal["copy_uploaded_dataset"]
+    dataset: DataRef
+    name: str = Field(min_length=1, max_length=100)
+
+
+class PublicDatasetImport(AgentChoice):
+    tool: Literal["import_public_dataset"]
+    repo_id: str = Field(min_length=3, max_length=193)
+    file_path: str = Field(min_length=1, max_length=240)
+    revision: str = Field(pattern=r"^[0-9a-f]{40}$")
+    name: str = Field(min_length=1, max_length=100)
+    task_type: DatasetTaskType
+    column_mapping: dict[str, str | None] | None = Field(default=None, max_length=16)
+
+
+class InvokeImage(AgentChoice):
+    tool: Literal["invoke_image"]
+    job: AnyJobRef
+    dataset: DataRef
+    index: StrictInt = Field(ge=0, le=49999)
+
+
 class Navigate(AgentChoice):
     tool: Literal["navigate"]
     destination: Literal["local_import", "hf_import", "models", "jobs", "resources", "data_process",
@@ -277,7 +300,7 @@ class Finish(AgentChoice):
 PlannerChoice = TypeAdapter(Annotated[
     FindData | ListDatasets | LookupData | LookupModels | FindModels | FindResources | FindJobs | LookupJobs | LookupServices | ListRuns | ReadJobResult | CompareJobResults | PlatformInfo | MakeExperiment | ObserveExperiment | Navigate | Ask | Finish
     | SplitData | CleanData | AugmentData | PublishData | ObserveData | CreateTrain | SubmitJob | ObserveJob | CreateEval
-    | CreateService | ManageRun | InvokeService | ObserveCall | ProfileChange | SpaceChange | MemberRoleChange,
+    | CreateService | ManageRun | InvokeService | ObserveCall | ProfileChange | SpaceChange | MemberRoleChange | CopyDataset | PublicDatasetImport | InvokeImage,
     Field(discriminator="tool"),
 ])
 

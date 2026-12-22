@@ -80,7 +80,7 @@ function eventCaption(events: Trace[]) {
   return last;
 }
 const labels: Record<string, string> = { planning: "准备中", model: "处理中", tool: "使用工具", tool_approval: "待批准",
-  waiting_experiment: "等待旧实验结果", waiting_tool: "等待平台任务", input: "等你回复", done: "可以继续提问", failed: "已停止", cancelled: "已取消" };
+  fetching_hf: "读取公开数据文件", waiting_experiment: "等待旧实验结果", waiting_tool: "等待平台任务", input: "等你回复", done: "可以继续提问", failed: "已停止", cancelled: "已取消" };
 const tools: Record<string, string> = { find_data: "查找数据版本", list_datasets: "列出数据集", lookup_data: "按名查数据版本",
   lookup_models: "按名查模型版本", find_models: "查找模型版本", find_resources: "查询资源",
   find_jobs: "查询本人训练", lookup_jobs: "查找本人任务", read_job_result: "读取任务结果",
@@ -92,6 +92,7 @@ const tools: Record<string, string> = { find_data: "查找数据版本", list_da
   observe_call: "查看推理回执", stop_run: "停止本人任务", update_profile: "修改本人显示名",
   retry_run: "创建重跑草稿", submit_draft: "提交已有草稿", list_training_runs: "列出本人训练与评估",
   list_services: "列出本人推理服务", change_member_role: "修改当前空间普通成员角色",
+  copy_uploaded_dataset: "复制已上传数据版本", import_public_dataset: "导入公开数据文件", invoke_image: "内部图像推理",
   create_workspace: "新建工作空间", rename_workspace: "重命名当前空间", finish: "完成", propose_experiment: "旧实验计划", observe_experiment: "读取旧实验结果" };
 const displayKey: Record<string, string> = {
   dataset: "数据", dataset_id: "数据集", dataset_version_id: "数据版本", model_id: "模型",
