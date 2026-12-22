@@ -2,7 +2,7 @@
 import {computed,ref,onBeforeUnmount,watch} from "vue";
 import {ctx} from "@/stores/app";
 import MetricPlot from "../components/MetricPlot.vue";
-import {metricRows,finalMetrics} from "@live/training-series.js";
+import {metricRows,finalMetrics,mockMetricsNotice} from "@live/training-series.js";
 import {lineOption,details,keys,fmt,download} from "./trainingCharts.js";
 
 const compare=!!ctx.data.comparison;
@@ -13,6 +13,7 @@ const all=computed(()=>(ctx.data.comparison||[ctx.data]).map((entry,i)=>({
 const selected=ref(all.value.map(r=>r.i));
 const active=computed(()=>all.value.filter(r=>selected.value.includes(r.i)));
 const first=computed(()=>active.value[0]);
+const mockNotice=computed(()=>compare?"":mockMetricsNotice(first.value.job,first.value.rows));
 const max=computed(()=>Math.max(0,...active.value.flatMap(r=>r.rows.map(p=>p.epoch))));
 const position=ref(null),speed=ref(1),playing=ref(false),axis=ref("epoch"),weight=ref(0),reset=ref(0),field=ref("val_accuracy"),ratio=ref(false);
 const epoch=computed(()=>Math.min(position.value??max.value,max.value));
@@ -50,7 +51,7 @@ function printReport(){window.print()}
 <div class="training-view">
   <div class="tv-row">
     <strong>{{first.job.dataset_name}} · v{{first.job.dataset_number}}</strong>
-    <template v-if="!analysis">
+    <template v-if="!analysis && !mockNotice">
       <select class="select" v-if="compare && fields.length" v-model="field" aria-label="对比指标"><option v-for="k in fields" :value="k">{{keys[k]}}</option></select>
       <select class="select" v-model="axis" aria-label="横轴"><option value="epoch">Epoch</option><option value="step">Step</option></select>
       <label>平滑 <select class="select" v-model.number="weight"><option value="0">关闭</option><option>0.4</option><option>0.8</option></select></label>
@@ -58,9 +59,10 @@ function printReport(){window.print()}
       <button class="btn btn-secondary" :disabled="!max" @click="download(visible)">导出 CSV</button>
       <a v-if="!compare && max" class="btn btn-primary" :href="'/api/v1/workspaces/'+ctx.workspace.id+'/jobs/'+first.job.id+'/tensorboard'" download>导出 TensorBoard</a>
     </template>
-    <button v-else class="btn btn-primary" @click="printReport">打印报告</button>
+    <button v-else-if="analysis && !mockNotice" class="btn btn-primary" @click="printReport">打印报告</button>
   </div>
-  <template v-if="analysis">
+  <div v-if="mockNotice" class="empty-state">{{mockNotice}}</div>
+  <template v-else-if="analysis">
     <div v-if="first.job.status!=='succeeded'" class="empty-state">训练完成后显示最终结果</div>
     <template v-else>
       <div class="tv-panel tv-row">
