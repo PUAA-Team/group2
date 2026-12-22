@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import AgentWorkflow from "./AgentWorkflow.vue";
+import AdaptiveAgent from "./AdaptiveAgent.vue";
 import { ctx } from "@/stores/app";
 import { useTrainingAgent } from "@/stores/trainingAgent";
 import { experimentRowLinks, toolNames } from "@live/agent-tools.js";
@@ -16,11 +17,25 @@ const { threads, index, thread, model, connections, settingsError, busy, status,
   currentDraftJob, review, reviewBusy, reviewError, previewSubmit, finishReview, submissionResult } = useTrainingAgent();
 const activeTools = toolNames as Record<string, string>;
 const jobNames = {train: "训练", evaluate: "评估", service: "推理服务"} as Record<string, string>;
-const collapseKind = ref<"model" | "permissions" | "workflow" | "">("");
+const collapseKind = ref<"model" | "permissions" | "workflow" | "adaptive" | "">("");
 const workflowGoal = ref("");
+const adaptiveGoal = ref("");
+const linkedWorkflow = ref("");
+function showAdaptive(goal = "") {
+  collapseKind.value = collapseKind.value === "adaptive" && !goal ? "" : "adaptive";
+  adaptiveGoal.value = goal;
+  menu.value = false;
+}
+function openLinkedWorkflow(id?: string) {
+  linkedWorkflow.value = id || "";
+  workflowGoal.value = "";
+  collapseKind.value = "workflow";
+  menu.value = false;
+}
 function showWorkflow(goal = "") {
   collapseKind.value = collapseKind.value === "workflow" && !goal ? "" : "workflow";
   workflowGoal.value = goal;
+  linkedWorkflow.value = "";
   menu.value = false;
 }
 const manualTool = ref("");
@@ -136,6 +151,7 @@ watch([open, index, status, () => props.fullPage, () => thread.value.turns.lengt
       <button class="quiet" :disabled="busy || loadingModels || savingModel" @click="settings(!configuring)" :aria-expanded="configuring">{{ configuring ? "返回对话" : "模型设置" }}</button>
       <button class="quiet" :disabled="busy || savingModel || reviewBusy" @click="showPermissions" :aria-expanded="collapseKind === 'permissions'">{{ collapseKind === 'permissions' ? "返回对话" : "授权管理" }}</button>
       <button class="quiet" :disabled="busy || savingModel || reviewBusy" :aria-expanded="collapseKind === 'workflow'" @click="showWorkflow()">{{ collapseKind === 'workflow' ? "返回对话" : "实验工作流" }}</button>
+      <button class="quiet" :disabled="busy || savingModel || reviewBusy" :aria-expanded="collapseKind === 'adaptive'" @click="showAdaptive()">{{ collapseKind === 'adaptive' ? "返回对话" : "智能执行" }}</button>
       <button v-if="!collapseKind" class="quiet" :disabled="busy" @click="menu = !menu" :aria-expanded="menu">会话</button>
       <button v-if="!collapseKind" class="quiet" :disabled="busy || threads.length >= 20" @click="addThread(); menu = false" title="新建对话（最多 20 个）">＋ 新建</button>
       <button v-if="fullPage" class="quiet view-toggle" :disabled="busy || ctx.loading" @click="returnPanel">返回浮窗</button>
@@ -152,7 +168,9 @@ watch([open, index, status, () => props.fullPage, () => thread.value.turns.lengt
       </div>
       <span>仅保留在当前页面，刷新后清空。模型请求记录单独保存。</span>
     </div>
-    <AgentWorkflow v-if="collapseKind === 'workflow'" :goal="workflowGoal" />
+    <AdaptiveAgent v-if="collapseKind === 'adaptive'" :goal="adaptiveGoal" :choices="connections" :preferred="model"
+      @setup="settings(true)" @workflow="openLinkedWorkflow" />
+    <AgentWorkflow v-else-if="collapseKind === 'workflow'" :goal="workflowGoal" :initial-flow="linkedWorkflow" />
     <section v-else-if="collapseKind === 'permissions'" class="feed settings">
       <h2>助手授权 · {{ ctx.workspace?.name }}</h2>
       <p>仅适用于你在本空间的助手。你的业务权限失效时，助手也会被拒绝。</p>
@@ -271,7 +289,10 @@ watch([open, index, status, () => props.fullPage, () => thread.value.turns.lengt
           {{ turn.trace.scope }}<br/>{{ clock(turn.trace.time) }}
         </details>
         <p v-if="turn.text" class="answer">{{ turn.text }}</p>
-        <button v-if="turn.steps" class="action" :disabled="busy" @click="showWorkflow(turn.question)">计划并执行实验</button>
+        <div v-if="turn.steps" class="experiment-actions">
+          <button class="action" :disabled="busy" @click="showAdaptive(turn.question)">用智能体执行</button>
+          <button class="quiet" :disabled="busy" @click="showWorkflow(turn.question)">计划并执行实验</button>
+        </div>
         <section v-if="turn.consent" class="result consent-card" aria-label="助手权限请求">
           <b>需要你的同意：{{ turn.consent.operation.label }}</b>
           <p>范围：{{ ctx.workspace?.name }}<template v-if="turn.consent.query.job_id"> · 任务 {{ turn.consent.query.job_id }}</template>。

@@ -32,7 +32,8 @@ def find_request(db, workspace_id, request_id):
 
 def visible(db, actor, workspace_id, request):
     space = db.get(Workspace, workspace_id)
-    return actor.is_admin or (space and space.owner_id == actor.id) or request.created_by == actor.id
+    return request.created_by == actor.id or (request.purpose != "agent_step" and
+        (actor.is_admin or (space and space.owner_id == actor.id)))
 
 
 def request_view(db, item):
@@ -51,21 +52,30 @@ def prepare(db, settings, actor, workspace_id, payload: AssistantPrepare):
     _, connection = usable_connection(db, workspace_id, payload.connection_id, source["scopes"],
                                       actor_id=actor.id, vision=bool(images))
     messages, preview = build_messages(payload.purpose, context, images, policy)
+    return make_preview(db, actor, workspace_id, payload.purpose, source, messages, preview,
+                        policy, connection, images)
+
+
+def make_preview(db, actor, workspace_id, purpose, source, messages, preview, policy, connection, images=(), *,
+                 finalize=None):
+    """Internal only: sources, consent scopes and destination are already validated by the caller."""
     digest = hashlib.sha256(json.dumps({"workspace_id": workspace_id, "created_by": actor.id,
-        "purpose": payload.purpose, "connection_id": connection.id, "connection_revision": connection.revision,
+        "purpose": purpose, "connection_id": connection.id, "connection_revision": connection.revision,
         "policy_revision": policy["revision"], "source": source, "messages": messages},
         sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     item = AssistantRequest(id=new_id("asr"), workspace_id=workspace_id, created_by=actor.id,
-        purpose=payload.purpose, connection_id=connection.id, connection_revision=connection.revision,
+        purpose=purpose, connection_id=connection.id, connection_revision=connection.revision,
         policy_revision=policy["revision"], source=source, messages=messages,
         preview={**preview, "image_indices": [image["index"] for image in images], "image_count": len(images),
             "connection": {"id": connection.id, "name": connection.name, "model": connection.model,
-                           **({"endpoint": connection.endpoint} if payload.purpose == "agent" else {})},
+                           **({"endpoint": connection.endpoint} if purpose in {"agent", "agent_step"} else {})},
             "max_tokens": policy["max_tokens"]},
         input_digest=digest, max_tokens=policy["max_tokens"],
         expires_at=utcnow() + timedelta(minutes=10), status="preview", result={}, usage={}, error={})
     db.add(item)
     audit(db, actor, "assistants.preview", item.id, workspace_id)
+    if finalize:
+        finalize(item)
     commit(db)
     return request_view(db, item)
 
@@ -84,6 +94,9 @@ def revalidate(db, actor, request, settings=None):
         request.source["scopes"], actor_id=actor.id, vision=request.preview.get("image_count", 0) > 0)
     if policy["revision"] != request.policy_revision or connection.revision != request.connection_revision:
         raise Problem(409, "PREVIEW_STALE", "空间授权或模型连接已变化，请重新生成预览")
+    if request.purpose == "agent_step":
+        from .adaptive_agent import revalidate_round
+        revalidate_round(db, actor, request)
     if request.purpose == "annotation":
         batch = find_batch(db, request.workspace_id, request.source["batch_id"])
         if batch.status != "open" or batch.version_id != request.source["version_id"]:
@@ -136,7 +149,7 @@ def confirm(db, actor, request, input_digest, *, settings=None):
 
 
 def cancel(db, actor, request):
-    if request.created_by != actor.id and not actor.is_admin:
+    if request.created_by != actor.id and (request.purpose == "agent_step" or not actor.is_admin):
         raise Problem(403, "FORBIDDEN", "只能取消自己创建的请求")
     if request.status in {"cancelled", "applied", "failed"}:
         return request_view(db, request)

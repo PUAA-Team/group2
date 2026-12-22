@@ -228,11 +228,13 @@ def failed(sessions, request_id, error, *, usage=None):
 
 
 def workflow_loop(sessions, settings, stop):
+    from .services.adaptive_agent import run_once as run_adaptive
     from .services.agent_workflows import run_workflow
 
     while not stop.is_set():
         try:
-            if run_workflow(sessions, settings):
+            busy = run_workflow(sessions, settings)
+            if run_adaptive(sessions, settings) or busy:
                 continue
         except (Problem, SQLAlchemyError) as error:
             logging.warning("workflow_cycle_failed type=%s", type(error).__name__)

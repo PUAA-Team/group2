@@ -1,11 +1,12 @@
 from fastapi import APIRouter, Request
 from sqlalchemy import func, select
 
+from ..adaptive_schemas import RunAnswer, RunChange, RunDecision, RunInput, RunModelConfirm
 from ..administration_schemas import PersonalModelInput
 from ..assistant_models import AssistantRequest
 from ..assistant_schemas import (AIPolicyInput, AgentGrant, AgentQuery, AgentSubmit, AgentSubmissionApproval,
                                  AssistantApply, AssistantConfirm, AssistantPrepare)
-from ..services import agent_authorization, agent_workflows
+from ..services import adaptive_agent, agent_authorization, agent_workflows
 from ..errors import Problem, response
 from ..outputs import Envelope
 from ..permissions import workspace_access, effective_policy
@@ -120,7 +121,7 @@ def create_request(workspace_id: str, payload: AssistantPrepare, request: Reques
 def get_request(workspace_id: str, request_id: str, request: Request, actor: Actor, db: Db):
     workspace_access(db, actor, workspace_id, "assistants.use")
     item = find_request(db, workspace_id, request_id)
-    if not visible(db, actor, workspace_id, item):
+    if item.purpose == "agent_step" or not visible(db, actor, workspace_id, item):
         raise Problem(403, "FORBIDDEN", "无权查看其他成员的智能请求")
     permission(db, actor, workspace_id, item.purpose)
     return response(request, request_view(db, item))
@@ -129,14 +130,19 @@ def get_request(workspace_id: str, request_id: str, request: Request, actor: Act
 @router.post(base + "/assistant-requests/{request_id}/confirm", response_model=Envelope[dict])
 def confirm_request(workspace_id: str, request_id: str, payload: AssistantConfirm, request: Request, actor: Actor, db: Db):
     workspace_access(db, actor, workspace_id, "assistants.use")
-    return response(request, confirm(db, actor, find_request(db, workspace_id, request_id), payload.input_digest,
-                                     settings=request.app.state.settings))
+    item = find_request(db, workspace_id, request_id)
+    if item.purpose == "agent_step":
+        raise Problem(404, "NOT_FOUND", "请在本人智能执行中查看预览")
+    return response(request, confirm(db, actor, item, payload.input_digest, settings=request.app.state.settings))
 
 
 @router.post(base + "/assistant-requests/{request_id}/cancel", response_model=Envelope[dict])
 def cancel_request(workspace_id: str, request_id: str, request: Request, actor: Actor, db: Db):
     workspace_access(db, actor, workspace_id, "assistants.use")
-    return response(request, cancel(db, actor, find_request(db, workspace_id, request_id)))
+    item = find_request(db, workspace_id, request_id)
+    if item.purpose == "agent_step":
+        raise Problem(404, "NOT_FOUND", "请在本人智能执行中取消")
+    return response(request, cancel(db, actor, item))
 
 
 @router.post(base + "/assistant-requests/{request_id}/apply", response_model=Envelope[dict])
@@ -173,3 +179,38 @@ def cancel_workflow(workspace_id: str, flow_id: str, payload: WorkflowChange, re
 @router.post(base + "/agent-workflows/{flow_id}/retry", response_model=Envelope[dict])
 def retry_workflow(workspace_id: str, flow_id: str, payload: WorkflowChange, request: Request, actor: Actor, db: Db):
     return response(request, agent_workflows.retry(db, actor, workspace_id, flow_id, payload.revision))
+
+
+@router.get(base + "/adaptive-agents", response_model=Envelope[list[dict]])
+def adaptive_list(workspace_id: str, request: Request, actor: Actor, db: Db):
+    return response(request, adaptive_agent.list_runs(db, actor, workspace_id))
+
+
+@router.post(base + "/adaptive-agents", status_code=201, response_model=Envelope[dict])
+def adaptive_start(workspace_id: str, payload: RunInput, request: Request, actor: Actor, db: Db):
+    return response(request, adaptive_agent.start(db, actor, workspace_id, payload))
+
+
+@router.get(base + "/adaptive-agents/{run_id}", response_model=Envelope[dict])
+def adaptive_read(workspace_id: str, run_id: str, request: Request, actor: Actor, db: Db):
+    return response(request, adaptive_agent.get_run(db, actor, workspace_id, run_id))
+
+
+@router.post(base + "/adaptive-agents/{run_id}/model-confirm", response_model=Envelope[dict])
+def adaptive_confirm(workspace_id: str, run_id: str, payload: RunModelConfirm, request: Request, actor: Actor, db: Db):
+    return response(request, adaptive_agent.approve_model(db, actor, workspace_id, run_id, payload, request.app.state.settings))
+
+
+@router.post(base + "/adaptive-agents/{run_id}/decision", response_model=Envelope[dict])
+def adaptive_decide(workspace_id: str, run_id: str, payload: RunDecision, request: Request, actor: Actor, db: Db):
+    return response(request, adaptive_agent.decide(db, actor, workspace_id, run_id, payload))
+
+
+@router.post(base + "/adaptive-agents/{run_id}/resume", response_model=Envelope[dict])
+def adaptive_resume(workspace_id: str, run_id: str, payload: RunAnswer, request: Request, actor: Actor, db: Db):
+    return response(request, adaptive_agent.resume(db, actor, workspace_id, run_id, payload))
+
+
+@router.post(base + "/adaptive-agents/{run_id}/cancel", response_model=Envelope[dict])
+def adaptive_cancel(workspace_id: str, run_id: str, payload: RunChange, request: Request, actor: Actor, db: Db):
+    return response(request, adaptive_agent.cancel(db, actor, workspace_id, run_id, payload))

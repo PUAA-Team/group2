@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { api, ctx, navigate } from "@/stores/app";
 import { errorMessage } from "@/api/client";
 
-const props = defineProps<{ goal?: string }>();
+const props = defineProps<{ goal?: string; initialFlow?: string }>();
 const workspace = ctx.workspace!.id;
 const base = "/workspaces/" + encodeURIComponent(workspace);
 const path = base + "/agent-workflows";
@@ -161,7 +161,15 @@ async function duplicate() {
   clean.value = old.clean && canPrepare.value; service.value = old.service && canService.value;
 }
 function newPlan() { creating.value = true; selected.value = null; showCancel.value = false; error.value = ""; requestKey = newKey(); }
-onMounted(() => { void options(); void refresh(); refreshTimer = setInterval(refresh, 1800); });
+onMounted(() => {
+  void options();
+  if (props.initialFlow) {
+    void selectFlow(props.initialFlow);
+    void list().catch(err => { if (scoped()) error.value = errorMessage(err); });
+  }
+  else void refresh();
+  refreshTimer = setInterval(refresh, 1800);
+});
 onUnmounted(() => { stopped = true; clearInterval(refreshTimer); });
 </script>
 

@@ -47,7 +47,7 @@ def redact(value, counts):
 
 def permission(db, actor, workspace_id, purpose, *, write=False):
     workspace_access(db, actor, workspace_id, "assistants.use")
-    if purpose == "agent":
+    if purpose in {"agent", "agent_step"}:
         if write:
             raise Problem(422, "INVALID_SOURCE", "对话不能直接采纳或提交任务")
         return

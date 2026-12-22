@@ -121,6 +121,11 @@ def run_query(db, settings, actor, workspace_id, payload, space, operation):
 WORKFLOW_OPS = {
     "workflow_inspect": ("检查实验数据与模型版本", ("datasets.read", "models.read", "training.read")),
     "workflow_prepare": ("生成本地清洗或划分候选", ("datasets.read", "datasets.write")),
+    "planner_data": ("智能体查询可用数据版本", ("datasets.read",)),
+    "planner_models": ("智能体查询可用模型版本", ("models.read",)),
+    "planner_resources": ("智能体查询授权训练资源", ("resources.read",)),
+    "planner_jobs": ("智能体查询本人训练状态", ("training.read",)),
+    "planner_observe": ("智能体读取本人实验回执", ("training.read", "datasets.read", "models.read")),
 }
 
 
