@@ -86,7 +86,7 @@ def _assets(db, actor, workspace_id, tool, limit):
     return items, db.scalar(select(func.count()).select_from(query.subquery()))
 
 
-def query_tool(db, settings, actor, workspace_id, payload):
+def query_tool(db, settings, actor, workspace_id, payload, *, persist=True):
     workspace_access(db, actor, workspace_id, "assistants.use")
     if payload.tool == "resources":
         rows, total = _resources(db, settings, actor, workspace_id, payload.limit)
@@ -96,5 +96,6 @@ def query_tool(db, settings, actor, workspace_id, payload):
         rows, total = _jobs(db, settings, actor, workspace_id, payload)
     observed = utcnow().isoformat()
     audit(db, actor, "agent." + payload.tool, f"{len(rows)}/{total}", workspace_id)
-    commit(db)
+    if persist:
+        commit(db)
     return {"tool": payload.tool, "rows": rows, "total": total, "observed_at": observed}

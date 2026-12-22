@@ -88,7 +88,7 @@ def revoke_grant(db, actor, space, grant_id):
     return {"id": grant_id, "state": "revoked"}
 
 
-def query(db, settings, actor, workspace, payload):
+def query(db, settings, actor, workspace, payload, *, persist=True):
     target = payload.job_id or ""
     space, operation = check_access(db, actor, workspace, payload.tool, target)
     row = _scope(db, workspace, actor, payload.tool, target)
@@ -99,7 +99,7 @@ def query(db, settings, actor, workspace, payload):
                 row.mode == "always" and payload.limit <= row.limit):
             if row.mode == "once":
                 row.state = "used"
-            return run_query(db, settings, actor, workspace, payload, space, operation)
+            return run_query(db, settings, actor, workspace, payload, space, operation, persist=persist)
     return {"consent_required": True, "operation": entry(payload.tool),
             "query": payload.model_dump(exclude_none=True)}
 

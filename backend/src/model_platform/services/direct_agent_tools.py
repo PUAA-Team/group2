@@ -45,36 +45,38 @@ def enabled(run):
 
 def writes_enabled(run):
     # Legacy Operations runners must see the old allow_experiment bit as false.
-    return bool(run.memory.get("allow_direct_experiment" if enabled(run) else "allow_experiment"))
+    return bool(run.memory.get("allow_direct_experiment" if enabled(run) else "allow_experiment")
+                and not run.memory.get("read_only"))
 
 
-def check(db, actor, run, name):
+def check(db, actor, run, name, *, historical=False):
     if not actor or not actor.active:
         raise Problem(403, "FORBIDDEN", "智能体所属账号已停用")
     workspace_access(db, actor, run.workspace_id, "assistants.use")
     for action in ACTIONS.get(name, ()):
         workspace_access(db, actor, run.workspace_id, action)
-    if name in WRITE and not writes_enabled(run):
+    if name in WRITE and not historical and not writes_enabled(run):
         raise Problem(403, "AGENT_RUN_READ_ONLY", "本轮未授权智能体提出实验操作")
 
 
 def choices(db, actor, run):
     observation = run.memory.get("observations", {})
     catalog = run.memory.get("catalog", {})
-    preparation = catalog.get("P1")
-    train = catalog.get("J1")
-    evaluation = catalog.get("J2")
-    jobs = observation.get("observe_job", {})
-    most_recent_submit = observation.get("submit_job", {}).get("job")
+    preparations = {key: item for key, item in catalog.items() if key.startswith("P")}
+    jobs = {key: item for key, item in catalog.items() if key.startswith("J")}
+    observed_jobs = observation.get("observe_job", {})
+    recent_submit = observation.get("submit_job", {}).get("job")
     offers = {
-        "split_data": not preparation and any(item.get("partition") == "unassigned" for key, item in catalog.items() if key.startswith("D")),
-        "observe_data": bool(preparation),
-        "publish_data": observation.get("observe_data", {}).get("status") == "review" and "publish_data" not in observation,
-        "create_train": not train and any(key.startswith("M") for key in catalog) and any(key.startswith("D") for key in catalog),
-        "submit_job": any(item and key != most_recent_submit and jobs.get(key, {}).get("status", "draft") == "draft" for key, item in (("J1", train), ("J2", evaluation))),
-        "observe_job": bool(train or evaluation),
-        "create_eval": not evaluation and jobs.get("J1", {}).get("artifact_ready", False)
-            and any(key.startswith("D") for key in catalog),
+        "split_data": any(item.get("partition") == "unassigned" for key, item in catalog.items() if key.startswith("D")),
+        "observe_data": bool(preparations),
+        "publish_data": any((op := db.get(DataOperation, item["id"])) is not None and op.status == "review"
+                            for item in preparations.values()),
+        "create_train": any(key.startswith("M") for key in catalog) and any(key.startswith("D") for key in catalog),
+        "submit_job": any(not item.get("submitted") and key != recent_submit and
+                          observed_jobs.get(key, {}).get("status", "draft") == "draft" for key, item in jobs.items()),
+        "observe_job": bool(jobs),
+        "create_eval": any(item["kind"] == "train" and observed_jobs.get(key, {}).get("artifact_ready", False)
+                           for key, item in jobs.items()) and any(key.startswith("D") for key in catalog),
     }
     for name, offered in offers.items():
         if offered:
@@ -102,6 +104,12 @@ def _ref(run, ref):
 
 def _set_ref(run, ref, value):
     run.memory = {**run.memory, "catalog": {**run.memory["catalog"], ref: value}}
+
+
+def _next_ref(run, prefix):
+    indexes = [int(key[1:]) for key in run.memory["catalog"] if key.startswith(prefix)]
+    return prefix + str(1 + max(indexes, default=0))
+
 
 
 def _data(db, run, ref, *, role=None):
@@ -180,18 +188,23 @@ def _approve(db, run, choice, summary):
 
 
 def _prepare_data(db, actor, run, choice):
-    if "P1" in run.memory["catalog"]:
-        raise Problem(409, "AGENT_ACTION_LIMIT", "当前执行已有数据划分操作")
     asset, version = _data(db, run, choice.dataset, role="split")
-    name = "智能体 " + run.id[-6:] + " · 数据划分"
+    for key, entry in run.memory["catalog"].items():
+        if key.startswith("P") and entry["source_ref"] == choice.dataset and entry.get("seed", 42) == choice.seed:
+            operation = _owned(db, run, key, DataOperation)
+            _finish(db, actor, run, choice.tool, {"preparation": key, "status": operation.status, "reused": True})
+            commit(db)
+            return
+    ref = _next_ref(run, "P")
+    name = "智能体 " + run.id[-6:] + " · 数据划分 " + ref
     options = {"seed": choice.seed, "train_ratio": 0.7, "validation_ratio": 0.1}
     if not _approve(db, run, choice, {"数据": _data_info(asset, version), "参数": options,
             "效果": "仅生成本空间的训练/验证/测试候选，不发布"}):
         return
 
     def checkpoint(operation):
-        _set_ref(run, "P1", {"id": operation.id, "task_type": asset.task_type, "source_ref": choice.dataset})
-        _finish(db, actor, run, choice.tool, {"preparation": "P1", "status": "queued"})
+        _set_ref(run, ref, {"id": operation.id, "task_type": asset.task_type, "source_ref": choice.dataset, "seed": choice.seed})
+        _finish(db, actor, run, choice.tool, {"preparation": ref, "status": "queued"})
 
     create_operation(db, actor, run.workspace_id,
         OperationInput(name=name, version_id=version.id, kind="split", options=options), finalize=checkpoint)
@@ -223,9 +236,7 @@ def _publish_data(db, settings, actor, run, choice, alias):
 
 def _draft(db, actor, run, choice):
     train = choice.tool == "create_train"
-    ref, kind = ("J1", "train") if train else ("J2", "evaluate")
-    if ref in run.memory["catalog"]:
-        raise Problem(409, "AGENT_ACTION_LIMIT", "当前执行已有同类型的任务草稿")
+    ref, kind = _next_ref(run, "J"), "train" if train else "evaluate"
     dataset, data = _data(db, run, choice.dataset, role="train" if train else "test")
     training = None
     if train:
@@ -252,7 +263,16 @@ def _draft(db, actor, run, choice):
         raise Problem(422, "AGENT_MODEL_DATA_MISMATCH", "模型与数据的任务类型不一致")
     if asset.trainer_id == "qwen-lora-v1" and device != "cuda":
         raise Problem(422, "GPU_REQUIRED", "Qwen LoRA 任务需要 CUDA")
-    payload = JobInput(name="智能体 " + run.id[-6:] + (" · 训练" if train else " · 评估"), kind=kind,
+    fingerprint = {"dataset": choice.dataset, "kind": kind, "model": _model_info(asset, model),
+                   "training": choice.training if training else None, "config": config.model_dump(mode="json"), "device": device}
+    for key, entry in run.memory["catalog"].items():
+        if key.startswith("J") and all(entry.get(field) == value for field, value in fingerprint.items()):
+            job = _owned(db, run, key, Job)
+            _finish(db, actor, run, choice.tool, {"job": key, "kind": kind, "status": job.status, "reused": True},
+                    links=_job_link(job))
+            commit(db)
+            return
+    payload = JobInput(name="智能体 " + run.id[-6:] + (" · 训练 " if train else " · 评估 ") + ref, kind=kind,
         model_version_id=model.id, dataset_version_id=data.id, device_kind=device, config=config)
     summary = {"类型": kind, "名称": payload.name, "模型": _model_info(asset, model),
                "数据": _data_info(dataset, data), "设备": device, "参数": config.model_dump(mode="json"),
@@ -263,9 +283,7 @@ def _draft(db, actor, run, choice):
         return
 
     def checkpoint(job):
-        _set_ref(run, ref, {"id": job.id, "dataset": choice.dataset, "name": job.name, "kind": kind,
-            "model": _model_info(asset, model), "training": choice.training if training else None,
-            "config": config.model_dump(mode="json"), "device": device})
+        _set_ref(run, ref, {"id": job.id, "name": job.name, **fingerprint})
         _finish(db, actor, run, choice.tool, {"job": ref, "kind": kind, "status": "draft"}, links=_job_link(job))
 
     create_job(db, actor, run.workspace_id, payload, finalize=checkpoint)
@@ -294,6 +312,7 @@ def _submit(db, settings, actor, run, choice):
         return
 
     def checkpoint(queued):
+        _set_ref(run, choice.job, {**binding, "submitted": True})
         _finish(db, actor, run, choice.tool,
             {"job": choice.job, "kind": queued.kind, "status": queued.status}, links=_job_link(queued))
 

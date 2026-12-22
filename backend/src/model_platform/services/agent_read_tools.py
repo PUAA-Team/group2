@@ -1,0 +1,154 @@
+"""Authoritative projections: privacy-bounded tool observations and actor-only cards."""
+import math
+
+from sqlalchemy import case, func, or_, select
+
+from ..errors import Problem
+from ..job_models import Job
+from ..models import Dataset, DatasetVersion, ModelVersion
+from . import result_views
+from .common import search_query
+
+TOOLS = {
+    "lookup_jobs": {"query": "任务名或 ID；避免只给任务类型", "kind": "可选 train|evaluate|service"},
+    "read_job_result": {"job": "查找任务返回的 R 代号；区分训练验证和独立测试"},
+    "compare_job_results": {"jobs": "2～6 个经过核对的 R 代号；同口径评估对比或训练与独立测试说明"},
+}
+PAGE = 5
+
+
+def dataset_page(db, run, choice, alias):
+    query = (select(DatasetVersion, Dataset).join(Dataset, DatasetVersion.dataset_id == Dataset.id)
+             .where(Dataset.workspace_id == run.workspace_id, Dataset.archived.is_(False),
+                    DatasetVersion.status == "available"))
+    if choice.task_type:
+        query = query.where(Dataset.task_type == choice.task_type)
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    rows = db.execute(query.order_by(DatasetVersion.created_at.desc(), DatasetVersion.id)
+                      .offset((choice.page - 1) * PAGE).limit(PAGE))
+    items, local = [], []
+    for version, dataset in rows:
+        part = (version.provenance or {}).get("partition")
+        part = part if part in {"train", "validation", "test"} else "unassigned"
+        key = alias(run, "D", {"id": version.id, "task_type": dataset.task_type, "sha256": version.sha256, "partition": part})
+        row = {"ref": key, "partition": part, "samples": version.sample_count, "task_type": dataset.task_type}
+        items.append(row)
+        local.append({**row, "title": dataset.name, "version": version.number, "path": "/datasets/" + dataset.id})
+    result = {"task_type": choice.task_type, "page": choice.page, "total": total,
+              "items": items, "truncated": total > choice.page * PAGE,
+              "next_page": choice.page + 1 if total > choice.page * PAGE and choice.page < 1000 else None}
+    return result, {"kind": "datasets", "rows": local, "page": choice.page, "total": total}
+
+
+def lookup_jobs(db, run, choice, alias):
+    term = " ".join(choice.query.split())
+    query = select(Job).where(Job.workspace_id == run.workspace_id, Job.created_by == run.actor_id)
+    if not term:
+        return {"match": "none", "items": []}, {"kind": "jobs", "rows": [], "match": "none"}
+    if choice.kind:
+        query = query.where(Job.kind == choice.kind)
+    exact_name = func.lower(Job.name) == term.lower()
+    exact_id = Job.id == term
+    exact = db.scalars(query.where(or_(exact_id, exact_name))
+                       .order_by(case((exact_id, 0), else_=1), Job.created_at.desc(), Job.id).limit(PAGE + 1)).all()
+    if exact and exact[0].id == term:
+        return _job_matches(run, exact[:1], alias, "exact")
+    if exact:
+        return _job_matches(run, exact, alias, "exact" if len(exact) == 1 else "ambiguous")
+    candidates = db.scalars(search_query(query, term, Job.name).order_by(Job.created_at.desc(), Job.id).limit(PAGE + 1)).all()
+    return _job_matches(run, candidates, alias, "candidate" if len(candidates) == 1 else "ambiguous" if candidates else "none")
+
+
+def _job_matches(run, jobs, alias, match):
+    remote, local = [], []
+    for job in jobs[:PAGE]:
+        ref = alias(run, "R", {"id": job.id, "kind": job.kind})
+        row = {"ref": ref, "kind": job.kind, "status": job.status}
+        remote.append(row)
+        local.append({**row, "title": job.name, "path": "/runs/" + job.id})
+    return {"match": match, "items": remote, "truncated": len(jobs) > PAGE}, {"kind": "jobs", "rows": local, "match": match}
+
+
+def _resolve(db, run, ref):
+    item = run.memory["catalog"].get(ref)
+    return db.scalar(select(Job).where(Job.id == item["id"], Job.kind == item["kind"],
+                     Job.workspace_id == run.workspace_id, Job.created_by == run.actor_id)) if item and ref.startswith("R") else None
+
+
+def _numbers(data, keys):
+    return {key: value for key in keys if type(value := data.get(key)) in (float, int)
+            and abs(value) < 10**12 and math.isfinite(value)}
+
+
+def _result(db, ref, job):
+    result = job.result or {}
+    task = (job.snapshot or {}).get("task_type")
+    row = {"ref": ref, "kind": job.kind, "status": job.status, "task_type": task, "metrics": {}, "basis": "not_ready"}
+    if job.status == "succeeded" and job.kind == "train":
+        row["artifact_ready"] = bool(job.output_model_version_id and job.artifact_key)
+        row["basis"] = "training"
+        validation = result.get("validation_samples")
+        # Classification workers place final validation scores at the top level; training metrics are separate.
+        if task in {"text_classification", "image_classification"} and type(validation) is int and validation > 0:
+            row["basis"] = "validation"
+            row["metrics"] = _numbers(result, ("accuracy", "precision", "recall", "f1", "loss", "validation_samples"))
+        elif task == "llm_sft":
+            row["metrics"] = _numbers(result, ("eval_loss", "validation_loss", "perplexity"))
+            if row["metrics"]:
+                row["basis"] = "validation"
+    elif job.status == "succeeded" and job.kind == "evaluate":
+        version = db.get(DatasetVersion, job.dataset_version_id)
+        row["basis"] = "test" if version and (version.provenance or {}).get("partition") == "test" else "evaluation"
+        row["metrics"] = _numbers(result, result_views.METRICS)
+    return row
+
+
+def job_result(db, run, choice):
+    job = _resolve(db, run, choice.job)
+    if not job:
+        return {"status": "unknown_reference"}, {"kind": "results", "rows": [], "code": "unknown_reference"}
+    row = _result(db, choice.job, job)
+    return row, {"kind": "results", "rows": [{**row, "title": job.name, "path": "/runs/" + job.id}]}
+
+
+def compare_jobs(db, actor, run, choice):
+    # Even during comparison, resolution requires a current row in the owned workspace.
+    pairs = [(ref, _resolve(db, run, ref)) for ref in choice.jobs]
+    if len(set(choice.jobs)) != len(choice.jobs) or any(not job for _, job in pairs):
+        return {"status": "unknown_reference"}, {"kind": "comparison", "rows": [], "code": "unknown_reference"}
+    jobs = [job for _, job in pairs]
+    rows = [_result(db, ref, job) for ref, job in pairs]
+    if all(job.kind == "evaluate" for job in jobs):
+        try:
+            compared = result_views.compare_evaluations(db, actor, run.workspace_id, [job.id for job in jobs])
+        except Problem as error:
+            if error.status not in (409, 422):
+                raise
+            return {"status": error.code}, {"kind": "comparison", "rows": [], "code": error.code}
+        rows = [{**row, "metrics": _numbers(item["metrics"], result_views.METRICS)}
+                for row, item in zip(rows, compared["items"], strict=True)]
+        baseline = rows[0]["metrics"]
+        rows = [rows[0], *[{**row, "deltas": {key: value - baseline[key] for key, value in row["metrics"].items()
+                                              if key in baseline}} for row in rows[1:]]]
+        status = "compatible"
+    elif len(jobs) == 2 and {job.kind for job in jobs} == {"train", "evaluate"}:
+        if any(job.status != "succeeded" for job in jobs):
+            return {"status": "not_ready"}, {"kind": "comparison", "rows": [], "code": "not_ready"}
+        train = next(job for job in jobs if job.kind == "train")
+        evaluated = next(job for job in jobs if job.kind == "evaluate")
+        model = db.get(ModelVersion, evaluated.model_version_id)
+        linked = bool(model and train.artifact_key and model.id == train.output_model_version_id
+                      and model.source_ref == "artifact://" + train.id)
+        source = db.get(DatasetVersion, train.dataset_version_id)
+        tested = db.get(DatasetVersion, evaluated.dataset_version_id)
+        independent = bool(source and tested and source.id != tested.id and source.sha256 != tested.sha256
+                           and (tested.provenance or {}).get("partition") == "test")
+        if not independent:
+            rows = [{**row, "basis": "evaluation"} if row["kind"] == "evaluate" else row for row in rows]
+            status = "independence_unverified"
+        else:
+            status = "different_protocols_linked" if linked else "different_protocols"
+    else:
+        return {"status": "incompatible_kind"}, {"kind": "comparison", "rows": [], "code": "incompatible_kind"}
+    values = [{**row, "title": job.name, "path": "/runs/" + job.id} for row, job in zip(rows, jobs, strict=True)]
+    return {"status": status, "items": rows}, {"kind": "comparison", "rows": values, "code": status}
