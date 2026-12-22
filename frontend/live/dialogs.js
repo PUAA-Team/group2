@@ -12,7 +12,8 @@ import { queryDialog } from './query-controls.js?v=stage22a-sample-scroll-2';
 
 function policyFields(item = {}, personal = false) {
   const checks = (name, label) => `<fieldset class="live-check-field"><legend>${label}</legend><div class="live-checks">${ACTIONS.map(([key, text]) => `<label><input type="checkbox" name="${name}" value="${key}" ${(item[name] || []).includes(key) ? "checked" : ""}/>${e(text)}</label>`).join("")}</div></fieldset>`;
-  return checks("allow_actions", personal ? "个人允许" : "基础授权") + checks("deny_actions", "显式禁用") +
+  return '<p class="notice">训练类型需先有「管理训练」权限。每级未勾选任何允许的训练类型表示不额外限制；个人和用户组白名单取交集，显式禁用优先。</p>' +
+    checks("allow_actions", personal ? "个人允许" : "基础授权") + checks("deny_actions", "显式禁用") +
     `<div class="live-field-grid">${QUOTAS.map(([key, label]) => input(label, key, item.quota?.[key] ?? "", `type="number" min="0" step="1" ${personal ? 'placeholder="继承"' : 'placeholder="0"'}`)).join("")}</div>`;
 }
 

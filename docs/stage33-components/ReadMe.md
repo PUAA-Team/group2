@@ -1,6 +1,6 @@
 # 构件设计与实践证据索引
 
-快照基线：主分支 `2b69dbf`。其中涉及课程新功能的 [#26](https://github.com/PUAA-Team/group2/pull/26) 与 [#27](https://github.com/PUAA-Team/group2/pull/27) 单独标为候选；不是线上验收。
+历史快照基线：主分支 `2b69dbf`。编写时 [#26](https://github.com/PUAA-Team/group2/pull/26) 与 [#27](https://github.com/PUAA-Team/group2/pull/27) 的实现按候选单列，实际合入状态以 GitHub 的 PR 记录为准。本文快照不代表最新版接口或线上验收；#30 评估导出和后续工作流、智能执行应从最终验收版本重新导出。
 
 - [REST 接口设计说明书](./接口设计说明书.md)、[从代码导出的完整 OpenAPI](./openapi-main.json)：160 个路径、193 个 REST 操作，包含核心接口、状态码和幂等/重试。
 - [WebSocket 监控协议](./WebSocket监控协议.md)：单独记录候选推送、认证、游标和回退。

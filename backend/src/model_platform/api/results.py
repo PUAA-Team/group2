@@ -1,8 +1,10 @@
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Query, Request, Response
+from fastapi.responses import JSONResponse
 
 from ..errors import response
+from ..services.reports import comparison_csv, comparison_report, with_comparison_baseline
 from ..services.result_views import compare_evaluations, call_history, call_statistics
 from ..services.service_calls import rotate_key
 from ..services.evaluation_errors import error_samples
@@ -13,8 +15,26 @@ router = APIRouter(prefix="/api/v1/workspaces/{workspace_id}", tags=["评估与�
 
 @router.get("/evaluation-comparison")
 def comparison(workspace_id: str, request: Request, actor: Actor, db: Db,
-               ids: Annotated[list[str], Query(min_length=2, max_length=6)]):
-    return response(request, compare_evaluations(db, actor, workspace_id, ids))
+               ids: Annotated[list[str], Query(min_length=2, max_length=6)],
+               baseline: Annotated[str | None, Query(min_length=1, max_length=100)] = None):
+    checked = compare_evaluations(db, actor, workspace_id, ids)
+    return response(request, with_comparison_baseline(checked, baseline or ids[0]))
+
+
+@router.get("/evaluation-comparison/export", response_class=Response, responses={
+    200: {"content": {"application/json": {"schema": {"type": "object"}}, "text/csv": {"schema": {"type": "string"}}}}
+})
+def export_comparison(workspace_id: str, actor: Actor, db: Db,
+                      ids: Annotated[list[str], Query(min_length=2, max_length=6)],
+                      baseline: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
+                      format: Literal["json", "csv"] = "json"):
+    checked = compare_evaluations(db, actor, workspace_id, ids)
+    report = comparison_report(with_comparison_baseline(checked, baseline or ids[0]))
+    headers = {"Content-Disposition": f'attachment; filename="evaluation-comparison.{format}"',
+               "Cache-Control": "private, no-store"}
+    if format == "json":
+        return JSONResponse(report, headers=headers)
+    return Response(comparison_csv(report), media_type="text/csv", headers=headers)
 
 
 @router.get("/jobs/{job_id}/call-history")

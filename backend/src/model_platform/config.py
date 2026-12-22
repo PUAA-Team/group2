@@ -10,7 +10,7 @@ class Settings:
     database_url: str | None = field(default_factory=lambda: os.environ.get("MT_DATABASE_URL"))
     allowed_origins: tuple[str, ...] = field(default_factory=lambda: tuple(
         value.strip() for value in os.environ.get(
-            "MT_ALLOWED_ORIGINS", "http://127.0.0.1:8000,http://localhost:8000,http://127.0.0.1:8765,http://localhost:8765").split(",") if value.strip()))
+            "MT_ALLOWED_ORIGINS", "http://127.0.0.1:8000,http://localhost:8000,http://127.0.0.1:8765,http://localhost:8765,http://127.0.0.1:5173,http://localhost:5173").split(",") if value.strip()))
     secure_cookie: bool = field(default_factory=lambda: os.environ.get("MT_SECURE_COOKIE") == "1")
     csrf_secret: str = field(default_factory=lambda: os.environ.get("MT_CSRF_SECRET") or "")
     allow_browser_setup: bool = field(default_factory=lambda: os.environ.get("MT_ALLOW_BROWSER_SETUP") == "1")

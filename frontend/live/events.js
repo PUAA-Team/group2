@@ -135,7 +135,7 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
     }
     if (event.target.matches("[data-query-filter]")) changedQuery({ [event.target.dataset.queryFilter]: event.target.value, page: 1 });
     if (event.target.matches("[data-job-model]")) workflowModelChanged(event.target.form, ctx);
-    if (event.target.matches("[data-wizard-mock]")) {
+    if (event.target.matches("[data-wizard-mock],[data-wizard-gpu]")) {
       captureDraft(ensureDraft(ctx), new FormData(event.target.form));
       render();
     }

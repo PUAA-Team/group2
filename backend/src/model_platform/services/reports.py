@@ -89,3 +89,43 @@ def evaluation_csv(report):
     for index, line in enumerate(report['confusion_matrix'] or []):
         rows += [['混淆矩阵', report['labels'][index] + ' / ' + report['labels'][column], '数量', value] for column, value in enumerate(line)]
     return csv_bytes(rows)
+
+
+def with_comparison_baseline(data, baseline):
+    reference = next((item for item in data["items"] if item["id"] == baseline), None)
+    if reference is None:
+        raise Problem(422, "INVALID_BASELINE", "基准必须是本次参与对比的评估")
+    items = []
+    for item in data["items"]:
+        deltas = {}
+        for key, value in item["metrics"].items():
+            if key in reference["metrics"] and key not in ("samples", "response_tokens"):
+                change = (value - reference["metrics"][key]) * (100 if key == "accuracy" else 1)
+                if math.isfinite(change):
+                    deltas[key] = round(change, 10)
+        items.append({**item, "deltas": deltas})
+    return {**data, "items": items, "baseline_id": baseline, "accuracy_delta_unit": "percentage_points"}
+
+
+def comparison_report(data):
+    fields = ("id", "name", "model_id", "model_name", "model_version", "model_version_id",
+              "version_created_at", "created_at", "metrics", "deltas")
+    rows = sorted(data["items"], key=lambda row: (row["version_created_at"], row["created_at"], row["id"]))
+    return {key: data[key] for key in ("task_type", "dataset", "baseline_id", "accuracy_delta_unit")} | {
+        "items": [{key: row[key] for key in fields} for row in rows]}
+
+
+def comparison_csv(report):
+    dataset, items = report["dataset"], report["items"]
+    metadata = ["评估 ID", "评估名称", "基准评估 ID", "任务类型", "模型", "模型版本", "模型版本 ID",
+                "版本登记时间", "评估创建时间", "数据集", "数据版本", "数据版本 ID", "数据 SHA256"]
+    metrics = [key for key in METRICS if any(key in item["metrics"] for item in items)]
+    deltas = [key for key in metrics if key not in ("samples", "response_tokens")]
+    headings = [key + (" 变化（百分点）" if key == "accuracy" else " 变化") for key in deltas]
+    rows = [[*metadata, *metrics, *headings]]
+    for item in items:
+        rows.append([item["id"], item["name"], report["baseline_id"], report["task_type"], item["model_name"],
+                     item["model_version"], item["model_version_id"], item["version_created_at"], item["created_at"],
+                     dataset["name"], dataset["number"], dataset["version_id"], dataset["sha256"],
+                     *(item["metrics"].get(key) for key in metrics), *(item["deltas"].get(key) for key in deltas)])
+    return csv_bytes(rows)

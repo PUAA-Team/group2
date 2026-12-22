@@ -20,14 +20,19 @@ Search = Annotated[str, Query(max_length=100)]
 session_cookie = APIKeyCookie(name="mt_session", auto_error=False)
 
 
-def current_user(request: Request, db: Db,
-                 raw_cookie: Annotated[str | None, Security(session_cookie)],
-                 csrf_header: Annotated[str | None, Header(alias="X-CSRF-Token")] = None):
-    raw = raw_cookie or ""
+def session_user(db, raw):
     token = db.scalar(select(SessionToken).where(SessionToken.token_digest == digest(raw))) if raw else None
     user = db.get(User, token.user_id) if token else None
     if token is None or aware(token.expires_at) <= utcnow() or user is None or not user.active:
         raise Problem(401, "UNAUTHENTICATED", "请重新登录")
+    return token, user
+
+
+def current_user(request: Request, db: Db,
+                 raw_cookie: Annotated[str | None, Security(session_cookie)],
+                 csrf_header: Annotated[str | None, Header(alias="X-CSRF-Token")] = None):
+    raw = raw_cookie or ""
+    token, user = session_user(db, raw)
     request.state.actor_id = user.id
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
         secret = request.app.state.settings.resolved_csrf_secret
