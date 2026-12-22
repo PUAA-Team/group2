@@ -318,3 +318,80 @@ def test_workflow_schema_round_trip_rejects_active_checkpoints(app, admin, works
     with app.state.engine.begin() as conn:
         command.upgrade(alembic_config(conn), "head")
         assert "agent_workflows" in inspect(conn).get_table_names()
+
+
+def test_completed_workflow_evaluations_compare_across_training_only_changes(app, admin, workspace):
+    from test_jobs import submit
+
+    base, path, plan = setup(app, admin, workspace)
+    results = [
+        data(admin.post(base + "/dataset-imports", data={"name": name, "task_type": "text_classification"},
+             files={"file": ("eval.csv", FILE.replace(b"fixture ", marker), "text/csv")}), 201)["version"]["id"]
+        for name, marker in (("固定测试集", b"fixed eval "), ("另一测试集", b"other eval "))
+    ]
+    data(admin.post(base + "/agent-authorizations", json={"tool": "workflow_inspect", "mode": "always"}))
+
+    with node_client(app, admin, workspace) as worker:
+        def worker_finish(kind, result):
+            assignment = data(worker.post("/api/worker/v1/claim", json={}))
+            assert assignment["kind"] == kind
+            route = "/api/worker/v1/executions/" + assignment["execution_id"]
+            if kind == "train":
+                data(worker.post(route + "/events", json={"seq": 1, "type": "started", "payload": {}}))
+                data(worker.post(route + "/artifact", files={"file": ("artifact.zip", fake_artifact())}))
+            data(worker.post(route + "/finish", json={"status": "succeeded", "result": result}))
+            return assignment["job_id"]
+
+        def experiment(config, accuracy):
+            flow = create_path(admin, path, {**plan, "key": uuid4().hex, "evaluation_version_id": results[0],
+                                             "config": config})
+            training = wait_approval(app, admin, flow, "train_submit")
+            assert training["approval"]["summary"]["训练参数"]["epochs"] == config["epochs"]
+            decide(admin, flow, training)
+            assert tick(app, flow, admin)["step"] == "train_wait"
+            worker_finish("train", {"accuracy": 0.8})
+            evaluation = wait_approval(app, admin, flow, "evaluate_submit")
+            assert not evaluation["approval"]["can_always"]
+            preview_config = evaluation["approval"]["summary"]["评估参数"]
+            decide(admin, flow, evaluation)
+            assert tick(app, flow, admin)["step"] == "evaluate_wait"
+            result = worker_finish("evaluate", {"accuracy": accuracy})
+            assert result == evaluation["context"]["evaluate_job_id"]
+            tick(app, flow, admin)
+            assert tick(app, flow, admin)["status"] == "succeeded"
+            job = data(admin.get(base + "/jobs/" + result))
+            assert job["snapshot"]["config"] == preview_config
+            return job
+
+        first = experiment({"epochs": 1, "batch_size": 4, "learning_rate": 0.02, "lora_rank": 4}, 0.75)
+        second = experiment({"epochs": 3, "batch_size": 16, "learning_rate": 0.03, "lora_rank": 8}, 0.85)
+
+        def compare(other):
+            return admin.get(base + "/evaluation-comparison", params=[("ids", first["id"]), ("ids", other)])
+
+        comparison = data(compare(second["id"]))
+        assert [row["metrics"]["accuracy"] for row in comparison["items"]] == [0.75, 0.85]
+        assert comparison["dataset"]["version_id"] == results[0]
+        assert first["config"] == second["config"]
+
+        for dataset, config in ((results[1], first["config"]), (results[0], {**first["config"], "seed": 99})):
+            different = submit(admin, base, {"kind": "evaluate", "name": "对比隔离用例",
+                "model_version_id": first["model_version_id"], "dataset_version_id": dataset, "config": config})
+            assert worker_finish("evaluate", {"accuracy": 0.5}) == different["id"]
+            rejected = compare(different["id"])
+            assert rejected.status_code == 409 and rejected.json()["error"]["code"] == "INCOMPARABLE_EVALUATIONS"
+
+
+def test_eval_config_preserves_worker_seed_and_qwen_context_limit():
+    from model_platform.job_schemas import TrainConfig
+    from model_platform.services.agent_workflows import _job_config
+    from model_platform.workflow_schemas import WorkflowInput
+
+    config = TrainConfig(epochs=19, batch_size=32, learning_rate=0.03, validation_ratio=0.3,
+                         seed=2026, max_length=256, lora_rank=16)
+    plan = WorkflowInput(key="workflow-test-key", name="参数隔离", model_version_id="base",
+                         dataset_version_id="train", config=config)
+    assert _job_config(plan, "llm_sft", "train") == config
+    assert _job_config(plan, "llm_sft", "service") == config
+    assert _job_config(plan, "llm_sft", "evaluate") == TrainConfig(seed=2026, max_length=256)
+    assert _job_config(plan, "text_classification", "evaluate") == TrainConfig(seed=2026)

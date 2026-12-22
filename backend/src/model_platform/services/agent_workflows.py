@@ -12,7 +12,7 @@ from ..data_schemas import OperationInput
 from ..database import aware, new_id, utcnow
 from ..errors import Problem
 from ..job_models import Job
-from ..job_schemas import JobInput
+from ..job_schemas import JobInput, TrainConfig
 from ..models import ModelAsset, ModelVersion, User
 from ..permissions import require_training_type, workspace_access
 from ..workflow_schemas import WorkflowInput
@@ -448,6 +448,18 @@ def _job_for(db, item, kind):
     return job
 
 
+def _job_config(plan, task_type, kind):
+    if kind != "evaluate":
+        return plan.config
+    # The worker initializes evaluation with this seed. Qwen additionally uses
+    # max_length to truncate both the prompt and target before computing loss.
+    # Do not leak optimizer-only settings into the evaluation comparison key.
+    runtime = {"seed": plan.config.seed}
+    if task_type == "llm_sft":
+        runtime["max_length"] = plan.config.max_length
+    return TrainConfig(**runtime)
+
+
 def _draft_job(db, actor, item, plan, kind):
     _job_acl(db, actor, item, kind)
     memory = dict(item.context)
@@ -461,7 +473,8 @@ def _draft_job(db, actor, item, plan, kind):
     model_version_id = plan.model_version_id if kind == "train" else memory["model_output_id"]
     payload = JobInput(name=plan.name + " · " + labels[kind], kind=kind,
         model_version_id=model_version_id, dataset_version_id=dataset_id, device_kind=plan.device_kind,
-        node_id=plan.node_id, device_id=plan.device_id if kind == "train" else None, config=plan.config)
+        node_id=plan.node_id, device_id=plan.device_id if kind == "train" else None,
+        config=_job_config(plan, memory["task_type"], kind))
     create_job(db, actor, item.workspace_id, payload, finalize=lambda job: _checkpoint(
         item, kind + "_submit", context={**memory, kind + "_job_id": job.id}, target=job.id))
 
@@ -482,7 +495,8 @@ def _submit_job(db, settings, actor, item, plan, kind):
         raise Problem(404, "NOT_FOUND", "模型版本已不存在")
     summary = {"任务": job.name, "模型": model.name + " / " + version.version, "模型版本 ID": job.model_version_id,
                "数据版本": job.dataset_version_id, "设备": job.device_kind, "节点": job.node_id or "调度自动选择",
-               "指定显卡": job.device_id, "卡数": job.gpu_count, "训练参数": job.config}
+               "指定显卡": job.device_id, "卡数": job.gpu_count,
+               ("评估参数" if kind == "evaluate" else "训练参数"): job.config}
     if kind == "train" and version.source_ref == BUILTINS.get("qwen-lora-v1"):
         summary["外部模型来源"] = "Worker 如未缓存，将按平台固定版本准备 Qwen 基础模型"
     if not _approval(db, actor, item, summary, job.id, job.revision):
