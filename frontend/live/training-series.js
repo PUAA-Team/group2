@@ -55,6 +55,8 @@ export function metricRows({ item, events }) {
       if (result.validation_samples === 0 || row.validation_samples === 0) {
         delete row.val_loss;
         delete row.val_accuracy;
+        delete row.val_perplexity;
+        delete row.val_response_tokens;
       }
       if (item.task_type === "llm_sft" || item.snapshot?.task_type === "llm_sft") {
         delete row.val_accuracy;
