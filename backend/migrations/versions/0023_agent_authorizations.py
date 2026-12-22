@@ -26,11 +26,15 @@ def upgrade():
     )
 
 
-def downgrade():
+def assert_can_downgrade():
     conn = op.get_bind()
     if conn.execute(sa.text("SELECT 1 FROM agent_authorizations WHERE state IN ('active', 'pending') "
                             "AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP) LIMIT 1")).first():
         raise RuntimeError("请先撤销未结束的助手授权，避免旧版本忽略授权边界")
+
+
+def downgrade():
+    assert_can_downgrade()
     if context.get_revision_argument() not in (down_revision, "-1"):
         # SQLite 的 DDL 不能依赖事务回滚：先核对更早的权限边界，再删除此表。
         op.get_context().script.get_revision(down_revision).module.assert_can_downgrade()

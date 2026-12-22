@@ -1,7 +1,7 @@
 import { computed, onBeforeUnmount, reactive, ref } from "vue";
 import { api, ctx, navigate, openModal, triggerRender } from "@/stores/app";
 import { errorMessage } from "@/api/client";
-import { sendAgentQuestion, applyConfig, describeQuery, planQuestion, proposeConfig, toolNames, allowedExperimentSteps, downstreamDraft } from "@live/agent-tools.js";
+import { prepareAgentQuestion, confirmAgentQuestion, applyConfig, describeQuery, planQuestion, proposeConfig, toolNames, allowedExperimentSteps, downstreamDraft } from "@live/agent-tools.js";
 import { captureDraft } from "@live/training-wizard.js";
 
 type Query = { tool: string; limit: number; job_id?: string };
@@ -17,6 +17,9 @@ type Turn = {
   link?: string; caption?: string; steps?: ReturnType<typeof allowedExperimentSteps>;
   consent?: { query: Query; operation: Operation }; localRows?: { label: string; value: string }[];
   modelOffer?: ModelConnection;
+  modelPreview?: { id: string; digest: string; expires: string; question: string;
+    preview: { connection: ModelConnection; text: string; system: string;
+      max_tokens: number; redactions?: Record<string, number> } };
 };
 type Thread = { title: string; turns: Turn[]; input: string };
 type Personal = { id?: string; model?: string; endpoint?: string; revision: number };
@@ -190,7 +193,7 @@ export function useTrainingAgent() {
     }
     if (tool === "workflow") {
       turn.steps = allowedExperimentSteps(ctx.access.actions);
-      turn.text = "按数据、模型、训练、评估和推理顺序完成实验。助手只准备页面或草稿；提交已有任务草稿时会单独展示预览并等待你确认。";
+      turn.text = "可以创建可续跑的实验计划。从数据准备走到训练、独立评估和报告；敏感步骤先由你确认。";
       return;
     }
     if (tool === "configure") return configure(turn);
@@ -272,14 +275,14 @@ export function useTrainingAgent() {
     finally { permissionBusy.value = false; }
   }
 
-  async function manageGrant(operation?: Operation, id?: string) {
+  async function manageGrant(operation?: Operation, id?: string, mode: "once" | "always" = "always", bound?: number) {
     if (permissionBusy.value || !inWorkspace()) return;
     permissionBusy.value = true;
     try {
       permissionError.value = "";
       if (operation)
         await api.request(authorization, { method: "POST",
-          body: { tool: operation.tool, mode: "always", limit: operation.limit } });
+          body: { tool: operation.tool, mode, limit: bound ?? operation.limit } });
       else if (id) await api.request(authorization + "/" + encodeURIComponent(id) + "/revoke", { method: "POST" });
     } catch (err) { permissionError.value = errorMessage(err); }
     finally { permissionBusy.value = false; }
@@ -303,14 +306,34 @@ export function useTrainingAgent() {
     });
   }
 
-  async function approveModel(turn: Turn) {
+  async function previewModel(turn: Turn) {
     const selected = turn.modelOffer;
     if (!selected) return;
     await execute(turn, async signal => {
-      turn.modelOffer = undefined;
-      status.value = "正在发送";
-      await sendAgentQuestion(api, requests, selected, turn, signal);
+      status.value = "正在生成本地预览";
+      turn.modelPreview = await prepareAgentQuestion(api, requests, selected, turn.question, signal);
+    });
+  }
+
+  async function declineModel(turn: Turn) {
+    const preview = turn.modelPreview;
+    turn.modelOffer = undefined; turn.modelPreview = undefined;
+    turn.text = "没有发送给模型。";
+    if (preview) await execute(turn, async signal => {
+      await api.request(requests + "/" + encodeURIComponent(preview.id) + "/cancel", { method: "POST", signal });
+    });
+  }
+
+  async function approveModel(turn: Turn) {
+    const preview = turn.modelPreview, selected = connections.value.find(connection => connection.id === model.value);
+    if (!preview) return;
+    await execute(turn, async signal => {
+      turn.modelPreview = undefined;
+      turn.requestId = preview.id;
+      status.value = "正在确认发送";
+      await confirmAgentQuestion(api, requests, preview, selected, turn.question, signal);
       if (signal.aborted) return;
+      turn.modelOffer = undefined; turn.requestId = preview.id;
       const path = requests + "/" + turn.requestId;
       status.value = "等待模型处理";
       for (let i = 0; i < 45; i++) {
@@ -405,6 +428,6 @@ export function useTrainingAgent() {
   return { threads, index, thread, model, connections, settingsError, busy, status, writable, canRepair, suggestions,
     defaultId, personal, allowPersonal, loadingModels, savingModel, personalError, modelReady, updatePersonal,
     send, stop, visit, loadOptions, addThread, removeThread, apply, generate, experimentDrafts, openExperimentDraft,
-    approveQuery, approveModel, permissions, permissionBusy, permissionError, loadPermissions, manageGrant,
+    approveQuery, previewModel, declineModel, approveModel, permissions, permissionBusy, permissionError, loadPermissions, manageGrant,
     currentDraftJob, review, reviewBusy, reviewError, previewSubmit, finishReview, submissionResult };
 }

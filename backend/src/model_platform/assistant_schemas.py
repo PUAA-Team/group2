@@ -52,8 +52,17 @@ class AgentQuery(Input):
         return self
 
 
-class AgentGrant(AgentQuery):
+class AgentGrant(Input):
+    tool: AgentTool | Literal["workflow_inspect", "workflow_prepare"]
     mode: Literal["once", "always"]
+    limit: StrictInt = Field(default=5, ge=1, le=10)
+    job_id: str | None = Field(default=None, min_length=1, max_length=40)
+
+    @model_validator(mode="after")
+    def target(self):
+        if (self.tool == "detail") != bool(self.job_id):
+            raise ValueError("仅单条诊断需要指定任务")
+        return self
 
 
 class AgentSubmit(Input):

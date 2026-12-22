@@ -2,41 +2,49 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { agentPage, agentLoginPath, authLandingPath, assistantReturnPath, assistantView } from "../live/agent-page.js";
-import { applyConfig, describeQuery, planQuestion, proposeConfig, sendAgentQuestion, allowedExperimentSteps, experimentRowLinks, downstreamDraft } from "../live/agent-tools.js";
+import { applyConfig, describeQuery, planQuestion, proposeConfig, prepareAgentQuestion, confirmAgentQuestion, allowedExperimentSteps, experimentRowLinks, downstreamDraft } from "../live/agent-tools.js";
 
-test("默认与个人模型均一次发送，只提交当前问题并使用本次摘要", async () => {
+test("默认与个人模型独立预览，显示实际内容后才确认本次摘要", async () => {
   for (const id of ["shared", "personal"]) {
     const selected = { id, model: "chat", endpoint: "https://example.org/v1" };
-    const turn = { question: "给我一份短训练配置建议" };
+    const question = "合成问题: test@example.invalid";
+    const signal = new AbortController().signal;
     const calls = [];
     const api = { async request(path, options) {
       calls.push([path, options.method, options.body]);
-      return { data: { id: "new", input_digest: "digest", preview: { connection: selected } } };
+      return { data: { id: "new", input_digest: "digest", expires_at: "2036-01-01T00:00:00Z",
+        preview: { connection: selected, text: "合成问题：[已脱敏]", max_tokens: 512 } } };
     } };
-    await sendAgentQuestion(api, "/requests", selected, turn, new AbortController().signal);
-    assert.equal(turn.requestId, "new");
+    const prepared = await prepareAgentQuestion(api, "/requests", selected, question, signal);
+    assert.equal(prepared.id, "new"); assert.equal(prepared.preview.text, "合成问题：[已脱敏]");
+    assert.equal(calls.length, 1, "本地预览不能导致入队");
+    await confirmAgentQuestion(api, "/requests", prepared, selected, question, signal, 0);
     assert.deepEqual(calls, [
-      ["/requests", "POST", { purpose: "agent", question: turn.question, connection_id: id }],
+      ["/requests", "POST", { purpose: "agent", question, connection_id: id }],
       ["/requests/new/confirm", "POST", { input_digest: "digest" }],
     ]);
   }
 });
 
-test("发送途中停止或目标模型变更时不入队", async () => {
+test("取消、改输入、换目标或预览过期时，确认工具不提交", async () => {
   const selected = { id: "personal", model: "chat", endpoint: "https://example.org/v1" };
-  for (const reason of ["abort", "endpoint", "model", "id"]) {
-    const controller = new AbortController();
-    let calls = 0;
-    const api = { async request() {
-      calls++;
-      if (reason === "abort") controller.abort();
-      return { data: { id: "new", preview: { connection: { ...selected, [reason]: "changed" } } } };
-    } };
-    const send = sendAgentQuestion(api, "/requests", selected, { question: "最近的任务" }, controller.signal);
-    if (reason === "abort") await send;
-    else await assert.rejects(send, /未发送/);
-    assert.equal(calls, 1);
-  }
+  const prepared = { id: "new", question: "当前问题", digest: "digest", expires: "2036-01-01T00:00:00Z",
+    preview: { connection: selected } };
+  const aborted = new AbortController();
+  aborted.abort();
+  const active = new AbortController().signal;
+  const api = { request() { assert.fail("不得入队"); } };
+  await confirmAgentQuestion(api, "/requests", prepared, selected, prepared.question, aborted.signal, 0);
+  for (const [connection, text, now] of [
+    [{ ...selected, endpoint: "https://else.example.org" }, prepared.question, 0],
+    [selected, "改了的问题", 0],
+    [selected, prepared.question, Date.parse(prepared.expires)],
+  ]) await assert.rejects(confirmAgentQuestion(api, "/requests", prepared, connection, text, active, now), /未发送/);
+});
+
+test("跨模块实验目标走执行计划，而不是单独的 HF 和评估导航", () => {
+  assert.equal(planQuestion("从 Hugging Face 导入数据，训练后评估并给我报告").tool, "workflow");
+  assert.equal(planQuestion("打开 Hugging Face 导入").tool, "hf_import");
 });
 
 test("工具按问题取数，追问使用原顺序，限制最多十项", () => {
