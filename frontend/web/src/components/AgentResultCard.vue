@@ -10,7 +10,7 @@ export type AgentCard = {
     artifact_ready?: boolean; detail?: string; advice?: string }[];
 };
 const props = defineProps<{ card: AgentCard }>();
-const tasks: Record<string, string> = {text_classification: "文本分类", image_classification: "图像分类", llm_sft: "大语言模型微调"};
+const tasks: Record<string, string> = {text_classification: "文本分类", text_multilabel: "文本多标签", image_classification: "图像分类", llm_sft: "大语言模型微调"};
 const kinds: Record<string, string> = {train: "训练", evaluate: "评估", service: "在线服务"};
 const statuses: Record<string, string> = {draft: "草稿", queued: "排队中", running: "运行中", ready: "已就绪", stopped: "已停止", succeeded: "成功",
   failed: "失败", cancelled: "已取消", preparing: "准备中", stopping: "正在停止"};
@@ -54,6 +54,7 @@ function open(path: string) {
     <p v-if="props.card.match === 'ambiguous'">匹配多个条目，请确认要使用哪一项。</p>
     <p v-if="props.card.match === 'candidate'">未找到精确匹配，下面是候选条目。</p>
     <p v-if="props.card.code && help[props.card.code]">{{ help[props.card.code] }}</p>
+    <p v-if="props.card.kind === 'jobs' && props.card.total != null">第 {{ props.card.page }} 页 · 共 {{ props.card.total }} 项</p>
     <p v-if="props.card.kind === 'platform' && props.card.total != null">共 {{ props.card.total }} 项</p>
     <p v-if="!props.card.rows.length && !props.card.code">未找到符合条件的条目。</p>
     <ul v-if="props.card.rows.length">

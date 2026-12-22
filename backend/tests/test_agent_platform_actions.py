@@ -280,3 +280,158 @@ def test_platform_operations_do_not_expand_business_rights_or_read_only_sessions
     url = new_chat(admin, base, target, goal="只查询，不要修改或提交任务。", allow_experiment=True)
     deliver(app, admin, url)
     assert pending(app, admin, url, "done")["status"] == "done"
+
+
+def test_regular_data_ops_run_and_publish_without_relabeling_partitions(app, admin, workspace, monkeypatch):
+    from model_platform.operations_runner import run_one
+    from model_platform.models import DatasetVersion
+    base, _, original = setup(app, admin, workspace)
+    target = configure(admin, base)
+    plan = [
+        {"tool": "lookup_data", "query": "流程测试语料", "version": 1},
+        {"tool": "clean_data", "dataset": "D1"},
+        {"tool": "observe_data", "preparation": "P1"},
+        {"tool": "publish_data", "preparation": "P1"},
+        {"tool": "augment_data", "dataset": "D2", "methods": ["punctuation"]},
+        {"tool": "observe_data", "preparation": "P2"},
+        {"tool": "publish_data", "preparation": "P2"},
+        {"tool": "finish", "note": "已处理数据。"},
+    ]
+    mocked_model(monkeypatch, lambda n, _: plan[n - 1])
+    url = new_chat(admin, base, target, goal="清洗数据再做标点增强", allow_experiment=True)
+    for _ in plan:
+        deliver(app, admin, url)
+        state = advance(app, admin, url)
+        if state["status"] == "tool_approval":
+            name = state["pending"]["tool"]
+            approve_once(admin, url, state, name)
+            state = advance(app, admin, url)
+            if name in {"clean_data", "augment_data"}:
+                assert run_one(app.state.sessions, app.state.settings)
+                assert state["observations"][name]["status"] == "queued"
+    assert state["status"] == "done", state
+    assert state["observations"]["publish_data"]["items"][0]["partition"] == "unassigned"
+    with app.state.sessions() as db:
+        processed = db.scalars(select(DatasetVersion).where(DatasetVersion.parent_version_id.is_not(None))).all()
+        assert {v.provenance["operation"] for v in processed} == {"clean", "augment"}
+        assert next(v for v in processed if v.provenance["operation"] == "clean").parent_version_id == original["dataset_version_id"]
+
+
+def test_existing_draft_repeat_and_member_role_use_own_scope_and_single_approvals(app, admin, workspace, monkeypatch):
+    from conftest import create_user
+    from model_platform.models import Membership
+    base, _, original = setup(app, admin, workspace)
+    target = configure(admin, base)
+    member = create_user(admin, "localordinary")
+    data(admin.post(base + "/members", json={"user_id": member["id"], "role": "viewer"}))
+    original_job = data(admin.post(base + "/jobs", json={"name": "现有训练草稿",
+                        "dataset_version_id": original["dataset_version_id"], "model_version_id": original["model_version_id"]}), 201)
+    plan = [
+        {"tool": "list_training_runs", "status": "draft"},
+        {"tool": "submit_draft", "job": "R1"},
+        {"tool": "stop_run", "job": "R1"},
+        {"tool": "retry_run", "job": "R1"},
+        {"tool": "list_training_runs", "status": "draft"},
+        {"tool": "retry_run", "job": "R1"},
+        {"tool": "change_member_role", "account": "localordinary", "role": "editor"},
+        {"tool": "finish", "note": "已停止、建立重跑草稿并更新角色。"},
+    ]
+    calls = mocked_model(monkeypatch, lambda n, _: plan[n - 1])
+    url = new_chat(admin, base, target, goal="测试本人任务管理和普通成员角色更新", allow_experiment=True)
+    approved = []
+    for _ in plan:
+        deliver(app, admin, url)
+        state = advance(app, admin, url)
+        if state["status"] == "tool_approval":
+            name = state["pending"]["tool"]
+            approved.append(name)
+            if name == "change_member_role":
+                assert state["pending"]["summary"]["原角色"] == "viewer"
+                with app.state.sessions() as db:
+                    assert db.get(Membership, (workspace, member["id"])).role == "viewer"
+            approve_once(admin, url, state, name)
+            state = advance(app, admin, url)
+    assert state["status"] == "done", state
+    assert approved == ["submit_draft", "stop_run", "retry_run", "change_member_role"]
+    assert state["observations"]["retry_run"]["reused"]
+    assert count(app, JobSubmission) == 1 and count(app, Job) == 2
+    with app.state.sessions() as db:
+        assert db.get(Job, original_job["id"]).status == "cancelled"
+        assert db.scalar(select(Job).where(Job.id != original_job["id"])).status == "draft"
+        assert db.get(Membership, (workspace, member["id"])).role == "editor"
+    assert "localordinary" not in json.dumps(calls, ensure_ascii=False)
+
+    # A space owner cannot use this tool to change their own role.
+    mocked_model(monkeypatch, lambda *_: {"tool": "change_member_role", "account": "owner", "role": "viewer"})
+    url = new_chat(admin, base, target, goal="更改我的角色")
+    deliver(app, admin, url)
+    assert pending(app, admin, url, "failed")["pending"]["error"] == "AGENT_MEMBER_PROTECTED"
+
+
+def test_agent_honors_selected_cuda_card_and_training_configuration(app, admin, workspace, monkeypatch):
+    from model_platform.compute_models import ComputeDevice
+    base, _, original = setup(app, admin, workspace)
+    target = configure(admin, base)
+    selection = {}
+    def choose(n, ctx):
+        if n == 1:
+            return {"tool": "find_resources", "device": "cuda"}
+        if n == 2:
+            ref = ctx["observations"]["find_resources"]["devices"][0]
+            assert ref["available"] and ref["memory_mb"] == 8000
+            selection["gpu"] = ref["ref"]
+            return {"tool": "lookup_data", "query": "流程测试语料", "version": 1}
+        if n == 3:
+            return {"tool": "find_models", "task_type": "text_classification"}
+        if n == 4:
+            return {"tool": "create_train", "dataset": "D1", "model": "M1", "device": "cuda", "gpu": selection["gpu"],
+                    "name": "隔离固定显卡训练", "epochs": 21, "learning_rate": .02, "validation_ratio": .25,
+                    "preemptible": True, "min_memory_mb": 1024}
+        if n == 5:
+            return {"tool": "submit_job", "job": "J1"}
+        return {"tool": "finish", "note": "训练已进入队列。"}
+    calls = mocked_model(monkeypatch, choose)
+    url = new_chat(admin, base, target, goal="在授权设备上运行隔离训练", allow_experiment=True)
+    with node_client(app, admin, workspace) as worker:
+        with app.state.sessions() as db:
+            gpu = db.scalar(select(ComputeDevice).where(ComputeDevice.kind == "cuda"))
+            gpu_id, assigned_node, hardware_id = gpu.id, gpu.node_id, gpu.hardware_id
+        for _ in range(6):
+            deliver(app, admin, url)
+            state = advance(app, admin, url)
+            if state["status"] == "tool_approval":
+                assert state["pending"]["summary"]["固定显卡 ID"] == gpu_id
+                approve_once(admin, url, state, state["pending"]["tool"])
+                state = advance(app, admin, url)
+        assert state["status"] == "done"
+        lease = data(worker.post("/api/worker/v1/claim", json={}))
+        assert lease["device"]["hardware_id"] == hardware_id
+    with app.state.sessions() as db:
+        row = db.scalar(select(Job))
+        assert (row.name, row.device_id, row.node_id, row.min_memory_mb) == ("隔离固定显卡训练", gpu_id, assigned_node, 1024)
+        assert row.config["epochs"] == 21 and row.config["learning_rate"] == .02 and row.config["preemptible"]
+    assert "RTX test" not in json.dumps(calls) and gpu_id not in json.dumps(calls)
+
+
+def test_missing_reference_is_no_side_effect_and_agent_can_recover(app, admin, workspace, monkeypatch):
+    base, _, _ = setup(app, admin, workspace)
+    target = configure(admin, base)
+    def choose(n, ctx):
+        if n == 1:
+            return {"tool": "create_train", "dataset": "D1", "model": "M1"}
+        if n == 2:
+            receipt = ctx["observations"]["create_train"]
+            assert receipt["status"] == "missing_reference" and receipt["missing"] == {"dataset": "D1", "model": "M1"}
+            return {"tool": "lookup_data", "query": "流程测试语料"}
+        if n == 3:
+            return {"tool": "find_models", "task_type": "text_classification"}
+        return {"tool": "create_train", "dataset": ctx["observations"]["lookup_data"]["items"][0]["ref"],
+                "model": ctx["observations"]["find_models"]["items"][0]["ref"]}
+    mocked_model(monkeypatch, choose)
+    url = new_chat(admin, base, target, goal="准备训练任务", allow_experiment=True)
+    deliver(app, admin, url)
+    assert advance(app, admin, url)["status"] == "planning" and count(app, Job) == 0
+    for _ in range(3):
+        deliver(app, admin, url)
+    state = pending(app, admin, url, "tool_approval")
+    assert state["pending"]["tool"] == "create_train" and count(app, Job) == 0

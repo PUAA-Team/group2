@@ -17,6 +17,8 @@ TOOLS = {
     "lookup_models": {"query": "用户给出的模型名称或 ID", "version": "可选完整模型版本字符串", "task_type": "可选任务类型"},
     "lookup_jobs": {"query": "训练或评估的名字或 ID", "kind": "可选 train|evaluate"},
     "lookup_services": {"query": "本人服务的名称或 ID（同空间）"},
+    "list_training_runs": {"status": "可选任务状态，如 queued|failed|succeeded", "page": "正整数"},
+    "list_services": {"status": "可选服务状态，如 draft|ready|stopped", "page": "正整数"},
     "read_job_result": {"job": "查找任务返回的 R 代号；区分训练验证和独立测试"},
     "compare_job_results": {"jobs": "2～6 个经过核对的 R 代号；同口径评估对比或训练与独立测试说明"},
 }
@@ -161,6 +163,20 @@ def lookup_jobs(db, run, choice, alias, *, services=False):
         return _job_matches(run, exact, alias, "exact" if len(exact) == 1 else "ambiguous")
     candidates = db.scalars(search_query(query, term, Job.name).order_by(Job.created_at.desc(), Job.id).limit(PAGE + 1)).all()
     return _job_matches(run, candidates, alias, "candidate" if len(candidates) == 1 else "ambiguous" if candidates else "none")
+
+
+def job_directory(db, run, choice, alias, *, services):
+    kinds = ("service",) if services else ("train", "evaluate")
+    query = select(Job).where(Job.workspace_id == run.workspace_id, Job.created_by == run.actor_id, Job.kind.in_(kinds))
+    if choice.status:
+        query = query.where(Job.status == choice.status)
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    jobs = db.scalars(query.order_by(Job.created_at.desc(), Job.id).offset((choice.page - 1) * PAGE).limit(PAGE)).all()
+    value, card = _job_matches(run, jobs, alias, None)
+    truncated = total > choice.page * PAGE
+    return {**value, "status": choice.status, "total": total, "page": choice.page, "truncated": truncated,
+            "next_page": choice.page + 1 if truncated and choice.page < 1000 else None}, {
+                **card, "total": total, "page": choice.page, "title": "本人推理服务" if services else "本人训练与评估"}
 
 
 def _job_matches(run, jobs, alias, match):

@@ -9,7 +9,7 @@ from ..database import utcnow
 from ..errors import Problem
 from ..job_models import Job, ServiceCall
 from ..job_schemas import CallInput, JobInput
-from ..models import ModelAsset, ModelVersion, Workspace
+from ..models import Membership, ModelAsset, ModelVersion, User, Workspace
 from ..permissions import require_action, workspace_access
 from ..schemas import WorkspaceCreate
 from .account_mutations import new_workspace, update_profile, update_workspace_name
@@ -24,6 +24,9 @@ ACTIONS = {
     "invoke_service": ("services.read", "services.invoke"),
     "observe_call": ("services.read", "services.invoke"),
     "stop_run": (),
+    "retry_run": ("models.read",),
+    "submit_draft": ("models.read", "datasets.read", "training.read", "training.write"),
+    "change_member_role": ("members.manage",),
     "update_profile": (),
     "create_workspace": (),
     "rename_workspace": ("members.manage",),
@@ -36,6 +39,9 @@ TOOLS = {
     "invoke_service": {"job": "已就绪的本人文字服务 J/R", "text": "确切测试文字，需批准"},
     "observe_call": {"call": "内部推理回执 C；预测值仅本地显示"},
     "stop_run": {"job": "本人训练/评估/服务 J/R；批准后停止"},
+    "retry_run": {"job": "已结束的本人任务 J/R；只创建重跑草稿"},
+    "submit_draft": {"job": "本人已确认配置的训练或评估草稿 J/R"},
+    "change_member_role": {"account": "用户给出的现有普通成员精确登录账号", "role": "viewer|editor|annotator"},
     "update_profile": {"display_name": "本人新显示名"},
     "create_workspace": {"name": "新建空间名称；不切换"},
     "rename_workspace": {"name": "当前空间的新名称"},
@@ -61,7 +67,7 @@ def check(db, actor, run, name, *, historical=False):
         raise Problem(403, "AGENT_RUN_READ_ONLY", "只读会话不允许修改平台")
     if name == "create_workspace" and not historical:
         require_action(db, actor, "workspaces.create")
-    if name == "stop_run":
+    if name in {"stop_run", "retry_run"}:
         # The real permission is also checked on the specific target at execution.
         for action in ("training.write", "services.write"):
             try:
@@ -201,6 +207,103 @@ def _invoke(db, actor, run, choice, job):
     create_call(db, actor, job, CallInput(text=choice.text), expected_revision=revision, finalize=done)
 
 
+def _draft_preview(db, actor, run, job, payload):
+    from .direct_agent_tools import _data_info, _model_info
+    from .jobs import inputs
+    if job.kind != "service":
+        workspace_access(db, actor, run.workspace_id, "datasets.read")
+    model, version, data, dataset = inputs(db, run.workspace_id, payload)
+    return {"原任务": job.name, "类型": job.kind, "状态": job.status, "修订": job.revision,
+            "模型": _model_info(model, version), "数据": _data_info(dataset, data) if data else "无",
+            "设备": payload.device_kind, "设备 ID": payload.device_id, "节点 ID": payload.node_id,
+            "模拟": payload.mock, "参数": payload.config.model_dump(mode="json")}
+
+
+def _retry_or_submit(db, settings, actor, run, choice, job):
+    from .direct_agent_tools import _approve
+    from .adaptive_agent import _alias, _messages
+    payload = JobInput(**{key: getattr(job, key) for key in JobInput.model_fields})
+    if choice.tool == "submit_draft":
+        if job.kind not in {"train", "evaluate"} or job.status != "draft":
+            raise Problem(409, "INVALID_STATE", "只提交本人的训练或评估草稿；推理请使用部署工具")
+        summary = {**_draft_preview(db, actor, run, job, payload), "效果": "按当前配置排队，不保证立即执行"}
+        if _approve(db, run, choice, summary):
+            submit_job(db, settings, actor, job, summary["修订"], finalize=lambda item: _finish(
+                db, actor, run, choice.tool, {"job": choice.job, "kind": item.kind, "status": item.status}))
+        return
+    if job.status not in TERMINAL:
+        raise Problem(409, "INVALID_STATE", "只有已结束任务可以重建草稿")
+    from .direct_agent_tools import writes_enabled
+    if job.kind != "service" and not writes_enabled(run):
+        raise Problem(403, "AGENT_RUN_READ_ONLY", "本轮未授权提出训练或评估操作")
+    original = next((item for item in reversed(_messages(run)) if item["role"] == "user"), {})
+    key = sha256(repr((job.id, job.revision, original.get("key"), original.get("at"))).encode()).hexdigest()
+    retries = dict(run.memory.get("retry_receipts", {}))
+    if ref := retries.get(key):
+        item = _job(db, actor, run, ref)
+        _finish(db, actor, run, choice.tool, {"job": ref, "kind": job.kind, "status": item.status, "reused": True})
+        return commit(db)
+    summary = _draft_preview(db, actor, run, job, payload)
+    payload.name = job.name[:92] + " · 重跑"
+    summary.update({"新草稿名": payload.name, "效果": "复制配置生成重跑草稿，不提交、不改原任务"})
+    if _approve(db, run, choice, summary):
+        # Use the public service to preserve current workspace ACL and all input checks.
+        # Lock the source revision in the same transaction as creation and the agent receipt.
+        from sqlalchemy import update
+        checked = db.execute(update(Job).where(Job.id == job.id, Job.revision == summary["修订"])
+                             .values(revision=Job.revision).execution_options(synchronize_session=False))
+        if checked.rowcount != 1:
+            raise Problem(409, "AGENT_STALE_APPROVAL", "原任务已变化，未创建草稿")
+        def done(item):
+            ref = _alias(run, "R", {"id": item.id, "kind": item.kind})
+            run.memory = {**run.memory, "retry_receipts": dict([*list(retries.items())[-31:], (key, ref)])}
+            _finish(db, actor, run, choice.tool, {"job": ref, "kind": item.kind, "status": "draft"})
+        create_job(db, actor, run.workspace_id, payload, finalize=done)
+
+
+def _member_role(db, actor, run, choice):
+    from sqlalchemy import update
+    from .direct_agent_tools import _approve
+    row = db.execute(select(User, Membership).join(Membership, Membership.user_id == User.id)
+                     .where(Membership.workspace_id == run.workspace_id, User.account == choice.account.lower())).first()
+    workspace = workspace_access(db, actor, run.workspace_id, "members.manage")
+    if row is None or not row.User.active:
+        raise Problem(404, "NOT_FOUND", "请给出本空间已启用的现有成员登录账号")
+    member, person = row.Membership, row.User
+    if person.id in {actor.id, workspace.owner_id} or person.is_admin or member.role not in {"editor", "viewer", "annotator"}:
+        raise Problem(403, "AGENT_MEMBER_PROTECTED", "不能变更本人、所有者或管理员的角色")
+    if member.role == choice.role:
+        _finish(db, actor, run, choice.tool, {"status": "unchanged"})
+        return commit(db)
+    summary = {"账号": person.account, "显示名": person.display_name, "目标 ID": person.id, "账号修订": person.revision,
+               "原角色": member.role, "新角色": choice.role, "空间修订": workspace.revision,
+               "效果": "只改变本空间这个普通成员的角色，不修改配额、凭据或全局权限"}
+    if not _approve(db, run, choice, summary):
+        return
+    # Keep the scoped membership change atomic against account/ownership edits and
+    # normal writes to the existing membership. It cannot create or transfer membership.
+    where = ((Workspace.id == workspace.id, Workspace.revision == summary["空间修订"], Workspace.owner_id != person.id),
+             (User.id == person.id, User.revision == summary["账号修订"], User.active.is_(True), User.is_admin.is_(False)),
+             (Membership.workspace_id == workspace.id, Membership.user_id == person.id, Membership.role == summary["原角色"]))
+    writers = (update(Workspace).where(*where[0]).values(revision=Workspace.revision),
+               update(User).where(*where[1]).values(revision=User.revision))
+    for statement in writers:
+        if db.execute(statement.execution_options(synchronize_session=False)).rowcount != 1:
+            raise Problem(409, "AGENT_STALE_APPROVAL", "目标身份或角色已更改，没有修改成员")
+    # Issue the same membership authorization again after locking the target
+    # workspace. Refresh objects cached during offer/approval checking.
+    db.expire_all()
+    workspace_access(db, actor, run.workspace_id, "members.manage")
+    changed = db.execute(update(Membership).where(*where[2]).values(role=choice.role)
+                         .execution_options(synchronize_session=False))
+    if changed.rowcount != 1:
+        raise Problem(409, "AGENT_STALE_APPROVAL", "目标角色已更改，没有修改成员")
+    audit(db, actor, "members.update", person.id, workspace.id)
+    _finish(db, actor, run, choice.tool, {"status": "updated"},
+            card=_card(person.display_name, detail="普通成员角色已更新：" + choice.role))
+    commit(db)
+
+
 def _waiting(db, run, choice, continuing, ready):
     from .adaptive_agent import _event, _state
     until = datetime.fromisoformat(run.pending["until"]) if continuing else utcnow() + timedelta(hours=2)
@@ -219,6 +322,8 @@ def execute(db, settings, actor, run, choice, *, continuing=False):
     tool = choice.tool
     if tool in {"update_profile", "create_workspace", "rename_workspace"}:
         return _account(db, actor, run, choice)
+    if tool == "change_member_role":
+        return _member_role(db, actor, run, choice)
     if tool == "create_service":
         return _create(db, actor, run, choice)
     if tool == "observe_call":
@@ -241,10 +346,12 @@ def execute(db, settings, actor, run, choice, *, continuing=False):
             detail = "推理未完成，请查看服务详情。"
         _finish(db, actor, run, tool, value, card=_card(job.name, "/runs/" + job.id, detail))
         return commit(db)
-    job = _job(db, actor, run, choice.job, service=(tool != "stop_run"),
-               write=tool in {"deploy_service", "stop_run"})
+    job = _job(db, actor, run, choice.job, service=tool in {"deploy_service", "invoke_service", "observe_service"},
+               write=tool in {"deploy_service", "stop_run", "retry_run", "submit_draft"})
     if tool == "deploy_service":
         return _deploy(db, settings, actor, run, choice, job)
+    if tool in {"retry_run", "submit_draft"}:
+        return _retry_or_submit(db, settings, actor, run, choice, job)
     if tool == "stop_run":
         return _stop(db, actor, run, choice, job)
     if tool == "invoke_service":

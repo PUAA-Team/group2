@@ -31,9 +31,9 @@ from .resource_policies import configured_devices, node_accepts_tasks, purpose_m
 
 TOOL_PRIVILEGES = {"find_data": "planner_data", "find_models": "planner_models", "find_resources": "planner_resources",
                    "find_jobs": "planner_jobs", "observe_experiment": "planner_observe",
-                   **dict.fromkeys(("lookup_jobs", "read_job_result", "compare_job_results"), "planner_jobs"),
+                   **dict.fromkeys(("lookup_jobs", "list_training_runs", "read_job_result", "compare_job_results"), "planner_jobs"),
                    **dict.fromkeys(("list_datasets", "lookup_data"), "planner_data"),
-                   "lookup_models": "planner_models", "lookup_services": "planner_services"}
+                   "lookup_models": "planner_models", **dict.fromkeys(("lookup_services", "list_services"), "planner_services")}
 ROUTES = {"local_import": ("/datasets/new", "datasets.write"), "hf_import": ("/datasets/new?source=hf", "datasets.write"),
           "models": ("/models", "models.read"), "jobs": ("/runs", "training.read"), "resources": ("/monitor", "resources.read")}
 TERMINAL = {"done", "failed", "cancelled"}
@@ -75,10 +75,10 @@ DIRECT_INSTRUCTION = BASE_INSTRUCTION + (
 
 
 TOOLS = {
-    "find_data": {"task_type": "可选 text_classification|image_classification|llm_sft；省略查所有",
+    "find_data": {"task_type": "可选 text_classification|text_multilabel|image_classification|llm_sft；省略查所有",
                   "page": "正整数；默认 1，后续按 next_page"},
     "find_models": {"task_type": "text_classification|image_classification|llm_sft"},
-    "find_resources": {"device": "cpu|cuda", "purpose": "可选 train|evaluate|service；默认 train"},
+    "find_resources": {"device": "cpu|cuda", "purpose": "可选 train|evaluate|service；默认 train，可返回训练卡 G"},
     "find_jobs": {"status": "active|queued|failed|succeeded"},
     "propose_experiment": {"dataset": "D代号", "model": "M代号", "evaluation": "可选D代号，不填则分层划分",
                            "device": "cpu|cuda", "epochs": "1..20", "batch_size": "1..64", "clean": "true|false"},
@@ -225,7 +225,7 @@ def _view_access(db, actor, run):
     current_tool = run.pending.get("tool")
     if current_tool == "propose_experiment" or current_tool in direct_agent_tools.ACTIONS:
         _check_observations(db, actor, run, [current_tool])
-    if current_tool == "stop_run" and run.pending.get("summary"):
+    if current_tool in {"stop_run", "retry_run", "submit_draft"} and run.pending.get("summary"):
         # The approval preview names the target. Recheck that exact job kind's
         # permission before viewing it, rather than the union used in discovery.
         from .agent_platform_actions import _job
@@ -696,7 +696,8 @@ def _model_result(db, actor, run):
 
 def _observe(run, tool, value, *, links=None, card=None):
     direct = direct_agent_tools.enabled(run)
-    if direct and (tool in (set(TOOL_PRIVILEGES) | {"observe_data", "observe_job", "platform_info"}) or value.get("reused")):
+    if direct and (tool in (set(TOOL_PRIVILEGES) | {"observe_data", "observe_job", "platform_info"}) or value.get("reused")
+                   or value.get("status") == "missing_reference"):
         parameters = {key: item for key, item in (run.pending.get("choice") or {}).items()
                       if key not in {"progress", "tool"}}
         private = {"query", "version"} if tool == "lookup_models" else {"query"}
@@ -792,13 +793,28 @@ def _models(db, actor, run, task):
             "training_allowed": task in allowed_training_types(db, actor)}
 
 
-def _resources(db, settings, actor, run, device, purpose="train"):
+def _resources(db, settings, actor, run, device, purpose="train", *, detailed=False):
     approved = [(node, card, policy) for node, card, policy in configured_devices(
         db, run.workspace_id, actor, device_kind=device) if not (node.inventory or {}).get("is_mock")
         and purpose_matches(policy, purpose)]
-    return {"device": device, **({"purpose": purpose} if purpose != "train" else {}), "visible_devices": len(approved),
-            "unreserved_devices": sum(node_accepts_tasks(node, settings) and card.reserved_execution_id is None
-                                      for node, card, _ in approved)}
+    available = {card.id: node_accepts_tasks(node, settings) and card.reserved_execution_id is None
+                 for node, card, _ in approved}
+    value = {"device": device, **({"purpose": purpose} if purpose != "train" else {}),
+             "visible_devices": len(approved), "unreserved_devices": sum(available.values())}
+    if not detailed:
+        return value
+    candidates = sorted(approved, key=lambda row: (not available[row[1].id], -row[1].memory_mb, row[1].id))
+    items, rows = [], []
+    for index, (node, card, policy) in enumerate(candidates[:LIMIT], 1):
+        reference = _alias(run, "G", {"id": card.id, "node_id": node.id, "device": device}) if device == "cuda" and purpose == "train" else None
+        status = available[card.id]
+        if reference:
+            items.append({"ref": reference, "available": status, "memory_mb": card.memory_mb})
+        rows.append({"ref": reference or str(index), "title": node.name + " · " + card.name, "path": "",
+                     "detail": ("空闲" if status else "当前不可立即分配") + (f" · {card.memory_mb} MiB" if device == "cuda" else "")})
+    value["devices"] = items
+    return value, {"kind": "platform", "title": "授权训练设备" if purpose != "service" else "授权推理设备",
+                   "total": len(approved), "rows": rows}
 
 
 def _jobs(db, run, status):
@@ -1014,9 +1030,13 @@ def _registered_read(db, settings, actor, run, choice):
         value, card = agent_read_tools.lookup_data(db, run, choice, _alias)
     elif name == "lookup_models":
         value, card = agent_read_tools.lookup_models(db, actor, run, choice, _alias)
+    elif direct_agent_tools.enabled(run) and name == "find_resources":
+        value, card = _resources(db, settings, actor, run, choice.device, choice.purpose, detailed=True)
     elif name == "lookup_jobs":
         # A service lookup uses its own capability, not training.read.
         value, card = agent_read_tools.lookup_jobs(db, run, choice, _alias)
+    elif name in {"list_training_runs", "list_services"}:
+        value, card = agent_read_tools.job_directory(db, run, choice, _alias, services=name == "list_services")
     elif name == "lookup_services":
         value, card = agent_read_tools.lookup_jobs(db, run, choice, _alias, services=True)
     elif name == "read_job_result":
