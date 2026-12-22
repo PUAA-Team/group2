@@ -11,7 +11,7 @@ from .common import audit, commit
 from .jobs import get_job
 
 MAX_AUDIT_ROWS = 10000
-METRICS = ('accuracy', 'macro_f1', 'loss', 'validation_loss', 'perplexity', 'samples', 'response_tokens')
+METRICS = ('accuracy', 'macro_f1', 'loss', 'validation_loss', 'perplexity', 'samples', 'response_tokens', 'mean_iou', 'foreground_iou', 'foreground_dice', 'valid_pixels')
 
 
 def safe_cell(value):

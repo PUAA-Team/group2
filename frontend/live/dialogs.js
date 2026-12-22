@@ -83,7 +83,7 @@ export function renderDialog(modal, ctx) {
   }
   if (modal.kind === "examples") {
     title = "添加示例资产"; submit = "添加";
-    fields = `<div class="live-checks live-checks-stacked"><label><input type="checkbox" name="examples" value="text" checked />文本分类</label><label><input type="checkbox" name="examples" value="sft" checked />Qwen LoRA</label><label><input type="checkbox" name="examples" value="image" checked />图像分类</label></div>`;
+    fields = `<div class="live-checks live-checks-stacked"><label><input type="checkbox" name="examples" value="text" checked />文本分类</label><label><input type="checkbox" name="examples" value="sft" checked />Qwen LoRA</label><label><input type="checkbox" name="examples" value="image" checked />图像分类</label><label><input type="checkbox" name="examples" value="segmentation" />图像分割（合成图像和小型 U-Net）</label></div>`;
   }
   if (modal.kind === "dataset-report") {
     title = "数据集校验报告"; readOnly = true; wide = true;

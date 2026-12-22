@@ -15,6 +15,6 @@ export function templateDownload(task) {
 }
 
 export async function addExamples(api, workspaceId, selected) {
-  const taskTypes = selected.map(key => ({ text: "text_classification", sft: "llm_sft", image: "image_classification" })[key]).filter(Boolean);
+  const taskTypes = selected.map(key => ({ text: "text_classification", sft: "llm_sft", image: "image_classification", segmentation: "image_segmentation" })[key]).filter(Boolean);
   await api.request(`/workspaces/${workspaceId}/presets`, { method: "POST", body: { task_types: taskTypes } });
 }

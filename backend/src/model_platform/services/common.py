@@ -15,6 +15,9 @@ def serialize(obj, *, exclude=()):
         if column.name in blocked:
             continue
         value = getattr(obj, column.name)
+        if obj.__table__.name == "jobs" and column.name == "result" and isinstance(value, dict):
+            # Sample-derived masks have a separate datasets.read-gated endpoint.
+            value = {key: item for key, item in value.items() if key != "segmentation_examples"}
         result[column.name] = aware(value).isoformat() if isinstance(value, datetime) else value
     return result
 

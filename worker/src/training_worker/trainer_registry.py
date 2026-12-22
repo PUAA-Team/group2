@@ -6,7 +6,7 @@ def supported_trainers():
         return []
     result = ["text-classifier-v1"]
     if importlib.util.find_spec("PIL"):
-        result.append("image-classifier-v1")
+        result.extend(("image-classifier-v1", "image-unet-v1"))
     if all(importlib.util.find_spec(name) for name in ("transformers", "peft", "accelerate")):
         result.append("qwen-lora-v1")
     return result

@@ -22,7 +22,7 @@ const last=computed(()=>visible.value[0].rows.at(-1)||{});
 const fields=computed(()=>Object.keys(keys).filter(k=>active.value.every(r=>r.rows.some(p=>Number.isFinite(p[k])))));
 watch(fields,f=>{if(!f.includes(field.value))field.value=f[0]}, {immediate:true});
 const groups=computed(()=>compare ? (field.value?[[keys[field.value],field.value]]:[]) :
-  [["损失","loss","val_loss"],["准确率","accuracy","val_accuracy"],["学习率","learning_rate"],
+  [["损失","loss","val_loss"],["准确率","accuracy","val_accuracy"],["mIoU","mean_iou","val_mean_iou"],["前景 IoU / Dice","val_foreground_iou","val_foreground_dice"],["学习率","learning_rate"],
    ["资源使用率","cpu_percent","ram_percent","gpu_percent","vram_percent"],["吞吐量","samples_per_second"]]
    .filter(g=>g.slice(1).some(k=>fields.value.includes(k))));
 const stats=computed(()=>details(first.value.result,ratio.value));
@@ -66,7 +66,7 @@ function printReport(){window.print()}
     <div v-if="first.job.status!=='succeeded'" class="empty-state">训练完成后显示最终结果</div>
     <template v-else>
       <div class="tv-panel tv-row">
-        <span v-for="[key,name] in [['training_samples','训练样本'],['validation_samples','验证样本'],['validation_loss','验证损失'],['accuracy','准确率'],['macro_f1','Macro F1'],['response_tokens','响应 Token'],['perplexity','困惑度']]" :key="key">
+        <span v-for="[key,name] in [['training_samples','训练样本'],['validation_samples','验证样本'],['validation_loss','验证损失'],['accuracy','准确率'],['mean_iou','验证 mIoU'],['foreground_iou','前景 IoU'],['foreground_dice','前景 Dice'],['macro_f1','Macro F1'],['response_tokens','响应 Token'],['perplexity','困惑度']]" :key="key">
           <template v-if="first.result[key]!=null">{{name}}　<b>{{fmt(key,first.result[key])}}</b></template>
         </span>
       </div>

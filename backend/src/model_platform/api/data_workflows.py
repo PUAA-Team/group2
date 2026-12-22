@@ -5,7 +5,7 @@ from sqlalchemy import func, select
 
 from ..data_models import AnnotationBatch, DataOperation
 from ..data_schemas import AnnotationInput, OperationInput, ResultInput, ReviewInput
-from ..errors import response
+from ..errors import Problem, response
 from ..outputs import Envelope
 from ..models import Dataset, DatasetVersion, Membership, User
 from ..services.common import serialize
@@ -46,6 +46,22 @@ def image(workspace_id: str, version_id: str, index: int, request: Request, acto
     dataset, version = source(db, workspace_id, version_id)
     content, media = image_sample(request.app.state.settings, dataset, version, index)
     return Response(content, media_type=media)
+
+
+@router.get(base + "/dataset-versions/{version_id}/segmentation/{index}/{component}")
+def segmentation_asset(workspace_id: str, version_id: str, index: int, component: str,
+                       request: Request, actor: Actor, db: Db):
+    from ..services.segmentation_files import sample_png
+    workspace_access(db, actor, workspace_id, "datasets.read")
+    dataset, version = source(db, workspace_id, version_id)
+    if dataset.task_type != "image_segmentation" or component not in {"image", "mask"}:
+        raise Problem(404, "NOT_FOUND", "分割样本不存在")
+    rows, content = read_source(request.app.state.settings, dataset, version)
+    if not 0 <= index < len(rows):
+        raise Problem(404, "NOT_FOUND", "分割样本不存在")
+    mask = component == "mask"
+    image = sample_png(content, rows[index]["mask" if mask else "filename"], mask=mask)
+    return Response(image, media_type="image/png", headers={"Cache-Control": "private, no-store"})
 
 
 @router.get(base + "/dataset-versions/{version_id}/download")

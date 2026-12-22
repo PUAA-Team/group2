@@ -1,6 +1,6 @@
 import { badge, breadcrumb, btn, can, card, DATASET_TASKS, e, fieldsInfo, input, options, pageHeader, raw, select, STATUS, table, tag, workspaceRequired } from "./components.js?v=stage22a-sample-scroll-2";
 
-const formats = { text_classification: ["CSV", ".csv", "text,label\n示例文本,类别A"], text_multilabel: ["CSV", ".csv", "text,labels\n示例文本,类别A|类别B"], image_classification: ["ZIP / TAR", ".zip,.tar,.tar.gz,.tgz", "labels.csv\nfilename,label\nimages/sample.png,类别A"], llm_sft: ["JSONL", ".jsonl", '{"instruction":"任务指令","input":"输入内容","output":"预期输出"}'] };
+const formats = { text_classification: ["CSV", ".csv", "text,label\n示例文本,类别A"], text_multilabel: ["CSV", ".csv", "text,labels\n示例文本,类别A|类别B"], image_classification: ["ZIP / TAR", ".zip,.tar,.tar.gz,.tgz", "labels.csv\nfilename,label\nimages/sample.png,类别A"], image_segmentation: ["ZIP", ".zip", "pairs.csv\nfilename,mask\nimages/sample.jpg,masks/sample.png"], llm_sft: ["JSONL", ".jsonl", '{"instruction":"任务指令","input":"输入内容","output":"预期输出"}'] };
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 export const uploadLimitText = bytes => bytes % 1048576 === 0 ? `${bytes / 1048576} MiB`
   : bytes % 1024 === 0 ? `${bytes / 1024} KiB` : `${bytes} 字节`;
@@ -13,11 +13,12 @@ function checkImportFile(draft) {
   if (draft.file.size > limit) throw new Error(`文件超过 ${uploadLimitText(limit)} 上限，请缩小文件后重试`);
 }
 
-const mappingLabels = { text: "文本", label: "标签", labels: "多标签", filename: "图片路径", instruction: "指令", input: "输入", output: "输出" };
+const mappingLabels = { text: "文本", label: "标签", labels: "多标签", filename: "图片路径", mask: "掩码路径", instruction: "指令", input: "输入", output: "输出" };
 const mappingTargets = {
   text_classification: [{ name: "text", required: true }, { name: "label", required: false }],
   text_multilabel: [{ name: "text", required: true }, { name: "labels", required: false }],
   image_classification: [{ name: "filename", required: true }, { name: "label", required: false }],
+  image_segmentation: [{name: "filename", required: true}, {name: "mask", required: true}],
   llm_sft: [{ name: "instruction", required: true }, { name: "input", required: false }, { name: "output", required: true }],
 };
 
@@ -49,6 +50,8 @@ export function renderDatasetImport(ctx) {
       ? 'labels 单元格内用 | 分隔多个标签；留空表示待标注。当前尚无对应训练器。'
       : draft.task_type === 'image_classification'
       ? '压缩包内放入 labels.csv 和对应图片；未标注图片的 label 单元格留空。'
+      : draft.task_type === 'image_segmentation'
+      ? 'ZIP 根目录放 pairs.csv；原图与 PNG 掩码一一配对且原尺寸一致。像素值 0=背景、1=前景、255=忽略。每包最多 800 对。'
       : '每行一个 JSON 对象，instruction 和 output 必填，input 可留空。';
   const basic = card(`<div class="card-header"><h2>基本信息</h2></div><div class="stack">${input("数据集名称", "name", draft.name, `required maxlength="100" ${draft.datasetId ? "readonly" : ""}`)}${select("任务类型", "task_type", options(Object.entries(DATASET_TASKS), draft.task_type), `data-import-task ${draft.datasetId ? "disabled" : ""}`)}</div>`, "console-import-basic");
   const templateCard = card(`<div class="card-header"><h2>格式模板</h2>${btn("下载模板", "template", draft.task_type)}</div><pre class="template-preview">${e(template)}</pre>`, "console-import-template");
@@ -89,7 +92,7 @@ function sampleWindow(preview, keys) {
 function uploadMapping(draft) {
   if (!draft.columnMapping) return null;
   const columns = draft.inspection?.columns || [];
-  const expected = { text_classification: ['text', 'label'], text_multilabel: ['text', 'labels'], image_classification: ['filename', 'label'], llm_sft: ['instruction', 'input', 'output'] }[draft.task_type] || [];
+  const expected = { text_classification: ['text', 'label'], text_multilabel: ['text', 'labels'], image_classification: ['filename', 'label'], image_segmentation: ['filename', 'mask'], llm_sft: ['instruction', 'input', 'output'] }[draft.task_type] || [];
   const native = expected.every(name => name === 'input' || columns.includes(name)) &&
     expected.every(name => !columns.includes(name) || draft.columnMapping[name] === name) &&
     columns.every(name => expected.includes(name));

@@ -35,10 +35,15 @@ def validate_filename(filename):
 def parse_samples(content: bytes, task_type: str, filename: str, max_samples: int):
     validate_filename(filename)
     suffix = Path(filename).suffix.lower()
-    expected = {"text_classification": ".csv", "text_multilabel": ".csv", "llm_sft": ".jsonl", "image_classification": ".zip"}.get(task_type)
+    expected = {"text_classification": ".csv", "text_multilabel": ".csv", "llm_sft": ".jsonl", "image_classification": ".zip", "image_segmentation": ".zip"}.get(task_type)
     if expected is None or expected != suffix:
         names = {'.csv': 'CSV', '.jsonl': 'JSONL', '.zip': 'ZIP'}
         raise Problem(415, "UNSUPPORTED_FORMAT", f"当前任务请上传 {names.get(expected, '受支持格式')} 文件")
+    if task_type == "image_segmentation":
+        from .segmentation_files import segmentation_rows
+        rows = segmentation_rows(content, max_samples)
+        return rows, {"format": "zip", "size_bytes": len(content), "sample_count": len(rows),
+                      "sha256": hashlib.sha256(content).hexdigest(), "status": "available"}
     if suffix == ".zip":
         from .image_files import image_rows
         rows = image_rows(content, max_samples)

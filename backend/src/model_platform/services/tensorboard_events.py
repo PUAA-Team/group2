@@ -8,6 +8,9 @@ from ..errors import Problem
 TAGS = {
     "loss": "loss/train", "val_loss": "loss/validation",
     "accuracy": "accuracy/train", "val_accuracy": "accuracy/validation",
+    "mean_iou": "iou/mean_train", "val_mean_iou": "iou/mean_validation",
+    "foreground_iou": "iou/foreground_train", "val_foreground_iou": "iou/foreground_validation",
+    "foreground_dice": "dice/foreground_train", "val_foreground_dice": "dice/foreground_validation",
     "learning_rate": "optimizer/learning_rate", "samples_per_second": "speed/samples_per_second",
     "elapsed_seconds": "time/elapsed_seconds", "cpu_percent": "host/cpu_percent",
     "ram_percent": "host/ram_percent", "gpu_percent": "device/gpu_percent",

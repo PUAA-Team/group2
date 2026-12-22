@@ -1,8 +1,8 @@
 import { badge, breadcrumb, date, e, fieldsInfo, link, options, pageHeader, pager, raw, table, tag, TASKS } from "./components.js?v=stage22a-sample-scroll-2";
 
-const METRICS = { accuracy: "准确率", macro_f1: "Macro F1", loss: "Loss", validation_loss: "验证 Loss", perplexity: "困惑度", samples: "样本数", response_tokens: "响应 Token" };
+const METRICS = { accuracy: "准确率", macro_f1: "Macro F1", loss: "Loss", validation_loss: "验证 Loss", perplexity: "困惑度", samples: "样本数", response_tokens: "响应 Token", mean_iou: "mIoU", foreground_iou: "前景 IoU", foreground_dice: "前景 Dice", valid_pixels: "有效像素" };
 const PARAMETERS = { epochs: '训练轮次', batch_size: '批量大小', learning_rate: '学习率', validation_ratio: '验证比例', seed: '随机种子', max_length: '最大序列长度', lora_rank: 'LoRA 秩' };
-const format = (key, value) => value == null ? "—" : key === "accuracy" ? `${(value * 100).toFixed(2)}%` : Number.isInteger(value) ? e(value) : e(Number(value).toFixed(4));
+const format = (key, value) => value == null ? "—" : ["accuracy", "mean_iou", "foreground_iou", "foreground_dice"].includes(key) ? `${(value * 100).toFixed(2)}%` : Number.isInteger(value) ? e(value) : e(Number(value).toFixed(4));
 export const isResultPage = path => path === "/evaluation/compare" || /^\/evaluation\/errors\/[^/]+$/.test(path);
 
 export async function loadResults(api, ctx, signal) {

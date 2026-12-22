@@ -29,7 +29,7 @@ def create_call(db, actor, job, payload, service_key=None, *, expected_revision=
     if locked.rowcount != 1:
         raise Problem(409, "SERVICE_NOT_READY", "服务尚未就绪")
     db.refresh(job)
-    wants_image = job.snapshot.get("task_type") == "image_classification"
+    wants_image = job.snapshot.get("task_type") in {"image_classification", "image_segmentation"}
     if bool(payload.image_base64) != wants_image:
         raise Problem(422, "INPUT_MISMATCH", "输入与服务任务类型不匹配")
     pending = db.scalar(select(func.count()).select_from(ServiceCall).where(ServiceCall.job_id == job.id, ServiceCall.status == "pending"))

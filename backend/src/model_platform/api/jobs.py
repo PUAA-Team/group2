@@ -30,7 +30,7 @@ router = APIRouter(prefix="/api/v1/workspaces/{workspace_id}", tags=["训练与�
 
 
 class PresetInput(Input):
-    task_types: list[TaskType] = Field(default_factory=lambda: ["text_classification", "image_classification", "llm_sft"], min_length=1, max_length=3)
+    task_types: list[TaskType] = Field(default_factory=lambda: ["text_classification", "image_classification", "llm_sft"], min_length=1, max_length=4)
 
 
 @router.post("/presets")
