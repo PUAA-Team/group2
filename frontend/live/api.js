@@ -4,10 +4,10 @@ export class ApiError extends Error {
   }
 }
 
-const labels = { account: "账号", password: "密码", name: "名称", display_name: "姓名", source_ref: "模型来源", trainer_id: "训练模板", version: "版本", quota: "资源配额", file: "文件" };
+const labels = { account: "账号", password: "密码", name: "名称", display_name: "姓名", source_ref: "模型来源", trainer_id: "训练模板", version: "版本", quota: "资源配额", file: "文件", max_samples: "单版本样本上限", max_upload_mib: "单文件上限", password_reset_code_minutes: "密码重置码有效期", worker_credential_days: "Worker 凭据有效期" };
 export function errorMessage(error) {
   if (error.code === "REVISION_MISMATCH") return "内容已更新，请关闭弹窗并刷新后重试";
-  if (error.status === 422 && error.details?.length) {
+  if (error.status === 422 && error.code === "VALIDATION_ERROR" && Array.isArray(error.details?.[0]?.loc)) {
     const field = error.details[0].loc?.findLast(part => typeof part === "string" && labels[part]);
     return field ? `请检查${labels[field]}的内容或格式` : "请检查填写内容和文件格式";
   }

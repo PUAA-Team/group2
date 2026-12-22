@@ -19,6 +19,14 @@ def upload_limit_text(limit):
     return f"{limit} 字节"
 
 
+def sample_limit_problem(limit, observed=None, *, exact=False):
+    count = limit + 1 if observed is None else observed
+    count_text = f"{count:,} 条" if exact else f"至少 {count:,} 条"
+    return Problem(422, "SAMPLE_LIMIT_EXCEEDED",
+                   f"样本数超限：当前上限 {limit:,} 条，已检测到{count_text}。请拆分文件或请管理员提高单版本样本上限。",
+                   [{"limit": limit, "observed_samples": count, "count_exact": exact}])
+
+
 def validate_filename(filename):
     if not filename or len(filename) > 200 or any(char in filename for char in ("/", "\\", "\x00")) or filename in {".", ".."}:
         raise Problem(422, "VALIDATION_ERROR", "文件名不能包含目录或非法字符")
@@ -68,7 +76,7 @@ def _csv_rows(text, max_samples):
     rows = []
     for row in reader:
         if len(rows) >= max_samples:
-            raise ValueError("too many rows")
+            raise sample_limit_problem(max_samples)
         if None in row or any(value is None for value in row.values()):
             raise InvalidCsvRow(f"第 {reader.line_num} 行列数与表头不一致")
         if not row["text"].strip():
@@ -86,7 +94,7 @@ def _multilabel_rows(text, max_samples):
     rows = []
     for row in reader:
         if len(rows) >= max_samples:
-            raise ValueError("too many rows")
+            raise sample_limit_problem(max_samples)
         if None in row or any(value is None for value in row.values()) or not row["text"].strip():
             raise Problem(422, "INVALID_LABELS", f"第 {reader.line_num} 行文本为空或列数不正确")
         rows.append({"text": row["text"], "labels": row["labels"]})
@@ -99,7 +107,7 @@ def _jsonl_rows(text, max_samples):
         if not line.strip():
             continue
         if len(rows) >= max_samples:
-            raise ValueError("too many rows")
+            raise sample_limit_problem(max_samples)
         row = json.loads(line)
         if not isinstance(row, dict) or set(row) - {"instruction", "input", "output"}:
             raise ValueError("fields")

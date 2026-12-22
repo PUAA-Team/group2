@@ -99,7 +99,7 @@ def store_versions(db, settings, actor, dataset, files, *, parent=None, finalize
 
 def preview(settings, dataset, version, limit):
     _, content, _ = read_verified(settings, version.storage_key, version.sha256, missing_message="版本文件暂不可读")
-    rows, metadata = parse_samples(content, dataset.task_type, version.filename, settings.max_samples)
+    rows, metadata = parse_samples(content, dataset.task_type, version.filename, max(settings.max_samples, version.sample_count))
     if metadata["sha256"] != version.sha256:
         raise Problem(409, "CONFLICT", "版本文件完整性校验失败")
     return {"version_id": version.id, "samples": rows[:limit], "total": version.sample_count}
