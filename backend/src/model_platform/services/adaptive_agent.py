@@ -67,6 +67,7 @@ DIRECT_INSTRUCTION = BASE_INSTRUCTION + (
     "导入公开 HF 文件只能用用户指定仓库、原始文件路径与固定提交；不能扫描文件盘。仅写用户要求的变更。"
     "未产生模型产物、数据不独立或任务失败时不能宣称评估成功；可在适当步骤直接询问或结束。"
     "问有哪些数据集用 list_datasets（每个数据集一个条目）；问各版本用 find_data，有 next_page 才翻页。"
+    "查当前所在空间使用 platform_info 的 workspace 主题；平台会直接回答真实名称，不要猜测。"
     "用户提到数据集名称/版本时优先 lookup_data（v2 填 version=2）；模型名称用 lookup_models。"
     "卡片本地有真实名称，对模型隐藏；不要要求用户找 D/M 代号。唯一精确回执可继续，多项或模糊候选先核对。"
     "问任务列表用 find_jobs/list_training_runs，服务列表用 list_services；按 next_page 与 total 认清分页。"
@@ -259,7 +260,7 @@ def _view(db, actor, run):
     except Problem:
         return {**result, "restricted": True}
     if direct_agent_tools.enabled(run):
-        result.update(messages=_messages(run), queued=_queued(run), ongoing_delivery="delivery" in run.memory,
+        result.update(messages=_visible_messages(run), queued=_queued(run), ongoing_delivery="delivery" in run.memory,
                       history=_history(db, run),
                       recent_receipts=[{"tool": item["tool"], "arguments": item["arguments"], "receipt": item["receipt"]}
                                        for item in run.memory.get("read_evidence", [])])
@@ -315,6 +316,19 @@ def _messages(run):
                                           "at": aware(run.created_at).isoformat()}]
 
 
+def _visible_messages(run):
+    return sorted([*_messages(run), *run.memory.get("local_messages", [])], key=lambda item: item.get("at", ""))[-MAX_CHAT_MESSAGES:]
+
+
+def _append_local_message(run, text):
+    entry = {"role": "assistant", "text": text, "local_only": True, "at": utcnow().isoformat()}
+    _record(run, "message", entry)
+    # Keep the provider-facing history separate at rest. Even a release that
+    # does not understand local_only cannot accidentally forward this fact.
+    local = run.memory.get("local_messages", [])
+    run.memory = {**run.memory, "local_messages": [*local[-(MAX_CHAT_MESSAGES - 1):], entry]}
+
+
 def _queued(run):
     return run.memory.get("queued", [])
 
@@ -342,7 +356,8 @@ def _start_message(run, message):
     _append_message(run, {"role": "user", **message})
     run.memory = {**run.memory, "answer": message["text"], "progress_checks": [], "model_retries": 0,
                   "read_only": bool(run.memory.get("read_only") or _read_only(message["text"])),
-                  "repeated_read": None, "used_read_recovery": False, "turn_has_cards": False}
+                  "repeated_read": None, "used_read_recovery": False, "turn_has_cards": False,
+                  "turn_workspace_answer": None, "turn_has_other_results": False}
     run.pending, run.active_request_id = {}, None
     _event(run, "收到后续消息")
     _state(run, "planning")
@@ -615,7 +630,7 @@ def _prepare(db, actor, run, settings):
                "observations": observations}
     direct = direct_agent_tools.enabled(run)
     if direct:
-        messages = _messages(run)
+        messages = [item for item in _messages(run) if not item.get("local_only")]
         # Context window, not execution budget: keep the original goal, latest input, tools
         # and observation projection, and fit as much recent conversation as policy permits.
         context["conversation"] = [{"role": item["role"], "text": item["text"]} for item in messages[-8:]]
@@ -697,7 +712,7 @@ def _model_result(db, actor, run):
     commit(db)
 
 
-def _observe(run, tool, value, *, links=None, card=None):
+def _observe(run, tool, value, *, links=None, card=None, local_workspace_answer=None):
     direct = direct_agent_tools.enabled(run)
     if direct and (tool in (set(TOOL_PRIVILEGES) | {"observe_data", "observe_job", "platform_info"}) or value.get("reused")
                    or value.get("status") == "missing_reference"):
@@ -749,6 +764,13 @@ def _observe(run, tool, value, *, links=None, card=None):
     run.pending = {}
     _event(run, "收到平台回执", tool=tool, value=value, **({"links": links} if links else {}),
            **({"card": card} if direct and card else {}))
+    if direct:
+        if local_workspace_answer:
+            if local_workspace_answer != run.memory.get("turn_workspace_answer"):
+                _append_local_message(run, local_workspace_answer)
+            run.memory = {**run.memory, "turn_workspace_answer": local_workspace_answer}
+        else:
+            run.memory = {**run.memory, "turn_has_other_results": True}
     _state(run, "planning")
 
 
@@ -980,8 +1002,12 @@ def _platform_info(db, settings, actor, run, choice):
                         "path": row.get("path") or ("/runs/" + identifier if identifier else ""),
                         "detail": row.get("value") or diagnosis.get("label") or row.get("state") or "",
                         "advice": diagnosis.get("advice") or ""})
+    # Only this approved operation identifies the workspace bound to this chat.
+    # Keep the human-readable answer out of the provider observation.
+    local_workspace_answer = f"你当前所在的工作空间是「{scope.name}」。" if choice.topic == "workspace" else None
     _observe(run, choice.tool, {"topic": choice.topic, "total": answer["total"], "shown": len(results)},
-             card={"kind": "platform", "rows": results, "title": operation.label, "total": answer["total"]})
+             card={"kind": "platform", "rows": results, "title": operation.label, "total": answer["total"]},
+             local_workspace_answer=local_workspace_answer)
     commit(db)
 
 
@@ -1075,15 +1101,17 @@ def _navigate(db, actor, run, choice):
 
 
 def _finish_reply(db, run, choice):
-    note = _clean_text(choice.note)
+    local = run.memory.get("turn_workspace_answer") if not run.memory.get("turn_has_other_results") else None
+    note = local or _clean_text(choice.note)
     # Values on a platform card are authoritative; don't repeat metric claims from free model text.
-    if run.memory.get("turn_has_cards") and re.search(r"[0-9０-９%％]", note):
+    if not local and run.memory.get("turn_has_cards") and re.search(r"[0-9０-９%％]", note):
         note = "结果与口径说明请以上方的平台卡片为准。"
     run.pending = {"tool": choice.tool, "note": note}
     _event(run, "智能体结束")
     _state(run, "done")
     if direct_agent_tools.enabled(run):
-        _append_message(run, {"role": "assistant", "text": run.pending["note"]})
+        if not local:
+            _append_message(run, {"role": "assistant", "text": note})
         _advance_queued(run)
     commit(db)
 
