@@ -70,6 +70,8 @@ class RequestBoundary:
             limit = self.settings.max_upload_bytes + 65536
             if scope["path"].startswith("/api/worker/v1/executions/") and scope["path"].endswith("/artifact"):
                 limit = 64 * 1024 * 1024 + 65536
+            if scope["path"].startswith("/api/worker/v1/executions/") and scope["path"].endswith("/events/batch"):
+                limit = 64 * 1024
             chunks, size = [], 0
             while True:
                 part = await receive()

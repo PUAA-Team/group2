@@ -4,7 +4,7 @@ from fastapi import APIRouter, File, Request, UploadFile
 from fastapi.responses import FileResponse
 
 from ..errors import Problem, response
-from ..job_schemas import CallResult, ClaimInput, EventInput, FinishInput
+from ..job_schemas import CallResult, ClaimInput, EventBatchInput, EventInput, FinishInput
 from ..services import executions, service_calls
 from ..services.artifact_files import MAX_ARTIFACT
 from ..services.scheduler import claim
@@ -22,6 +22,11 @@ def get_assignment(payload: ClaimInput, request: Request, node: Worker, db: Db):
 @router.post("/executions/{execution_id}/events")
 def events(execution_id: str, payload: EventInput, request: Request, node: Worker, db: Db):
     return response(request, executions.add_event(db, node, execution_id, payload))
+
+
+@router.post("/executions/{execution_id}/events/batch")
+def event_batch(execution_id: str, payload: EventBatchInput, request: Request, node: Worker, db: Db):
+    return response(request, executions.add_events(db, node, execution_id, payload.events))
 
 
 @router.get("/executions/{execution_id}/control")
