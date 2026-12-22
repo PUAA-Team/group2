@@ -34,7 +34,7 @@ def upgrade():
     op.create_index("ix_adaptive_agent_due", "adaptive_agent_runs", ["state", "next_at"])
 
 
-def downgrade():
+def assert_can_downgrade():
     conn = op.get_bind()
     if conn.execute(sa.text("SELECT 1 FROM adaptive_agent_runs WHERE state NOT IN ('done','failed','cancelled') LIMIT 1")).first():
         raise RuntimeError("请先结束进行中的智能体执行")
@@ -47,4 +47,8 @@ def downgrade():
             script.get_revision("0023_agent_authorizations").module.assert_can_downgrade()
         if target not in ("0023_agent_authorizations", "0022_job_device_selection", "-2", "-3"):
             script.get_revision("0022_job_device_selection").module.assert_can_downgrade()
+
+
+def downgrade():
+    assert_can_downgrade()
     op.drop_table("adaptive_agent_runs")

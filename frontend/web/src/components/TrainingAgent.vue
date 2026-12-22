@@ -37,7 +37,7 @@ let historyRequest: AbortController | undefined;
 let startRequest: AbortController | undefined;
 let startIdentity: { signature: string; key: string } | undefined;
 const historyLabels: Record<string, string> = {
-  model: "模型步骤", tool_approval: "待批准", approval: "待批准", input: "待补充", waiting: "运行中",
+  model: "处理中", tool_approval: "待批准", approval: "待批准", input: "待补充", waiting: "运行中",
    planning: "准备中", runnable: "准备中", failed: "未完成",
   done: "已完成", succeeded: "已完成", cancelled: "已取消",
 };
@@ -97,13 +97,14 @@ async function submitPrompt(text: string) {
     startError.value = "模型执行的目标最多 800 字。请缩短后再发送。";
     return;
   }
-  const signature = JSON.stringify([question, connection.id, intent.allowExperiment]);
+  const delivery = { endpoint: connection.endpoint, model: connection.model };
+  const signature = JSON.stringify([question, connection.id, intent.allowExperiment, delivery]);
   if (startIdentity?.signature !== signature) startIdentity = { signature, key: Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("") };
   const request = startRequest = new AbortController();
   adaptiveBusy.value = true;
   try {
     const { data } = await api.request<HistoryItem>(base + "/adaptive-agents", { method: "POST", signal: request.signal,
-      body: { key: startIdentity.key, goal: question, connection_id: connection.id, allow_experiment: intent.allowExperiment } });
+      body: { key: startIdentity.key, goal: question, connection_id: connection.id, allow_experiment: intent.allowExperiment, delivery } });
     if (request.signal.aborted || !scoped()) return;
     if (data.engine !== "direct") throw new Error("当前服务尚未启用直接调用工具，请联系空间管理员。");
     startIdentity = undefined;
@@ -306,12 +307,12 @@ watch([open, index, status, () => props.fullPage, () => thread.value.turns.lengt
         </button>
       </nav>
       <div class="assistant-conversation">
-        <div v-if="view !== 'chat'" class="panel-heading">
+        <div v-if="view === 'settings'" class="panel-heading">
           <button class="icon-control" type="button" aria-label="返回对话" title="返回对话" :disabled="savingModel"
-            @click="view === 'settings' ? settings(false) : selectLocal(index)">
+            @click="settings(false)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg>
           </button>
-          <h2 ref="panelTitle" tabindex="-1">{{ view === 'settings' ? "设置" : "会话进度" }}</h2>
+          <h2 ref="panelTitle" tabindex="-1">设置</h2>
         </div>
         <AdaptiveAgent v-if="view === 'adaptive'" :key="linkedRun" :initial-run="linkedRun" @changed="refreshHistory" />
         <nav v-if="view === 'settings'" class="settings-tabs" aria-label="训练助手设置分类">
@@ -428,10 +429,6 @@ watch([open, index, status, () => props.fullPage, () => thread.value.turns.lengt
       </section>
       <article v-for="(turn, i) in thread.turns" :key="i">
         <p class="question">{{ turn.question }}</p>
-        <details v-if="turn.trace">
-          <summary>{{ turn.trace.name }} · 已查询 {{ turn.trace.count }} / {{ turn.trace.total }} 项</summary>
-          {{ turn.trace.scope }}<br/>{{ clock(turn.trace.time) }}
-        </details>
         <p v-if="turn.text" class="answer">{{ turn.text }}</p>
         <section v-if="turn.consent" class="result consent-card" aria-label="助手权限请求">
           <b>需要你的同意：{{ turn.consent.operation.label }}</b>
@@ -505,7 +502,10 @@ watch([open, index, status, () => props.fullPage, () => thread.value.turns.lengt
               </button>
             </div>
           </form>
-          <p class="hint composer-hint">{{ currentConnection ? "发给外部模型前会单独确认。" : "本地查询不外发；自主执行需要模型。" }}</p>
+          <p v-if="currentConnection" class="hint composer-hint">
+            {{ currentConnection.model }} · {{ currentConnection.endpoint }}。发送后可连续处理消息和有限工具结果，写操作仍需批准。请勿输入密钥。
+          </p>
+          <p v-else class="hint composer-hint">本地查询不外发；自主执行需要模型。</p>
         </footer>
       </div>
     </div>
@@ -517,36 +517,37 @@ watch([open, index, status, () => props.fullPage, () => thread.value.turns.lengt
 .agent-launch { display:flex; align-items:center; gap:8px; right:22px; bottom:78px; padding:11px 15px; color:white;
   background:#202a3b; box-shadow:0 7px 24px #14213625; border:0; border-radius:18px; }
 .agent-launch:hover { background:#30425f; }
-.training-agent { --agent-surface:#fff; --agent-muted:#556274; --agent-line:#e5eaf0; --agent-tint:#f4f6f9; --agent-accent:#2456b3;
+.training-agent { --agent-surface:#fff; --agent-muted:#556274; --agent-line:#e5eaf0; --agent-tint:#f4f6f9; --agent-accent:#4d5264;
   top:50px; bottom:0; width:min(424px,100vw); display:flex; flex-direction:column; background:var(--agent-surface);
   color:#182131; border:1px solid var(--agent-line); box-shadow:-8px 6px 32px #20314a17; line-height:1.6; overflow-wrap:anywhere; }
 .training-agent--page { position:relative; inset:auto; width:100%; z-index:auto; min-height:460px;
   height:calc(100dvh - 116px); border-radius:16px; box-shadow:none; overflow:hidden; }
 .training-agent button { background:none; border:0; padding:6px 9px; color:var(--agent-accent); border-radius:8px; }
-.training-agent button:hover:not(:disabled) { background:#eaf0fa; }
+.training-agent button:hover:not(:disabled) { background:#f0f0f4; }
 .training-agent button:disabled { opacity:.56; cursor:default; }
 .training-agent button:focus-visible,.training-agent summary:focus-visible { outline:2px solid var(--agent-accent); outline-offset:2px; }
-.training-agent .action { color:white; background:#243653; padding:7px 14px; }
-.training-agent .action:hover:not(:disabled) { background:#34547e; }
+.training-agent .action { color:white; background:#27272e; padding:5px 11px; font-size:12px; font-weight:650; }
+.training-agent .action:hover:not(:disabled) { background:#484851; }
 .assistant-header,.toolbar,.line { display:flex; align-items:center; gap:8px; }
 .assistant-header { min-height:52px; justify-content:space-between; padding:7px 14px; border-bottom:1px solid var(--agent-line); }
 .assistant-header strong { white-space:nowrap; font-size:15px; font-weight:650; }
 .training-agent .icon-control { display:inline-grid; place-items:center; flex:none; width:36px; height:36px; padding:0; color:var(--agent-muted); }
-.training-agent .icon-control[aria-expanded="true"] { background:#edf2fa; color:#253e62; }
+.training-agent .icon-control[aria-expanded="true"] { background:#efeff3; color:#383b47; }
 .training-agent svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
 .assistant-layout { display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr); flex:1; min-height:0; }
 .training-agent--page .assistant-layout.history-visible { grid-template-columns:minmax(180px,224px) minmax(0,1fr); }
 .assistant-conversation { display:flex; flex-direction:column; min-width:0; min-height:0; }
 .assistant-conversation > * { width:min(100%, 790px); align-self:center; box-sizing:border-box; }
+.assistant-conversation > .adaptive { width:100%; }
 .session-list { min-width:0; min-height:0; overflow:auto; overscroll-behavior:contain; border-right:1px solid var(--agent-line);
-  background:#f8f9fb; padding:12px 10px; }
+  background:#f8f8fa; padding:12px 10px; }
 .training-agent .new-chat { display:flex; align-items:center; gap:7px; padding:8px 10px; margin-bottom:18px; width:100%;
   color:#263955; border:1px solid #dfe5ed; background:white; text-align:left; font-weight:620; }
 .session-caption { margin:13px 8px 4px; color:var(--agent-muted); font-size:12px; font-weight:640; }
 .session-entry { display:flex; min-width:0; align-items:center; }
 .training-agent .session-link { display:block; width:100%; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
   text-align:left; color:#29374a; padding:7px 9px; min-height:36px; }
-.training-agent .session-link[aria-current="true"] { background:#e5edfa; color:#244572; }
+.training-agent .session-link[aria-current="true"] { background:#ebebf0; color:#272831; }
 .history-link span { display:block; overflow:hidden; text-overflow:ellipsis; }
 .session-link small,.history-note { color:var(--agent-muted); font-size:12px; }
 .history-note { margin:1px 8px 8px; }
@@ -573,7 +574,7 @@ watch([open, index, status, () => props.fullPage, () => thread.value.turns.lengt
 .welcome .prompt { padding:7px 10px; color:#31415c; border:1px solid #dde5f0; background:#fbfcfe; }
 article { margin-bottom:22px; }
 .question,.answer { white-space:pre-wrap; margin-bottom:12px; }
-.question { background:#edf2fb; width:fit-content; max-width:92%; margin-left:auto; padding:9px 14px; border-radius:14px 14px 3px 14px; }
+.question { background:#f1f1f5; width:fit-content; max-width:92%; margin-left:auto; padding:9px 14px; border-radius:14px 14px 3px 14px; }
 details { color:var(--agent-muted); margin:9px 0; }
 summary { cursor:pointer; color:var(--agent-accent); }
 .result { padding:14px; border:1px solid var(--agent-line); border-radius:10px; margin:10px 0; }

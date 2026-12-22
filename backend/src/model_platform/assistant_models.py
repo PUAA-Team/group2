@@ -105,3 +105,11 @@ class AdaptiveAgentRun(Timestamp, Revision, Base):
     trace: Mapped[list] = mapped_column(JSON)
     active_request_id: Mapped[str | None] = mapped_column(String(40))
     workflow_id: Mapped[str | None] = mapped_column(String(40))
+
+
+class AgentConversationEntry(Base):
+    __tablename__ = "agent_conversation_history"
+    run_id: Mapped[str] = mapped_column(ForeignKey("adaptive_agent_runs.id", ondelete="CASCADE"), primary_key=True)
+    sequence: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(12))
+    payload: Mapped[dict] = mapped_column(JSON)

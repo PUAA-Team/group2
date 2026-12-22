@@ -57,7 +57,7 @@ def prepare(db, settings, actor, workspace_id, payload: AssistantPrepare):
 
 
 def make_preview(db, actor, workspace_id, purpose, source, messages, preview, policy, connection, images=(), *,
-                 finalize=None):
+                 finalize=None, enqueue=False, settings=None):
     """Internal only: sources, consent scopes and destination are already validated by the caller."""
     digest = hashlib.sha256(json.dumps({"workspace_id": workspace_id, "created_by": actor.id,
         "purpose": purpose, "connection_id": connection.id, "connection_revision": connection.revision,
@@ -76,6 +76,12 @@ def make_preview(db, actor, workspace_id, purpose, source, messages, preview, po
     audit(db, actor, "assistants.preview", item.id, workspace_id)
     if finalize:
         finalize(item)
+    if enqueue:
+        # Only the bounded direct agent can authorize queuing with its disclosed delivery snapshot.
+        if purpose != "agent_step" or source.get("delivery") != "conversation":
+            raise ValueError("automatic enqueue requires a direct agent delivery scope")
+        db.flush()
+        return confirm(db, actor, item, digest, settings=settings)
     commit(db)
     return request_view(db, item)
 

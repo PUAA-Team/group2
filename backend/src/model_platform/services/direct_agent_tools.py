@@ -321,7 +321,7 @@ def _observe_target(db, actor, run, choice, *, continuing=False):
     until = datetime.fromisoformat(run.pending["until"]) if continuing else utcnow() + MAX_WAIT
     if not ready and utcnow() < until:
         if not continuing:
-            run.pending = {"tool": name, "choice": choice.model_dump(mode="json"), "until": until.isoformat()}
+            run.pending = {"tool": name, "choice": choice.model_dump(mode="json", exclude={"progress"}), "until": until.isoformat()}
             _event(run, "等待此工具的真实结果", tool=name)
         _state(run, "waiting_tool", 3)
     elif name == "observe_data":
