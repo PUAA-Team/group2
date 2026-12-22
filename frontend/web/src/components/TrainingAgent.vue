@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import AdaptiveAgent from "./AdaptiveAgent.vue";
+import AssistantModelPicker from "./AssistantModelPicker.vue";
 import { api, ctx } from "@/stores/app";
 import { errorMessage } from "@/api/client";
 import { assistantIntent } from "@live/agent-compose.js";
@@ -78,6 +79,24 @@ function newConversation() {
   selectLocal(0);
   startError.value = "";
 }
+function chooseModel(id: string) {
+  if (!scoped() || isBusy.value || loadingModels.value || savingModel.value || (id && !connections.value.some(row => row.id === id))) return;
+  model.value = id;
+  startError.value = "";
+}
+function chooseModelForNewChat(id: string, draft: string) {
+  if (!id || !scoped() || isBusy.value || savingModel.value || loadingModels.value ||
+      !connections.value.some(row => row.id === id)) return;
+  // Keep old drafts and the previous server conversation (including queued messages and approvals).
+  const empty = threads.value.findIndex(item => !item.turns.length && !item.input.trim());
+  if (empty === -1 && threads.value.length >= 20) return;
+  chooseModel(id);
+  if (empty === -1) addThread();
+  selectLocal(empty === -1 ? 0 : empty);
+  thread.value.input = draft;
+}
+const canOpenFreshDraft = computed(() => threads.value.length < 20 ||
+  threads.value.some(item => !item.turns.length && !item.input.trim()));
 async function submitPrompt(text: string) {
   const question = text.trim();
   if (!question || !modelReady.value || isBusy.value || ctx.loading || !scoped()) return;
@@ -85,7 +104,7 @@ async function submitPrompt(text: string) {
   const connection = currentConnection.value;
   const intent = assistantIntent(question, connection?.id, ctx.access.actions);
   if (intent.kind === "model-required") {
-    startError.value = "自主执行需要一个模型。请在设置中选择或连接模型，之后再发送。";
+    startError.value = "自主执行需要一个模型。请在输入框选择模型，或在设置中添加连接。";
     if (!thread.value.input.trim()) thread.value.input = question;
     return;
   }
@@ -314,7 +333,10 @@ watch([open, index, status, () => props.fullPage, () => thread.value.turns.lengt
           </button>
           <h2 ref="panelTitle" tabindex="-1">设置</h2>
         </div>
-        <AdaptiveAgent v-if="view === 'adaptive'" :key="linkedRun" :initial-run="linkedRun" @changed="refreshHistory" />
+        <AdaptiveAgent v-if="view === 'adaptive'" :key="linkedRun" :initial-run="linkedRun"
+          :model-options="connections" :models-loading="loadingModels"
+          :model-switch-disabled="savingModel || !canOpenFreshDraft"
+          @new-model="chooseModelForNewChat" @changed="refreshHistory" />
         <nav v-if="view === 'settings'" class="settings-tabs" aria-label="训练助手设置分类">
           <button type="button" :disabled="savingModel" :aria-pressed="settingsTab === 'model'" @click="settingsTab = 'model'">模型</button>
           <button type="button" :disabled="savingModel" :aria-pressed="settingsTab === 'permissions'" @click="showPermissions">授权</button>
@@ -492,9 +514,8 @@ watch([open, index, status, () => props.fullPage, () => thread.value.turns.lengt
             <textarea v-model="thread.input" ref="input" rows="2" maxlength="1200" aria-label="向训练助手提问"
               placeholder="描述你想做的事" @keydown.enter="enter" />
             <div class="line">
-              <button class="composer-mode" type="button" :disabled="isBusy || savingModel" @click="settings(true)">
-                {{ loadingModels ? "读取模型…" : currentConnection ? currentConnection.model : "本地工具 · 不外发" }}
-              </button>
+              <AssistantModelPicker :connections="connections" :model="model" :loading="loadingModels"
+                :disabled="isBusy || savingModel" @choose="chooseModel" />
               <span v-if="adaptiveBusy" class="hint" role="status">正在准备会话…</span>
               <button class="action send-button" type="submit" aria-label="发送" title="发送"
                 :disabled="!modelReady || isBusy || !thread.input.trim() || ctx.loading">
@@ -502,10 +523,6 @@ watch([open, index, status, () => props.fullPage, () => thread.value.turns.lengt
               </button>
             </div>
           </form>
-          <p v-if="currentConnection" class="hint composer-hint">
-            {{ currentConnection.model }} · {{ currentConnection.endpoint }}。发送后可连续处理消息和有限工具结果，写操作仍需批准。请勿输入密钥。
-          </p>
-          <p v-else class="hint composer-hint">本地查询不外发；自主执行需要模型。</p>
         </footer>
       </div>
     </div>
@@ -594,10 +611,7 @@ summary { cursor:pointer; color:var(--agent-accent); }
 .composer textarea { background:transparent; width:100%; min-width:0; padding:4px 5px; border:0; color:inherit; outline:0;
   resize:vertical; min-height:52px; max-height:130px; }
 .composer .line { justify-content:space-between; min-width:0; }
-.training-agent .composer-mode { overflow:hidden; min-width:0; text-overflow:ellipsis; white-space:nowrap; text-align:left;
-  color:var(--agent-muted); font-size:12px; }
 .training-agent .send-button { padding:0; width:34px; height:34px; display:grid; place-items:center; flex:none; margin-left:auto; }
-.composer-hint { font-size:12px; margin:6px 3px 0; }
 .training-agent:not(.training-agent--page) .assistant-layout.history-visible { grid-template-rows:auto minmax(0,1fr); }
 .training-agent:not(.training-agent--page) .session-list { max-height:39dvh; border-right:0; border-bottom:1px solid var(--agent-line); }
 @media (min-width:1180px) {

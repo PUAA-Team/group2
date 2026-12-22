@@ -2,10 +2,12 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { api, ctx, navigate } from "@/stores/app";
 import { errorMessage } from "@/api/client";
+import AssistantModelPicker from "./AssistantModelPicker.vue";
 
 type Connection = { id: string; name: string; model: string; endpoint: string };
-const props = defineProps<{ initialRun: string; legacyArchive?: boolean }>();
-const emit = defineEmits<{ changed: [] }>();
+const props = defineProps<{ initialRun: string; legacyArchive?: boolean;
+  modelOptions?: Connection[]; modelsLoading?: boolean; modelSwitchDisabled?: boolean }>();
+const emit = defineEmits<{ changed: []; newModel: [id: string, draft: string] }>();
 const scope = ctx.workspace!.id;
 const path = "/workspaces/" + encodeURIComponent(scope) + "/adaptive-agents";
 const answer = ref(""), busy = ref(false), error = ref("");
@@ -134,6 +136,11 @@ async function act(kind: string, mode?: string) {
                                            { method: "POST", body });
     if (onScope()) { selected.value = data; if (kind === "resume") answer.value = ""; emit("changed"); }
   });
+}
+function startNewModel(id: string) {
+  if (busy.value || !onScope() || props.modelSwitchDisabled || props.modelsLoading ||
+      !props.modelOptions?.some(row => row.id === id)) return;
+  emit("newModel", id, answer.value);
 }
 async function submit() {
   const item = selected.value, text = answer.value.trim();
@@ -288,12 +295,10 @@ onUnmounted(() => { disposed = true; clearInterval(interval); });
         <textarea v-model="answer" ref="input" aria-label="继续对话" maxlength="800" rows="2" required
           :placeholder="canQueue ? '追加消息，等待当前处理完成' : '继续提问或补充条件'" @keydown.enter="enter" />
         <div class="reply-controls">
-          <span v-if="selected.model_target && !legacyArchive" class="muted disclosure"
-            :title="selected.model_target.endpoint">
-            {{ canQueue ? "当前处理结束后追加 · " : "" }}{{ selected.model_target.model }} · {{ selected.model_target.endpoint }}
-            <span>发送后可连续处理消息和有限工具结果，写操作仍需批准。请勿输入密钥。</span>
-          </span>
-          <span v-else class="muted">旧版记录 · 外发前仍需确认</span>
+          <AssistantModelPicker v-if="selected.model_target && !legacyArchive" :connections="modelOptions || []"
+            :pinned="selected.model_target" :loading="modelsLoading" :disabled="busy || modelSwitchDisabled"
+            @choose="startNewModel" />
+          <span v-else class="muted legacy-hint">旧版记录 · 外发前仍需确认</span>
           <button v-if="!terminal.has(selected.status)" class="icon-control stop" type="button" :disabled="busy"
             aria-label="停止助手" title="停止助手" @click="act('cancel')">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.4"/></svg>
@@ -351,7 +356,8 @@ onUnmounted(() => { disposed = true; clearInterval(interval); });
 .reply textarea { display:block; width:100%; min-width:0; padding:2px 5px; box-sizing:border-box; font:inherit; border:0; outline:0;
   background:transparent; color:inherit; resize:vertical; min-height:42px; max-height:110px; }
 .reply-controls { display:flex; gap:5px; align-items:center; }
-.reply-controls span { margin-right:auto; padding-left:5px; }
+.reply-controls .model-picker,.legacy-hint { margin-right:auto; }
+.legacy-hint { padding-left:5px; }
 .queued { margin:0 0 7px; padding:0; list-style:none; max-height:100px; overflow:auto; }
 .queued li { display:flex; align-items:center; gap:9px; border:1px solid var(--line); padding:1px 5px 1px 9px;
   border-radius:8px; margin-top:3px; font-size:12px; }
@@ -364,8 +370,6 @@ onUnmounted(() => { disposed = true; clearInterval(interval); });
 .activity-line ol { list-style:none; margin:5px 0 1px; padding:2px 0 0 11px; }
 .activity-line li { margin-bottom:4px; }
 .activity-line dl { border-left:1px solid var(--line); padding:4px 8px; font-size:12px; }
-.disclosure { min-width:0; overflow-wrap:anywhere; line-height:1.35; }
-.disclosure span { display:block; padding-left:0; }
 @media(max-width:550px) {
   .session-meta,.chat-controls,.chat-feed { padding-inline:12px; }
   .adaptive button.icon-control { width:38px; height:38px; }
