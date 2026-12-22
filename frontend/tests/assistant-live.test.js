@@ -77,3 +77,25 @@ test("指令标注保留输入修订并使用真实字段提交", async () => {
     assert.equal(body.value, "新输出");
   } finally { globalThis.FormData = Original; }
 });
+
+test("输出 Token 配置遵循服务端范围，不改变每日次数与默认值", async () => {
+  const ctx = context();
+  ctx.assistantOptions = { policy: { revision: 2, scopes: [] }, connections: [] };
+  const modal = { kind: "assistant-policy", workspaceId: "w1" };
+  assert.match(assistantDialog(modal, ctx).fields, /name="max_tokens" value="1024"[^>]*max="4096"/);
+  ctx.assistantOptions.policy_limits = { max_tokens: 8192 };
+  const html = assistantDialog(modal, ctx).fields;
+  assert.match(html, /name="max_tokens" value="1024"[^>]*max="8192"/);
+  assert.match(html, /name="daily_requests" value="30"[^>]*max="1000"/);
+  assert.match(html, /每次模型输出上限（Token）/);
+  assert.match(html, /实际输出仍受所选模型限制/);
+  const form = new FormData();
+  for (const [name, value] of Object.entries({ max_tokens: "8192", daily_requests: "30", max_samples: "5", max_characters: "12000" })) {
+    form.set(name, value);
+  }
+  await saveAssistant({ request(url, opts) {
+    assert.equal(url, "/workspaces/w1/assistant-policy");
+    assert.equal(opts.body.max_tokens, 8192);
+    assert.equal(opts.body.daily_requests, 30);
+  } }, modal, form, ctx);
+});
