@@ -106,7 +106,7 @@ def list_flows(db, actor, workspace_id):
     return [_view(db, actor, row, details=False) for row in rows]
 
 
-def create(db, actor, workspace_id, plan):
+def create(db, actor, workspace_id, plan, *, finalize=None):
     _baseline(db, actor, workspace_id, plan)
     if plan.hf:
         source_url(plan.hf.repo_id, plan.hf.file_path, plan.hf.revision)
@@ -119,6 +119,9 @@ def create(db, actor, workspace_id, plan):
     if existing:
         if existing.plan != values:
             raise Problem(409, "WORKFLOW_KEY_REUSED", "提交标识已用于不同计划")
+        if finalize:
+            finalize(existing)
+            commit(db)
         return _view(db, actor, existing)
     recent = db.scalar(select(func.count()).select_from(Flow).where(
         Flow.workspace_id == workspace_id, Flow.actor_id == actor.id, Flow.state.in_(ACTIVE)))
@@ -129,6 +132,8 @@ def create(db, actor, workspace_id, plan):
                 context={}, trace=[], approval={}, error={})
     db.add(item)
     audit(db, actor, "agent.workflow.create", item.id, item.workspace_id)
+    if finalize:
+        finalize(item)
     commit(db)
     return _view(db, actor, item)
 

@@ -81,3 +81,27 @@ class AgentWorkflow(Timestamp, Revision, Base):
     trace: Mapped[list] = mapped_column(JSON, default=list)
     error: Mapped[dict] = mapped_column(JSON, default=dict)
     retries: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class AdaptiveAgentRun(Timestamp, Revision, Base):
+    __tablename__ = "adaptive_agent_runs"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "actor_id", "request_key", name="uq_adaptive_agent_key"),
+        Index("ix_adaptive_agent_owner", "workspace_id", "actor_id", "created_at"),
+        Index("ix_adaptive_agent_due", "state", "next_at"),
+    )
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    request_key: Mapped[str] = mapped_column(String(64))
+    goal: Mapped[str] = mapped_column(String(800))
+    connection_id: Mapped[str] = mapped_column(String(40))
+    state: Mapped[str] = mapped_column(String(24))
+    next_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    round_count: Mapped[int] = mapped_column(Integer, default=0)
+    # Memory is private, and never forwarded wholesale to the model.
+    memory: Mapped[dict] = mapped_column(JSON)
+    pending: Mapped[dict] = mapped_column(JSON)
+    trace: Mapped[list] = mapped_column(JSON)
+    active_request_id: Mapped[str | None] = mapped_column(String(40))
+    workflow_id: Mapped[str | None] = mapped_column(String(40))

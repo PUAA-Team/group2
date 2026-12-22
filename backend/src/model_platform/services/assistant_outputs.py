@@ -7,6 +7,7 @@ import json
 
 from pydantic import ValidationError
 
+from ..adaptive_schemas import PlannerChoice
 from ..assistant_schemas import AgentOutput, AnnotationOutput, LogOutput, ParameterOutput
 from ..errors import Problem
 from ..job_schemas import TrainConfig
@@ -82,6 +83,11 @@ def _logs(output, binding):
 
 def normalize(purpose, text, binding):
     data = _object(text)
+    if purpose == "agent_step":
+        try:
+            return PlannerChoice.validate_python(data).model_dump(mode="json")
+        except ValidationError:
+            raise Problem(502, "INVALID_OUTPUT", "模型选择的工具或参数不在允许范围内") from None
     schemas = {"annotation": (AnnotationOutput, _annotation), "parameters": (ParameterOutput, None),
                "logs": (LogOutput, _logs), "agent": (AgentOutput, None)}
     schema, resolve = schemas[purpose]
