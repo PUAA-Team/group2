@@ -70,10 +70,12 @@ test("密码可见时切换为闭眼，隐藏时恢复睁眼，且两个密码�
   }
 });
 
-test("登录布局保留流程图、密码重置和按策略显示的注册入口", () => {
+test("极简登录入口仅显示一次平台品牌，保留重置和按策略开放的注册", () => {
   const closed = renderAuth({ platform_name: "<测试平台>" });
-  assert.match(closed, /准备数据.*运行训练.*评估模型.*发布服务/s);
-  assert.match(closed, /&lt;测试平台&gt;/);
+  assert.equal((closed.match(/&lt;测试平台&gt;/g) || []).length, 1);
+  assert.doesNotMatch(closed, /auth-flow|工作流程/);
+  assert.match(closed, /aria-labelledby="auth-title"/);
+  assert.match(closed, /<h1 id="auth-title">登录工作空间<\/h1>/);
   assert.match(closed, /data-form="login"/);
   assert.match(closed, /href="#\/reset-password"/);
   assert.doesNotMatch(closed, /href="#\/register"/);
@@ -83,7 +85,21 @@ test("登录布局保留流程图、密码重置和按策略显示的注册入�
   assert.match(invite, /data-form="register"/);
   assert.match(invite, /name="invitation" value="test-invite" required/);
   const open = renderAuth({ registration: true, self_registration_enabled: true });
-  assert.match(open, /<h1>注册账号<\/h1>/);
+  assert.match(open, /<h1 id="auth-title">注册账号<\/h1>/);
   assert.match(open, /autocomplete="new-password"/);
   assert.match(renderAuth({ reset: true }), /data-form="reset-password"/);
+});
+
+test("认证入口保留邀请提示、脱敏转义、关闭注册和首次设置状态", () => {
+  const invite = renderAuth({
+    registration: true, invitations_enabled: true, joining: true,
+    invitation: '"><test>', platform_name: '<test>',
+  }, '<bad>');
+  assert.match(invite, /注册后将继续/);
+  assert.match(invite, /name="invitation" value="&quot;&gt;&lt;test&gt;" required/);
+  assert.match(invite, /role="alert"[^>]*>&lt;bad&gt;/);
+  assert.doesNotMatch(invite, /<bad>|<test>/);
+  assert.doesNotMatch(renderAuth({ registration: true }), /data-form="register"/);
+  assert.match(renderAuth({ initialized: false, enabled: false }), /请联系管理员完成初始化/);
+  assert.match(renderAuth({ initialized: false, enabled: true }), /data-form="setup"/);
 });
