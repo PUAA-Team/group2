@@ -137,6 +137,7 @@ WORKFLOW_OPS = {
     "planner_models": ("智能体查询可用模型版本", ("models.read",)),
     "planner_resources": ("智能体查询授权训练资源", ("resources.read",)),
     "planner_services": ("智能体查询本人推理服务", ("services.read",)),
+    "planner_members": ("智能体查询本空间加入申请", ("members.manage",)),
     "planner_jobs": ("智能体查询本人任务与结果", ("training.read",)),
     "planner_observe": ("智能体读取本人实验回执", ("training.read", "datasets.read", "models.read")),
 }

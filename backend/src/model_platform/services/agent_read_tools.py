@@ -166,24 +166,32 @@ def lookup_jobs(db, run, choice, alias, *, services=False):
 
 
 def job_directory(db, run, choice, alias, *, services):
-    kinds = ("service",) if services else ("train", "evaluate")
+    kinds = ("service",) if services else ((choice.kind,) if choice.tool == "find_jobs" else ("train", "evaluate"))
     query = select(Job).where(Job.workspace_id == run.workspace_id, Job.created_by == run.actor_id, Job.kind.in_(kinds))
-    if choice.status:
+    if choice.status == "active":
+        action_states = ("queued", "preparing", "running", "stopping")
+        query = query.where(Job.status.in_((*action_states, "ready") if services else action_states))
+    elif choice.status:
         query = query.where(Job.status == choice.status)
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     jobs = db.scalars(query.order_by(Job.created_at.desc(), Job.id).offset((choice.page - 1) * PAGE).limit(PAGE)).all()
     value, card = _job_matches(run, jobs, alias, None)
     truncated = total > choice.page * PAGE
-    return {**value, "status": choice.status, "total": total, "page": choice.page, "truncated": truncated,
-            "next_page": choice.page + 1 if truncated and choice.page < 1000 else None}, {
-                **card, "total": total, "page": choice.page, "title": "本人推理服务" if services else "本人训练与评估"}
+    title = "本人推理服务" if services else ("本人训练" if kinds == ("train",) else
+            "本人评估" if kinds == ("evaluate",) else "本人训练与评估")
+    return {**value, "status": choice.status, "filter": choice.status, "total": total, "page": choice.page,
+            "truncated": truncated, "next_page": choice.page + 1 if truncated and choice.page < 1000 else None}, {
+                **card, "total": total, "page": choice.page, "title": title}
 
 
 def _job_matches(run, jobs, alias, match):
     remote, local = [], []
     for job in jobs[:PAGE]:
         ref = alias(run, "R", {"id": job.id, "kind": job.kind})
-        row = {"ref": ref, "kind": job.kind, "status": job.status}
+        code = (job.result or {}).get("failure_code")
+        row = {"ref": ref, "kind": job.kind, "status": job.status, "device": job.device_kind, "mock": job.mock,
+               "failure_code": code if code in {"OUT_OF_MEMORY", "RUNTIME_ERROR", "INPUT_ERROR", "EMPTY_DATASET",
+                                                "NON_FINITE_LOSS", "WORKER_LOST"} else None}
         remote.append(row)
         local.append({**row, "title": job.name, "path": "/runs/" + job.id})
     return {"match": match, "items": remote, "truncated": len(jobs) > PAGE}, {"kind": "jobs", "rows": local, "match": match}

@@ -32,12 +32,13 @@ from .resource_policies import configured_devices, node_accepts_tasks, purpose_m
 TOOL_PRIVILEGES = {"find_data": "planner_data", "find_models": "planner_models", "find_resources": "planner_resources",
                    "find_jobs": "planner_jobs", "observe_experiment": "planner_observe",
                    **dict.fromkeys(("lookup_jobs", "list_training_runs", "read_job_result", "compare_job_results"), "planner_jobs"),
-                   **dict.fromkeys(("list_datasets", "lookup_data"), "planner_data"),
+                   **dict.fromkeys(("list_datasets", "lookup_data", "find_annotation_sources", "find_annotation_batches"), "planner_data"),
+                   "list_workspace_joins": "planner_members",
                    "lookup_models": "planner_models", **dict.fromkeys(("lookup_services", "list_services"), "planner_services")}
 ROUTES = {"local_import": ("/datasets/new", "datasets.write"), "hf_import": ("/datasets/new?source=hf", "datasets.write"),
           "models": ("/models", "models.read"), "jobs": ("/runs", "training.read"), "resources": ("/monitor", "resources.read")}
 TERMINAL = {"done", "failed", "cancelled"}
-RUNNABLE = ("planning", "model", "tool", "tool_approval", "waiting_experiment", "waiting_tool")
+RUNNABLE = ("planning", "model", "tool", "tool_approval", "waiting_experiment", "waiting_tool", "fetching_hf")
 # Existing archived sessions retain their compatibility contract. Direct sessions have no turn cap.
 LEGACY_MAX_ROUNDS = 12
 MAX_CHAT_MESSAGES = 32
@@ -62,12 +63,14 @@ DIRECT_INSTRUCTION = BASE_INSTRUCTION + (
     "D/M/J/P/R/C 是会话工具回执代号。训练先找 D 和 M，再 create_train→submit_job→observe_job；"
     "不需要用户手建草稿，创建和提交先各批准一次。评估用成功训练和独立 D。"
     "推理用训练产物 M 或查询所得 checkpoint M：create_service→deploy_service→observe_service；已有服务用 lookup_services。"
-    "内部文字预测用 invoke_service 再 observe_call；预测内容只在平台卡片展示。仅写用户要求的变更。"
+    "文字预测用 invoke_service，已授权图像版本与下标用 invoke_image，然后 observe_call；内容只在本地卡片。"
+    "导入公开 HF 文件只能用用户指定仓库、原始文件路径与固定提交；不能扫描文件盘。仅写用户要求的变更。"
     "未产生模型产物、数据不独立或任务失败时不能宣称评估成功；可在适当步骤直接询问或结束。"
     "问有哪些数据集用 list_datasets（每个数据集一个条目）；问各版本用 find_data，有 next_page 才翻页。"
     "用户提到数据集名称/版本时优先 lookup_data（v2 填 version=2）；模型名称用 lookup_models。"
     "卡片本地有真实名称，对模型隐藏；不要要求用户找 D/M 代号。唯一精确回执可继续，多项或模糊候选先核对。"
-    "问既有任务用 lookup_jobs，以 R 读取指标或对比，优先唯一精确项；多个候选先澄清。"
+    "问任务列表用 find_jobs/list_training_runs，服务列表用 list_services；按 next_page 与 total 认清分页。"
+    "问既有任务用 lookup_jobs，以 R 读取指标或对比，优先唯一精确项；多个候选先澄清。任务真实名称在平台卡片。 "
     "authoritative_cards 表示用户已看到平台结果，不复述猜测的数值；未找到也要如实说明。"
     "prior_observations 是此前不同参数的回执；收到 repeated_read 后换方向或依据已有结果用 finish，勿重复。"
     "可以另填 progress（至多 240 字）向用户说明已经观察到的结果和下一步，不写推理过程、不承诺还未完成的动作。"
@@ -79,7 +82,7 @@ TOOLS = {
                   "page": "正整数；默认 1，后续按 next_page"},
     "find_models": {"task_type": "text_classification|image_classification|llm_sft"},
     "find_resources": {"device": "cpu|cuda", "purpose": "可选 train|evaluate|service；默认 train，可返回训练卡 G"},
-    "find_jobs": {"status": "active|queued|failed|succeeded"},
+    "find_jobs": {"status": "active|queued|failed|succeeded", "kind": "可选 train|evaluate；默认 train", "page": "正整数；默认 1"},
     "propose_experiment": {"dataset": "D代号", "model": "M代号", "evaluation": "可选D代号，不填则分层划分",
                            "device": "cpu|cuda", "epochs": "1..20", "batch_size": "1..64", "clean": "true|false"},
     "observe_experiment": {}, "navigate": {"destination": "local_import|hf_import|models|jobs|resources"},
@@ -1035,7 +1038,7 @@ def _registered_read(db, settings, actor, run, choice):
     elif name == "lookup_jobs":
         # A service lookup uses its own capability, not training.read.
         value, card = agent_read_tools.lookup_jobs(db, run, choice, _alias)
-    elif name in {"list_training_runs", "list_services"}:
+    elif direct_agent_tools.enabled(run) and name in {"find_jobs", "list_training_runs", "list_services"}:
         value, card = agent_read_tools.job_directory(db, run, choice, _alias, services=name == "list_services")
     elif name == "lookup_services":
         value, card = agent_read_tools.lookup_jobs(db, run, choice, _alias, services=True)
@@ -1102,6 +1105,7 @@ def run_once(sessions, settings):
         return False
     revision = None
     try:
+        claim = None
         with sessions() as db:
             db.execute(update(Run).where(Run.id == ident).values(revision=Run.revision)
                        .execution_options(synchronize_session=False))
@@ -1111,8 +1115,15 @@ def run_once(sessions, settings):
             revision = run.revision
             actor = db.get(User, run.actor_id)
             _access(db, actor, run.workspace_id)
+            if run.state == "fetching_hf":
+                raise Problem(409, "AGENT_IMPORT_INTERRUPTED", "公开导入中断；重新批准后才能再次下载")
             from .agent_graph import tick
             tick(db, actor, run, settings)
+            if run.state == "fetching_hf":
+                claim = (run.id, run.revision, run.pending["choice"], run.pending["max_bytes"])
+        if claim:
+            from .agent_asset_actions import finish_public_import
+            finish_public_import(sessions, settings, *claim)
     except SQLAlchemyError:
         raise
     except Exception as error:

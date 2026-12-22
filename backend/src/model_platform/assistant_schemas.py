@@ -56,7 +56,7 @@ class AgentQuery(Input):
 
 class AgentGrant(Input):
     tool: AgentTool | Literal["workflow_inspect", "workflow_prepare", "planner_data",
-                             "planner_models", "planner_resources", "planner_jobs", "planner_services", "planner_observe"]
+                             "planner_models", "planner_resources", "planner_jobs", "planner_services", "planner_members", "planner_observe"]
     mode: Literal["once", "always"]
     limit: StrictInt = Field(default=5, ge=1, le=10)
     job_id: str | None = Field(default=None, min_length=1, max_length=40)

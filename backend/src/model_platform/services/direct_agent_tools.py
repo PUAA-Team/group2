@@ -10,7 +10,7 @@ from ..job_models import Job
 from ..job_schemas import JobInput, TrainConfig
 from ..models import ModelAsset, ModelVersion
 from ..permissions import require_training_type, workspace_access
-from . import agent_platform_actions
+from . import agent_asset_actions, agent_platform_actions
 from .asset_lifecycle import ensure_active
 from .common import audit, commit
 from .data_operations import create_operation, publish_operation
@@ -26,10 +26,10 @@ ACTIONS = {
     "split_data": DATA_WRITE, "clean_data": DATA_WRITE, "augment_data": DATA_WRITE,
     "observe_data": DATA_READ, "publish_data": DATA_WRITE,
     "create_train": JOB_WRITE, "submit_job": JOB_WRITE, "observe_job": JOB_READ, "create_eval": JOB_WRITE,
-    **agent_platform_actions.ACTIONS,
+    **agent_platform_actions.ACTIONS, **agent_asset_actions.ACTIONS,
 }
 EXPERIMENT_WRITE = {"split_data", "clean_data", "augment_data", "publish_data", "create_train", "submit_job", "create_eval"}
-WRITE = EXPERIMENT_WRITE | agent_platform_actions.WRITE
+WRITE = EXPERIMENT_WRITE | agent_platform_actions.WRITE | agent_asset_actions.WRITE
 TOOLS = {
     "split_data": {"dataset": "未划分的 D", "seed": "0..2147483647 可选，默认42（各标签按 70/10/20 划分）"},
     "clean_data": {"dataset": "D", "deduplicate": "是否去重", "trim": "去首尾空白", "drop_unlabeled": "是否丢弃未标注项"},
@@ -44,7 +44,7 @@ TOOLS = {
     "submit_job": {"job": "草稿 J（提交真实任务，需要单独确认）"},
     "observe_job": {"job": "本人的训练或评估 J/R（等待真实结果，返回指标或模型产物是否可用）"},
     "create_eval": {"training": "成功且有产物的训练 J", "dataset": "独立测试 D"},
-    **agent_platform_actions.TOOLS,
+    **agent_platform_actions.TOOLS, **agent_asset_actions.TOOLS,
 }
 MAX_WAIT = timedelta(hours=12)
 
@@ -65,6 +65,8 @@ def check(db, actor, run, name, *, historical=False):
     workspace_access(db, actor, run.workspace_id, "assistants.use")
     for action in ACTIONS.get(name, ()):
         workspace_access(db, actor, run.workspace_id, action)
+    if name in agent_asset_actions.WRITE and not historical and run.memory.get("read_only"):
+        raise Problem(403, "AGENT_RUN_READ_ONLY", "只读会话不允许修改平台")
     if name in agent_platform_actions.ACTIONS:
         agent_platform_actions.check(db, actor, run, name, historical=historical)
     if name in EXPERIMENT_WRITE | {"submit_draft"} and not historical and not writes_enabled(run):
@@ -414,13 +416,15 @@ def execute(db, settings, actor, run, choice, alias, *, continuing=False):
         raise Problem(403, "AGENT_TOOL_NOT_OFFERED", "此运行不能调用该工具")
     check(db, actor, run, name)
     if not continuing and not run.pending.get("decision"):
-        fields = {"dataset", "model", "gpu", "job", "training", "preparation", "call"}
+        fields = {"dataset", "model", "gpu", "job", "training", "preparation", "call", "batch"}
         missing = {field: value for field, value in choice.model_dump(exclude_none=True).items()
                    if field in fields and value not in run.memory["catalog"]}
         if missing:
             _finish(db, actor, run, name, {"status": "missing_reference", "missing": missing,
                     "hint": "先调用查找、资源查询或草稿工具取得当前会话的有效代号，再继续。"})
             return commit(db)
+    if name in agent_asset_actions.ACTIONS:
+        return agent_asset_actions.execute(db, settings, actor, run, choice, alias)
     if name in agent_platform_actions.ACTIONS:
         return agent_platform_actions.execute(db, settings, actor, run, choice, continuing=continuing)
     if name in {"split_data", "clean_data", "augment_data"}:

@@ -121,12 +121,12 @@ def list_join_requests(db, actor, workspace_id):
     return [{**serialize(req_row), "account": user.account, "display_name": user.display_name} for req_row, user in rows]
 
 
-def review_join_request(db, actor, workspace_id, request_id, decision):
+def review_join_request(db, actor, workspace_id, request_id, decision, *, finalize=None):
     workspace_access(db, actor, workspace_id, "members.manage")
     req_row = db.scalar(select(WorkspaceJoinRequest).where(
         WorkspaceJoinRequest.id == request_id,
         WorkspaceJoinRequest.workspace_id == workspace_id,
-    ))
+    ).with_for_update())
     if req_row is None:
         raise Problem(404, "NOT_FOUND", "加入申请不存在")
     if req_row.status != "pending":
@@ -144,5 +144,7 @@ def review_join_request(db, actor, workspace_id, request_id, decision):
     req_row.reviewed_by = actor.id
     req_row.reviewed_at = utcnow()
     audit(db, actor, f"workspaces.join_review.{req_row.status}", req_row.id, workspace_id)
+    if finalize:
+        finalize(req_row)
     commit(db)
     return serialize(req_row)
