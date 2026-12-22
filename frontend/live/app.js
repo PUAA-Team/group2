@@ -140,7 +140,7 @@ async function load() {
       data = await api.request(`/admin/${ctx.tab === "groups" ? "groups" : "users"}?${query}&${filters}`, { signal });
     } else if (!ctx.forbidden && ctx.workspace && ctx.kind) {
       if (ctx.assetId) {
-        const [item, versions] = await Promise.all([api.request(`${base}/${ctx.kind}/${ctx.assetId}`, { signal }), api.request(`${base}/${ctx.kind}/${ctx.assetId}/versions?page=${ctx.page}&page_size=20`, { signal })]);
+        const [item, versions] = await Promise.all([api.request(`${base}/${ctx.kind}/${ctx.assetId}`, { signal }), api.request(`${base}/${ctx.kind}/${ctx.assetId}/versions?${ctx.kind === "models" ? query : `page=${ctx.page}&page_size=20`}`, { signal })]);
         data = { item: item.data, versions };
         if (ctx.kind === "datasets" && !item.data.archived && ctx.access.actions.includes("training.write")
             && versions.pagination?.total > versions.data.length) {

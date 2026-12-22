@@ -318,7 +318,7 @@ export async function load() {
       if (ctx.assetId) {
         const [item, versions] = await Promise.all([
           api.request(`${base}/${ctx.kind}/${ctx.assetId}`, { signal }),
-          api.request(`${base}/${ctx.kind}/${ctx.assetId}/versions?page=${ctx.page}&page_size=20`, { signal }),
+          api.request(`${base}/${ctx.kind}/${ctx.assetId}/versions?${ctx.kind === "models" ? query : `page=${ctx.page}&page_size=20`}`, { signal }),
         ]);
         data = { item: item.data, versions };
       } else {
