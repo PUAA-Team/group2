@@ -17,6 +17,7 @@ from model_platform.services.dataset_files import parse_samples
 from model_platform.services.presets import preset_content
 from test_compute import enrollment, registration
 from test_jobs import submit
+from test_training_websocket import ORIGIN, monitor
 from conftest import create_group
 
 
@@ -93,7 +94,8 @@ def wait_for(predicate, seconds=15):
     raise AssertionError("Worker did not produce expected local file")
 
 
-def test_real_cpu_segmentation_train_evaluate_invoke(app, admin, workspace, tmp_path):
+@pytest.mark.parametrize("telemetry", [False, True], ids=["legacy-worker", "negotiated-telemetry"])
+def test_real_cpu_segmentation_train_evaluate_invoke(app, admin, workspace, tmp_path, telemetry):
     pytest.importorskip("torch")
     pytest.importorskip("safetensors")
     import torch
@@ -122,6 +124,9 @@ def test_real_cpu_segmentation_train_evaluate_invoke(app, admin, workspace, tmp_
             path = f"/api/worker/v1/executions/{claimed['execution_id']}"
             root = tmp_path / job["id"]; root.mkdir()
             snapshot = {"run_dir": str(root), "device": {"kind": "cpu"}, "snapshot": job["snapshot"], "kind": job["kind"]}
+            if telemetry and job["kind"] == "train":
+                snapshot["telemetry_batch"] = client.get(path + "/control").json()["data"]["telemetry_batch"]
+                assert snapshot["telemetry_batch"] == 1
             for endpoint, field, filename in [("input", "dataset_path", "data.zip"), ("model", "model_path", "model.zip")]:
                 reply = client.get(f"{path}/{endpoint}")
                 if reply.status_code == 200:
@@ -135,9 +140,18 @@ def test_real_cpu_segmentation_train_evaluate_invoke(app, admin, workspace, tmp_
                 run_job(spec)
                 thread = None
             wait_for(lambda: (root / "events.jsonl").exists() and ("ready" in (root / "events.jsonl").read_text() if background else True))
-            for line in (root / "events.jsonl").read_text().splitlines():
-                receipt = client.post(path + "/events", json=json.loads(line))
-                assert receipt.status_code == 200, receipt.text
+            events = [json.loads(line) for line in (root / "events.jsonl").read_text().splitlines()]
+            if telemetry and job["kind"] == "train":
+                for index in range(0, len(events), 16):
+                    rows = events[index:index + 16]
+                    for _ in range(2):
+                        receipt = client.post(path + "/events/batch", json={"events": rows})
+                        assert receipt.status_code == 200, receipt.text
+                        assert receipt.json()["data"]["next_seq"] == rows[-1]["seq"] + 1
+            else:
+                for event in events:
+                    receipt = client.post(path + "/events", json=event)
+                    assert receipt.status_code == 200, receipt.text
             if not background:
                 if job["kind"] == "train":
                     response = client.post(path + "/artifact", files={"file": ("artifact.zip", (root / "artifact.zip").read_bytes())})
@@ -155,13 +169,56 @@ def test_real_cpu_segmentation_train_evaluate_invoke(app, admin, workspace, tmp_
         metrics = [json.loads(line)["payload"] for line in (train_root / "events.jsonl").read_text().splitlines()
                    if json.loads(line)["type"] == "metric"]
         assert len(metrics) == 9 and metrics[-1]["loss"] != metrics[0]["loss"]
+        assert all("val_mean_iou" in point and "val_foreground_dice" in point for point in metrics)
+        url = f"{base}/jobs/{train['id']}"
+        exported = admin.get(url + "/tensorboard")
+        assert exported.status_code == 200
+        assert b"iou/mean_validation" in exported.content and b"dice/foreground_validation" in exported.content
+        rows = admin.get(url + "/events").json()["data"]
+        distributions = [row for row in rows if row["type"] == "distribution"]
+        if telemetry:
+            assert [(row["payload"]["epoch"], row["payload"]["step"]) for row in distributions] == [
+                (metric["epoch"], metric["step"]) for metric in metrics]
+            assert all(0 < len(row["payload"]["tensors"]) <= 8 for row in distributions)
+            first, last = distributions[0]["payload"]["tensors"], distributions[-1]["payload"]["tensors"]
+            assert {entry["kind"] for entry in first} == {"weight", "gradient"}
+            name = "enc1.0.weight"
+            def conv(tensors):
+                return next(entry for entry in tensors if entry["kind"] == "weight" and entry["name"] == name)
+            assert conv(first)["p50"] != conv(last)["p50"]
+            assert b"parameters/weight/enc1.0.weight" in exported.content
+            assert b"parameters/gradient/enc1.0.weight" in exported.content
+            try:
+                from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+            except ImportError:
+                pass  # The release backend need not install TensorBoard.
+            else:
+                target = tmp_path / "events.out.tfevents.segmentation"
+                target.write_bytes(exported.content)
+                report = EventAccumulator(str(target), size_guidance={"histograms": 0}).Reload()
+                steps = [point["step"] for point in metrics]
+                for tag in ("iou/mean_validation", "dice/foreground_validation"):
+                    assert [point.step for point in report.Scalars(tag)] == steps
+                for kind in ("weight", "gradient"):
+                    assert [point.step for point in report.Histograms(f"parameters/{kind}/{name}")] == steps
+            after = distributions[0]["seq"] - 1
+            with admin.websocket_connect(monitor(workspace, train["id"], after), headers=ORIGIN) as stream:
+                frame = stream.receive_json()
+                assert frame["status"] == "succeeded"
+                assert frame["events"] == [row for row in rows if row["seq"] > after]
+                assert {row["execution_id"] for row in frame["events"]} == {distributions[0]["execution_id"]}
+                assert len({row["seq"] for row in frame["events"]}) == len(frame["events"])
+        else:
+            assert not distributions and b"parameters/" not in exported.content
         rejected = admin.post(base + "/jobs", json={"name": "训练图泄漏", "kind": "evaluate",
                                                     "model_version_id": trained_model, "dataset_version_id": same_pixels}).json()["data"]
         repeat = admin.post(f"{base}/jobs/{rejected['id']}/submit", headers={"If-Match": str(rejected["revision"])})
         assert repeat.status_code == 422 and repeat.json()["error"]["code"] == "EVALUATION_DATA_OVERLAP", repeat.text
         evaluation = submit(admin, base, {"name": "独立合成评估", "kind": "evaluate",
                                          "model_version_id": trained_model, "dataset_version_id": eval_data})
-        launch(evaluation)
+        evaluation_root, _, _ = launch(evaluation)
+        assert all(json.loads(line)["type"] != "distribution"
+                   for line in (evaluation_root / "events.jsonl").read_text().splitlines())
         assessed = admin.get(f"{base}/jobs/{evaluation['id']}").json()["data"]["result"]
         assert assessed["samples"] == 6 and assessed["valid_pixels"] == 6 * 128 * 128
         assert 0 < assessed["foreground_dice"] <= 1 and "segmentation_examples" not in assessed

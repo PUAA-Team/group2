@@ -13,6 +13,7 @@ from safetensors.torch import load, save
 from torch import nn
 
 from .epoch_metrics import EpochMetrics
+from .parameter_metrics import monitored_parameters, sample_parameters
 from .training_data import split_rows
 
 SIDE = 128
@@ -106,7 +107,7 @@ class Segmenter:
         with io.TextIOWrapper(archive.open("pairs.csv"), encoding="utf-8-sig", newline="") as stream:
             return list(csv.DictReader(stream))
 
-    def run_epoch(self, archive, rows, batch_size, optimizer=None, *, examples=False):
+    def run_epoch(self, archive, rows, batch_size, optimizer=None, *, examples=False, observation=None):
         self.model.train(optimizer is not None)
         matrix = torch.zeros((2, 2), dtype=torch.long)
         loss_sum = valid_total = 0
@@ -133,7 +134,13 @@ class Segmenter:
                     raise ValueError("分割损失为非有限值")
                 if optimizer is not None:
                     (loss / valid).backward()
+                    capture = observation is not None and start + len(images) == len(rows)
+                    if capture:
+                        parameters, samples = observation
+                        samples.extend(sample_parameters(parameters, "gradient"))
                     optimizer.step()
+                    if capture:
+                        samples.extend(sample_parameters(parameters, "weight"))
             predicted = logits.detach().argmax(dim=1)
             matrix += matrix_for(predicted, y)
             if examples:
@@ -154,11 +161,14 @@ class Segmenter:
         opt = torch.optim.Adam(self.model.parameters(), lr=cfg["learning_rate"])
         record = EpochMetrics(self.spec["device"])
         step = 0
+        parameters = monitored_parameters(self.model) if self.spec.get("telemetry_batch") == 1 else []
         with zipfile.ZipFile(self.spec["dataset_path"]) as archive:
             train, validation = split_rows(self.rows(archive), cfg["validation_ratio"], cfg["seed"], False)
             self.runtime.log(f"U-Net 像素分割：训练 {len(train)} 对、验证 {len(validation)} 对，设备 {self.device}")
             for epoch in range(1, cfg["epochs"] + 1):
-                fitted = self.run_epoch(archive, train, cfg["batch_size"], opt)
+                samples = []
+                fitted = self.run_epoch(archive, train, cfg["batch_size"], opt,
+                                        observation=(parameters, samples) if parameters else None)
                 assessed = self.run_epoch(archive, validation, cfg["batch_size"])
                 step += math.ceil(len(train) / cfg["batch_size"])
                 values = {"loss": fitted["loss"], "val_loss": assessed["loss"]}
@@ -169,6 +179,8 @@ class Segmenter:
                         values["val_" + field] = assessed[field]
                 self.runtime.log(f"Epoch {epoch} · loss {fitted['loss']:.4f} · 验证 mIoU {assessed['mean_iou']:.4f}")
                 self.runtime.emit("metric", record.record(epoch, step, opt, len(train), len(validation), **values))
+                if samples:
+                    self.runtime.emit("distribution", {"epoch": epoch, "step": step, "tensors": samples})
         self.runtime.check_stop()
         with zipfile.ZipFile(self.runtime.root / "artifact.zip", "w", compression=zipfile.ZIP_DEFLATED) as output:
             output.writestr("manifest.json", json.dumps(self.manifest(), ensure_ascii=False))
