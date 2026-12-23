@@ -5,7 +5,7 @@ from pydantic import Field, StrictBool, StrictFloat, StrictInt, TypeAdapter
 from .schemas import DatasetTaskType, Input
 
 Id = Annotated[str, Field(min_length=1, max_length=40)]
-Task = Literal["text_classification", "image_classification", "llm_sft"]
+Task = Literal["text_classification", "image_classification", "image_segmentation", "llm_sft"]
 Device = Literal["cpu", "cuda"]
 Label = Annotated[str, Field(min_length=1, max_length=800)]
 
@@ -48,6 +48,8 @@ class AgentChoice(Input):
 
 class FindData(AgentChoice):
     tool: Literal["find_data"]
+    query: str | None = Field(default=None, min_length=1, max_length=160)
+    partition: Literal["train", "validation", "test", "unassigned"] | None = None
     task_type: DatasetTaskType | None = None
     page: StrictInt = Field(default=1, ge=1, le=1000)
 
@@ -60,6 +62,7 @@ class ListDatasets(AgentChoice):
 
 class LookupData(AgentChoice):
     tool: Literal["lookup_data"]
+    partition: Literal["train", "validation", "test", "unassigned"] | None = None
     query: Annotated[str, Field(min_length=1, max_length=160)]
     version: StrictInt | None = Field(default=None, ge=1, le=2147483647)
     task_type: DatasetTaskType | None = None

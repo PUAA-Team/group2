@@ -37,7 +37,7 @@ TOOLS = {
     "observe_data": {"preparation": "P（等待划分、清洗或增强候选）"},
     "publish_data": {"preparation": "P（候选 review 后保存为本空间数据版本 D）"},
     "create_train": {"dataset": "D", "model": "M", "device": "cpu|cuda", "gpu": "可选，查询所得 CUDA G 代号",
-                     "name": "可选任务名", "epochs": "1..100", "batch_size": "1..64", "seed": "可选整数",
+                     "name": "可选任务名", "epochs": "可选1..100，默认3", "batch_size": "可选1..64，默认8", "seed": "可选整数",
                      "learning_rate": "可选 (0,1]", "validation_ratio": "可选 0.1..0.5",
                      "max_length": "可选 32..512", "lora_rank": "可选 4|8|16",
                      "min_memory_mb": "可选最小显存 MiB", "preemptible": "可选 true|false"},
@@ -313,7 +313,7 @@ def _draft(db, actor, run, choice):
 
     def checkpoint(job):
         _set_ref(run, ref, {"id": job.id, "name": job.name, "node_id": job.node_id, **fingerprint})
-        _finish(db, actor, run, choice.tool, {"job": ref, "kind": kind, "status": "draft"}, links=_job_link(job))
+        _finish(db, actor, run, choice.tool, {"job": ref, "kind": kind, "status": "draft", "next_tool": "submit_job", "requires_approval": True}, links=_job_link(job))
 
     create_job(db, actor, run.workspace_id, payload, finalize=checkpoint)
 

@@ -61,27 +61,27 @@ INSTRUCTION = BASE_INSTRUCTION + (
 DIRECT_INSTRUCTION = BASE_INSTRUCTION + (
     "使用各自工具直接行动，结合最新对话决定是否需要划分、创建草稿、提交、等待、评估或结束。"
     "D/M/J/P/R/C 是会话工具回执代号。训练先找 D 和 M，再 create_train→submit_job→observe_job；"
-    "不需要用户手建草稿，创建和提交先各批准一次。评估用成功训练和独立 D。"
+    "不需要用户手建草稿，创建和提交先各批准一次。用户委托选择参数时自行制定或省略使用默认，不反复询问。草稿状态不等于提交；用户要求完整训练则取得提交审批后继续，不能仅建稿就称完成。评估用成功训练和独立 D。"
     "推理用训练产物 M 或查询所得 checkpoint M：create_service→deploy_service→observe_service；已有服务用 lookup_services。"
     "文字预测用 invoke_service，已授权图像版本与下标用 invoke_image，然后 observe_call；内容只在本地卡片。"
     "导入公开 HF 文件只能用用户指定仓库、原始文件路径与固定提交；不能扫描文件盘。仅写用户要求的变更。"
     "未产生模型产物、数据不独立或任务失败时不能宣称评估成功；可在适当步骤直接询问或结束。"
-    "问有哪些数据集用 list_datasets（每个数据集一个条目）；问各版本用 find_data，有 next_page 才翻页。"
+    "问有哪些数据集用 list_datasets（每个数据集一个条目）；按主题查用 find_data 的 query（本地按名称筛选，不会外发目录名字），任务类型/分区可组合；total_unit=versions 是版本数而非数据集数，有 next_page 才翻页。训练优先 train，其次未划分；不能选择 test/validation。用户授权任选时，明确合适候选即可行动。"
     "查当前所在空间使用 platform_info 的 workspace 主题；平台会直接回答真实名称，不要猜测。"
     "用户提到数据集名称/版本时优先 lookup_data（v2 填 version=2）；模型名称用 lookup_models。"
     "卡片本地有真实名称，对模型隐藏；不要要求用户找 D/M 代号。唯一精确回执可继续，多项或模糊候选先核对。"
     "问任务列表用 find_jobs/list_training_runs，服务列表用 list_services；按 next_page 与 total 认清分页。"
     "问既有任务用 lookup_jobs，以 R 读取指标或对比，优先唯一精确项；多个候选先澄清。任务真实名称在平台卡片。 "
     "authoritative_cards 表示用户已看到平台结果，不复述猜测的数值；未找到也要如实说明。"
-    "prior_observations 是此前不同参数的回执；收到 repeated_read 后换方向或依据已有结果用 finish，勿重复。"
+    "优先处理 current_request，goal 只是最初目标；recent_user_requests 保留此前用户要求，用于理解简短补充。turn_observation_tools 标记本轮产生的新回执；旧回执仅作引用，不要把旧问题当作本轮答案。prior_observations 是此前不同参数的回执；收到 repeated_read 后换方向或依据已有结果用 finish，勿重复。"
     "可以另填 progress（至多 240 字）向用户说明已经观察到的结果和下一步，不写推理过程、不承诺还未完成的动作。"
 )
 
 
 TOOLS = {
-    "find_data": {"task_type": "可选 text_classification|text_multilabel|image_classification|llm_sft；省略查所有",
-                  "page": "正整数；默认 1，后续按 next_page"},
-    "find_models": {"task_type": "text_classification|image_classification|llm_sft"},
+    "find_data": {"task_type": "可选 text_classification|text_multilabel|image_classification|image_segmentation|llm_sft；省略查所有",
+                  "page": "正整数；默认 1，后续按 next_page", "query": "可选名称关键词", "partition": "可选 train|validation|test|unassigned"},
+    "find_models": {"task_type": "text_classification|image_classification|image_segmentation|llm_sft"},
     "find_resources": {"device": "cpu|cuda", "purpose": "可选 train|evaluate|service；默认 train，可返回训练卡 G"},
     "find_jobs": {"status": "active|queued|failed|succeeded", "kind": "可选 train|evaluate；默认 train", "page": "正整数；默认 1"},
     "propose_experiment": {"dataset": "D代号", "model": "M代号", "evaluation": "可选D代号，不填则分层划分",
@@ -357,7 +357,8 @@ def _start_message(run, message):
     run.memory = {**run.memory, "answer": message["text"], "progress_checks": [], "model_retries": 0,
                   "read_only": bool(run.memory.get("read_only") or _read_only(message["text"])),
                   "repeated_read": None, "used_read_recovery": False, "turn_has_cards": False,
-                  "turn_workspace_answer": None, "turn_has_other_results": False}
+                  "turn_workspace_answer": None, "turn_has_other_results": False,
+                  "turn_observation_tools": [], "turn_last_tool": None, "turn_job_checkpoint": None}
     run.pending, run.active_request_id = {}, None
     _event(run, "收到后续消息")
     _state(run, "planning")
@@ -633,6 +634,10 @@ def _prepare(db, actor, run, settings):
         messages = [item for item in _messages(run) if not item.get("local_only")]
         # Context window, not execution budget: keep the original goal, latest input, tools
         # and observation projection, and fit as much recent conversation as policy permits.
+        context["current_request"] = run.memory.get("answer") or run.goal
+        context["turn_observation_tools"] = run.memory.get("turn_observation_tools", [])
+        # Assistant progress messages must not evict the user request that a short follow-up refers to.
+        context["recent_user_requests"] = [item["text"] for item in messages if item["role"] == "user"][-4:-1]
         context["conversation"] = [{"role": item["role"], "text": item["text"]} for item in messages[-8:]]
         evidence = list(run.memory.get("read_evidence", []))
         newest = {item["tool"]: item["key"] for item in evidence}
@@ -660,6 +665,9 @@ def _prepare(db, actor, run, settings):
         text = encode()
     while context.get("prior_observations") and len(instruction) + len(text) > policy["max_characters"]:
         context["prior_observations"].pop(0)
+        text = encode()
+    while context.get("recent_user_requests") and len(instruction) + len(text) > policy["max_characters"]:
+        context["recent_user_requests"].pop(0)
         text = encode()
     if len(instruction) + len(text) > policy["max_characters"]:
         raise Problem(422, "PREVIEW_TOO_LARGE", "平台限制不足以预览本轮工具，请核对空间文字额度")
@@ -723,7 +731,7 @@ def _observe(run, tool, value, *, links=None, card=None, local_workspace_answer=
         # Compare the requested operation and its real receipt, not the latest unrelated result.
         # Keep lookup text out of the outward observation memory: the user input already contains it.
         arguments = {**parameters}
-        if "query" in arguments:
+        if isinstance(arguments.get("query"), str):
             arguments["query"] = arguments["query"].strip().lower()
         key = sha256(json.dumps([tool, arguments], sort_keys=True, separators=(",", ":"),
                                 ensure_ascii=False).encode()).hexdigest()
@@ -757,6 +765,14 @@ def _observe(run, tool, value, *, links=None, card=None, local_workspace_answer=
         run.memory = {**run.memory, "repeated_read": None}
     observations = {**_public_observations(run), tool: value}
     run.memory = {**run.memory, "observations": observations}
+    if direct:
+        checkpoint = run.memory.get("turn_job_checkpoint")
+        if tool in {"create_train", "create_eval", "submit_job"} and value.get("job"):
+            checkpoint = {"tool": tool, "job": value["job"], "status": value.get("status")}
+        elif tool == "observe_job" and checkpoint and checkpoint["job"] in value:
+            checkpoint = None
+        run.memory = {**run.memory, "turn_last_tool": tool, "turn_job_checkpoint": checkpoint,
+                      "turn_observation_tools": list(dict.fromkeys([*run.memory.get("turn_observation_tools", []), tool]))}
     if direct and card:
         topic = "platform:" + value["topic"] if tool == "platform_info" else tool
         run.memory = {**run.memory, "turn_has_cards": True,
@@ -1103,6 +1119,12 @@ def _navigate(db, actor, run, choice):
 def _finish_reply(db, run, choice):
     local = run.memory.get("turn_workspace_answer") if not run.memory.get("turn_has_other_results") else None
     note = local or _clean_text(choice.note)
+    if direct_agent_tools.enabled(run) and not local:
+        checkpoint = run.memory.get("turn_job_checkpoint") or {}
+        if checkpoint.get("tool") in {"create_train", "create_eval"} and checkpoint.get("status") == "draft":
+            note = "已创建任务草稿，尚未提交或启动。还需提交工具及独立批准。"
+        elif checkpoint.get("tool") == "submit_job" and checkpoint.get("status") == "queued":
+            note = "任务已提交并进入队列，尚未确认开始训练。"
     # Values on a platform card are authoritative; don't repeat metric claims from free model text.
     if not local and run.memory.get("turn_has_cards") and re.search(r"[0-9０-９%％]", note):
         note = "结果与口径说明请以上方的平台卡片为准。"
