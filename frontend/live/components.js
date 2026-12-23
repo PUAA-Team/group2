@@ -2,7 +2,7 @@ import { ADMIN_NAV, badge, breadcrumb, card, escapeHtml as e, icon, NAV_GROUPS, 
 export { badge, breadcrumb, card, e, icon, pageHeader };
 export const pageTitle = path => [...NAV_GROUPS.flatMap(group => group.children), ...ADMIN_NAV].find(([, href]) => path === href || path.startsWith(`${href}/`))?.[0] || "工作空间";
 
-export const TASKS = { text_classification: "文本分类", image_classification: "图像分类", llm_sft: "指令微调" };
+export const TASKS = { text_classification: "文本分类", image_classification: "图像分类", image_segmentation: "图像语义分割", llm_sft: "指令微调" };
 export const DATASET_TASKS = { ...TASKS, text_multilabel: "文本多标签分类" };
 export const ACTIONS = [
   ["workspaces.create", "创建空间"], ["members.manage", "管理成员"], ["models.read", "查看模型"],

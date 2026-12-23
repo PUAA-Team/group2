@@ -11,6 +11,7 @@ TRAINERS = [
     {"id": "image-classifier-v1", "task_type": "image_classification", "name": "TinyCNN 图像分类", "execution_available": True},
     {"id": "text-cnn-v1", "task_type": "text_classification", "name": "Tiny TextCNN 文本分类", "execution_available": True},
     {"id": "image-depthwise-v1", "task_type": "image_classification", "name": "Depthwise CNN 图像分类", "execution_available": True},
+    {"id": "image-unet-v1", "task_type": "image_segmentation", "name": "小型 U-Net 图像分割", "execution_available": True},
     {"id": "qwen-lora-v1", "task_type": "llm_sft", "name": "Qwen LoRA", "execution_available": True},
     {"id": SMOLLM2_TRAINER, "task_type": "llm_sft", "name": "SmolLM2‑135M LoRA", "execution_available": True},
 ]

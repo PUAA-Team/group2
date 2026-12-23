@@ -30,6 +30,14 @@ def image_template(actor: Actor, db: Db):
     return Response(content, media_type="application/zip", headers={"Content-Disposition": 'attachment; filename="image-template.zip"'})
 
 
+@router.get("/api/v1/dataset-templates/image-segmentation")
+def segmentation_template(actor: Actor, db: Db):
+    from ..services.presets import preset_content
+    require_action(db, actor, "datasets.read")
+    filename, content = preset_content("image_segmentation")
+    return Response(content, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
 @router.get(base, response_model=PageEnvelope[DatasetOut])
 def list_datasets(workspace_id: str, request: Request, actor: Actor, db: Db,
                   page: Page = 1, page_size: PageSize = 20, q: Search = ""):
@@ -164,7 +172,7 @@ def version_report(workspace_id: str, dataset_id: str, version_id: str, request:
     total = len(rows)
     empty_labels = 0
     distribution = []
-    if dataset.task_type != "llm_sft":
+    if dataset.task_type not in {"llm_sft", "image_segmentation"}:
         counter = (Counter(label for row in rows for label in label_list(row["labels"]))
                    if dataset.task_type == "text_multilabel" else
                    Counter(row.get("label") or "" for row in rows))

@@ -3,7 +3,9 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import JSONResponse
 
-from ..errors import response
+from ..errors import Problem, response
+from ..permissions import workspace_access
+from ..services.jobs import get_job
 from ..services.reports import comparison_csv, comparison_report, with_comparison_baseline
 from ..services.result_views import compare_evaluations, call_history, call_statistics
 from ..services.service_calls import rotate_key
@@ -53,6 +55,16 @@ def statistics(workspace_id: str, job_id: str, request: Request, actor: Actor, d
 @router.post("/service-keys/{key_id}/rotate")
 def rotate(workspace_id: str, key_id: str, request: Request, actor: Actor, db: Db):
     return response(request, rotate_key(db, actor, workspace_id, key_id))
+
+
+@router.get("/jobs/{job_id}/segmentation-examples")
+def segmentation_examples(workspace_id: str, job_id: str, request: Request, actor: Actor, db: Db, output: Response):
+    workspace_access(db, actor, workspace_id, "datasets.read")
+    job = get_job(db, actor, workspace_id, job_id)
+    if job.kind != "evaluate" or job.snapshot.get("task_type") != "image_segmentation" or job.status != "succeeded":
+        raise Problem(404, "NOT_FOUND", "没有可展示的分割评估样本")
+    output.headers["Cache-Control"] = "private, no-store"
+    return response(request, (job.result or {}).get("segmentation_examples", []))
 
 
 @router.get("/jobs/{job_id}/error-samples")

@@ -16,8 +16,9 @@ TARGETS = {
     'text_multilabel': [('text', True), ('labels', False)],
     'llm_sft': [('instruction', True), ('input', False), ('output', True)],
     'image_classification': [('filename', True), ('label', False)],
+    'image_segmentation': [('filename', True), ('mask', True)],
 }
-SUFFIX = {'text_classification': '.csv', 'text_multilabel': '.csv', 'llm_sft': '.jsonl', 'image_classification': '.zip'}
+SUFFIX = {'text_classification': '.csv', 'text_multilabel': '.csv', 'llm_sft': '.jsonl', 'image_classification': '.zip', 'image_segmentation': '.zip'}
 
 
 def prepare_archive(content, task, filename):
@@ -60,10 +61,10 @@ def source_rows(content, task, filename, max_samples):
     if task not in TARGETS or Path(filename).suffix.lower() != SUFFIX[task]:
         raise Problem(415, 'UNSUPPORTED_FORMAT', '当前任务不支持此文件格式')
     try:
-        if task == 'image_classification':
+        if task in {'image_classification', 'image_segmentation'}:
             with zipfile.ZipFile(io.BytesIO(content)) as archive:
                 validate_archive(archive)
-                text = archive.read('labels.csv').decode('utf-8-sig')
+                text = archive.read('pairs.csv' if task == 'image_segmentation' else 'labels.csv').decode('utf-8-sig')
         else:
             text = content.decode('utf-8-sig')
         if task == 'llm_sft':
@@ -146,12 +147,13 @@ def normalize_upload(content, task, filename, max_samples, mapping=None):
         text = io.StringIO(newline='')
         writer = csv.DictWriter(text, fieldnames=list(targets)); writer.writeheader(); writer.writerows(rows)
         normalized = text.getvalue().encode()
-        if task == 'image_classification':
+        if task in {'image_classification', 'image_segmentation'}:
+            table_name = 'pairs.csv' if task == 'image_segmentation' else 'labels.csv'
             output = io.BytesIO()
             with zipfile.ZipFile(io.BytesIO(content)) as source, zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as target:
                 for info in source.infolist():
                     # 保留条目时间和压缩方式，预览与正式上传产生相同字节；不修改正在读取的ZipInfo。
-                    target.writestr(copy(info), normalized if info.filename == 'labels.csv' else source.read(info))
+                    target.writestr(copy(info), normalized if info.filename == table_name else source.read(info))
             normalized = output.getvalue()
     output_name = 'mapped' + SUFFIX[task]
     parsed, metadata = parse_samples(normalized, task, output_name, max_samples)

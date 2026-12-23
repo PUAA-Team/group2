@@ -45,6 +45,14 @@ export async function loadDataWorkflow(api, ctx, signal) {
 
 export function renderSampleTable(ctx, data, taskType, imageBase) {
   if (!data) return "";
+  if (taskType === "image_segmentation") {
+    const rows = data.samples.map(row => [row.index + 1,
+      raw(`<img class="data-thumbnail" src="${e(imageBase(row.index))}/image" alt="原图 ${row.index + 1}" loading="lazy">`),
+      raw(`<img class="data-thumbnail" src="${e(imageBase(row.index))}/mask" alt="标注 ${row.index + 1}" loading="lazy">`),
+      row.filename, row.mask, `${row.width} × ${row.height}`]);
+    return table(["序号", "图像", "标注掩码", "图像路径", "掩码路径", "分辨率"], rows) +
+      pager({page: data.page, page_size: data.page_size, total: data.total});
+  }
   const rows = data.samples.map(row => [raw(tag(row.index + 1)), ...(taskType === "image_classification" ? [raw(`<img class="data-thumbnail" src="${e(imageBase(row.index))}" alt="样本${row.index + 1}" loading="lazy"/>`), row.filename, raw(tag(row.label || "未标注"))] : taskType === "llm_sft" ? [row.instruction, raw(`<div class="data-sample-text">${e(row.input)}</div>`), raw(`<div class="data-sample-text">${e(row.output)}</div>`)] : [raw(`<div class="data-sample-text">${e(row.text)}</div>`), raw(row.labels ? row.labels.split("|").map(tag).join(" ") : tag(row.label || "未标注"))])]);
   return table(taskType === "image_classification" ? ["序号", "图片", "文件", "标签"] : taskType === "llm_sft" ? ["序号", "指令", "输入", "输出"] : ["序号", "文本", "标签"], rows) + pager({ page: data.page, page_size: data.page_size, total: data.total });
 }
@@ -52,8 +60,8 @@ export function renderSampleTable(ctx, data, taskType, imageBase) {
 function samplesPage(ctx) {
   const { item, versions, version, samples } = ctx.data;
   const base = `/api/v1/workspaces/${ctx.workspace.id}/dataset-versions/${version?.id}`;
-  return breadcrumb([["数据集", "/datasets"], [item.name, `/datasets/${item.id}`], ["样本"]]) + pageHeader(item.name, "", version ? `<a class="btn btn-secondary" href="${base}/download">下载版本</a>${can(ctx, "datasets.write") ? btn("新建标注", "data-new-annotation", version.id, "primary") : ""}` : "") +
-    `<div class="toolbar"><select class="select" data-query-filter="version" aria-label="数据版本">${options(versions.map(value => [value.id, `v${value.number} · ${value.filename}`]), version?.id)}</select><div class="heading-actions">${tag(DATASET_TASKS[item.task_type])}${version?.provenance.partition ? tag(PARTITIONS[version.provenance.partition]) : ""}${Object.entries(samples?.labels || {}).map(([label, count]) => tag(`${label} ${count}`)).join("")}</div></div>` + renderSampleTable(ctx, samples, item.task_type, index => `${base}/images/${index}`);
+  return breadcrumb([["数据集", "/datasets"], [item.name, `/datasets/${item.id}`], ["样本"]]) + pageHeader(item.name, "", version ? `<a class="btn btn-secondary" href="${base}/download">下载版本</a>${can(ctx, "datasets.write") && item.task_type !== "image_segmentation" ? btn("新建标注", "data-new-annotation", version.id, "primary") : ""}` : "") +
+    `<div class="toolbar"><select class="select" data-query-filter="version" aria-label="数据版本">${options(versions.map(value => [value.id, `v${value.number} · ${value.filename}`]), version?.id)}</select><div class="heading-actions">${tag(DATASET_TASKS[item.task_type])}${version?.provenance.partition ? tag(PARTITIONS[version.provenance.partition]) : ""}${Object.entries(samples?.labels || {}).map(([label, count]) => tag(`${label} ${count}`)).join("")}</div></div>` + renderSampleTable(ctx, samples, item.task_type, index => item.task_type === "image_segmentation" ? `${base}/segmentation/${index}` : `${base}/images/${index}`);
 }
 
 function operationDetail(ctx) {

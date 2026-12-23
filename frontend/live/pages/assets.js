@@ -26,7 +26,7 @@ export function renderAssetDetail(kind, ctx) {
   const trainableVersion = models ? versions.at(-1) : (ctx.data.trainingVersions || versions).filter(version => version.status === 'available' && !['validation', 'test'].includes(version.provenance?.partition)).sort((a, b) => a.number - b.number).at(-1);
   const rows = versions.map(version => models
     ? [raw(tag(version.version)), raw(`<span class="live-break">${e(version.source_ref)}</span>`), version.size_bytes == null ? "—" : `${(version.size_bytes / 1024).toFixed(1)} KiB`, raw(badge(version.status === "available" ? "可训练" : "已登记")), date(version.created_at)]
-    : [raw(tag(`v${version.number}`)), version.filename, version.format.toUpperCase(), version.sample_count, `${(version.size_bytes / 1024).toFixed(1)} KiB`, raw(tag(({train:"训练集",validation:"验证集",test:"测试集"})[version.provenance?.partition] || ({annotation:"人工标注",clean:"数据清洗",augment:"数据增强"})[version.provenance?.operation] || "上传")), raw(badge(datasetStatus(version))), raw(`<div class="live-row-actions"><a class="btn btn-secondary" href="#/datasets/${e(item.id)}/samples?version=${e(version.id)}">浏览样本</a><a class="btn btn-secondary" href="/api/v1/workspaces/${e(ctx.workspace.id)}/dataset-versions/${e(version.id)}/download">下载</a>${btn("校验报告", "dataset-report", `${item.id}:${version.id}`)}${write ? btn("处理", "data-new-operation", `clean:${version.id}`) : ""}</div>`)]);
+    : [raw(tag(`v${version.number}`)), version.filename, version.format.toUpperCase(), version.sample_count, `${(version.size_bytes / 1024).toFixed(1)} KiB`, raw(tag(({train:"训练集",validation:"验证集",test:"测试集"})[version.provenance?.partition] || ({annotation:"人工标注",clean:"数据清洗",augment:"数据增强"})[version.provenance?.operation] || "上传")), raw(badge(datasetStatus(version))), raw(`<div class="live-row-actions"><a class="btn btn-secondary" href="#/datasets/${e(item.id)}/samples?version=${e(version.id)}">浏览样本</a><a class="btn btn-secondary" href="/api/v1/workspaces/${e(ctx.workspace.id)}/dataset-versions/${e(version.id)}/download">下载</a>${btn("校验报告", "dataset-report", `${item.id}:${version.id}`)}${write && item.task_type !== "image_segmentation" ? btn("处理", "data-new-operation", `clean:${version.id}`) : ""}</div>`)]);
   return breadcrumb([[models ? "模型仓库" : "数据集", `/${kind}`], [item.name]]) +
       pageHeader(item.name, "", actions) + `<div class="live-detail-meta">${tag((models ? TASKS : DATASET_TASKS)[item.task_type])}${item.archived ? tag('已归档') : ''}</div>` +
     fieldsInfo(metadata) + `<div class="section-heading"><h2>历史版本</h2>${!models && uploadSupported ? btn("下载模板", "template", item.task_type) : ""}</div>` +
@@ -34,10 +34,14 @@ export function renderAssetDetail(kind, ctx) {
     table(models ? ["版本", "模型来源", "文件大小", "状态", "登记时间"] : ["版本", "文件", "格式", "样本数", "大小", "来源", "状态", "操作"], rows, models && ctx.q ? "没有匹配的版本" : "暂无版本") +
     (!models && item.task_type === "text_multilabel" ? '<div class="notice">多标签数据已可导入和处理；训练、评估与推理需接入对应模型和训练器。</div>' : "") +
     (can(ctx, "training.write") && trainableVersion && !item.archived && (models || item.task_type !== "text_multilabel") ? `<div class="heading-actions console-section-actions"><a class="btn btn-primary" href="#/train/new?${models ? "model_version" : "dataset_version"}=${e(trainableVersion.id)}">新建训练</a></div>` : "") +
-    pager(ctx.data.versions?.pagination) + (!models && ctx.data.preview ? renderPreview(ctx.data.preview) : "");
+    pager(ctx.data.versions?.pagination) + (!models && ctx.data.preview ? renderPreview(ctx.data.preview, item.task_type === "image_segmentation" ? ctx.workspace.id : null) : "");
 }
 
-export function renderPreview(preview) {
+export function renderPreview(preview, segmentationWorkspace = null) {
+  if (segmentationWorkspace) {
+    const base = `/api/v1/workspaces/${encodeURIComponent(segmentationWorkspace)}/dataset-versions/${encodeURIComponent(preview.version_id)}/segmentation`;
+    return `<div class="section-heading" id="samples"><h2>图像和掩码配对</h2>${tag(`共 ${preview.total} 对`)}</div><div class="seg-grid">${preview.samples.slice(0, 6).map((row,index) => `<figure><div class="seg-pair"><img alt="原图" src="${base}/${index}/image" loading="lazy"><img alt="标注掩码" src="${base}/${index}/mask" loading="lazy"></div><figcaption>${e(row.filename)} · ${e(row.width)} × ${e(row.height)}</figcaption></figure>`).join("")}</div>`;
+  }
   const keys = Object.keys(preview.samples[0] || {});
   return `<div class="section-heading" id="samples"><h2>样本预览</h2>${tag(`共 ${preview.total} 条`)}</div>` +
     table(keys, preview.samples.map(row => keys.map(key => raw(`<div class="live-sample">${e(row[key])}</div>`))));

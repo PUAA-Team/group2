@@ -102,4 +102,7 @@ def preview(settings, dataset, version, limit):
     rows, metadata = parse_samples(content, dataset.task_type, version.filename, max(settings.max_samples, version.sample_count))
     if metadata["sha256"] != version.sha256:
         raise Problem(409, "CONFLICT", "版本文件完整性校验失败")
-    return {"version_id": version.id, "samples": rows[:limit], "total": version.sample_count}
+    samples = rows[:limit]
+    if dataset.task_type == "image_segmentation":
+        samples = [{key: value for key, value in row.items() if key != "image_sha256"} for row in samples]
+    return {"version_id": version.id, "samples": samples, "total": version.sample_count}

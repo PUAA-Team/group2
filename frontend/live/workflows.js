@@ -37,7 +37,11 @@ export async function loadWorkflow(api, ctx, signal) {
     const wsLive = job.kind === "train" && ctx.trainingPush && !ended.includes(job.status) && ctx.data.item?.id === job.id;
     const events = wsLive ? (ctx.data.events || []).slice() : await readEvents(api, base, job, ctx.data, signal);
     data = { item: job, events };
-    if (job.kind === 'evaluate' && job.status === 'succeeded') data.evaluationSummary = (await api.request(`${base}/jobs/${job.id}/evaluation-summary`, { signal })).data;
+    if (job.kind === 'evaluate' && job.status === 'succeeded') {
+      data.evaluationSummary = (await api.request(`${base}/jobs/${job.id}/evaluation-summary`, { signal })).data;
+      if (job.snapshot?.task_type === "image_segmentation" && can(ctx, "datasets.read"))
+        data.segmentationExamples = (await api.request(`${base}/jobs/${job.id}/segmentation-examples`, { signal })).data;
+    }
     if (job.kind === "service") {
       const history = new URLSearchParams({ page: ctx.page || 1, page_size: 20 });
       if (ctx.params.get("call_status")) history.set("status", ctx.params.get("call_status"));
@@ -114,13 +118,38 @@ function detail(ctx) {
     ]) : job.status === "succeeded" ? `<div class="section-heading"><h2>执行结果</h2><div class="heading-actions">${job.artifact_sha256 ? `<a class="btn btn-secondary" href="/api/v1/workspaces/${e(ctx.workspace.id)}/jobs/${e(job.id)}/artifact">下载产物</a>` : ""}${job.output_model_version_id && can(ctx, "training.write") ? btn("创建评估", "workflow-evaluate", job.output_model_version_id) : ""}${job.output_model_version_id && can(ctx, "services.write") ? btn("部署服务", "workflow-deploy", job.output_model_version_id, "primary") : ""}</div></div>` + fieldsInfo([...metricValues(result).map(([key, value]) => [key, e(value)]), ...["samples", "training_samples", "validation_samples", "response_tokens", "perplexity"].filter(key => result[key] !== undefined).map(key => [({ samples: "样本数", training_samples: "训练样本", validation_samples: "验证样本", response_tokens: "响应 Token", perplexity: "困惑度" })[key], e(Number(result[key]).toFixed(key === "perplexity" ? 3 : 0))])]) +
     (result.confusion_matrix ? `<div class="section-heading"><h2>混淆矩阵</h2>${tag("行：实际 / 列：预测")}</div>` + table(["类别", ...result.labels], result.confusion_matrix.map((row, i) => [result.labels[i], ...row])) : "") : "";
   const prediction = ctx.callResult?.job_id === job.id ? ctx.callResult.result : null;
-  const predictionHtml = prediction?.label ? fieldsInfo([["分类结果", tag(prediction.label)]]) : prediction ? `<pre class="execution-output">${e(typeof prediction.text === "string" ? prediction.text : JSON.stringify(prediction, null, 2))}</pre>` : "";
+  const predictionHtml = job.snapshot?.task_type === "image_segmentation" && prediction?.mask_png ? segmentationPrediction(ctx, job, prediction) : prediction?.label ? fieldsInfo([["分类结果", tag(prediction.label)]]) : prediction ? `<pre class="execution-output">${e(typeof prediction.text === "string" ? prediction.text : JSON.stringify(prediction, null, 2))}</pre>` : "";
   const invoke = job.kind === "service" && can(ctx, "services.invoke") ? `<div class="section-heading"><h2>调用测试</h2>${btn("发送请求", "workflow-invoke", job.id, "primary", job.status !== "ready")}</div>${predictionHtml}` : "";
   return breadcrumb([[titles[job.kind], job.kind === "train" ? "/runs" : job.kind === "service" ? "/services" : "/evaluation"], [job.name]]) + pageHeader(job.name, "", actions) +
     fieldsInfo(meta) + (job.queue_reason ? `<div class="notice">${e(job.queue_reason)}</div>` : "") +
-    (job.error ? `<div class="notice notice-danger" role="alert">${e(job.error)}</div>` : "") + outcome + invoke +
+    (job.error ? `<div class="notice notice-danger" role="alert">${e(job.error)}</div>` : "") + outcome + (job.kind === "evaluate" && job.snapshot?.task_type === "image_segmentation" ? segmentationEvaluation(ctx, job, result) : "") + invoke +
     (job.kind === "train" ? `<div class="execution-charts ${languageModel ? "execution-single-chart" : ""}">${metricChart(events, ["loss", "val_loss"], "Loss")}${languageModel ? "" : metricChart(events, ["accuracy", "val_accuracy"], "准确率")}</div>${configuration}` : "") +
     `<div class="section-heading"><h2>运行日志</h2>${btn("刷新", "refresh")}</div><pre class="execution-log">${e(events.filter(item => item.type === "log").map(item => item.payload.message).join("\n") || "暂无日志" )}</pre>`;
+}
+
+const maskUrl = encoded => typeof encoded === "string" && encoded.length < 24000 && /^[A-Za-z0-9+/]+={0,2}$/.test(encoded)
+  ? "data:image/png;base64," + encoded : "";
+const segmentationPercent = value => Number.isFinite(value) ? `${(value * 100).toFixed(2)}%` : "—";
+
+function segmentationPrediction(ctx, job, result) {
+  const mask = maskUrl(result.mask_png), preview = ctx.segmentationCallPreview;
+  const hasInput = preview?.jobId === job.id && preview.workspaceId === ctx.workspace.id && preview.id === ctx.callResult?.id;
+  const image = hasInput ? `data:image/${preview.type};base64,${preview.encoded}` : "";
+  if (!mask) return '<p class="notice">预测掩码不可用。</p>';
+  return fieldsInfo([["输出尺寸", `${e(result.width)} × ${e(result.height)}`], ["预测前景像素", segmentationPercent(result.foreground_ratio)]]) +
+    `<div class="seg-grid">${image ? `<figure><img src="${e(image)}" alt="输入原图"><figcaption>输入原图</figcaption></figure>` : ""}<figure><img src="${mask}" alt="预测掩码"><figcaption>预测掩码</figcaption></figure>${image ? `<figure><div class="seg-overlay"><img src="${e(image)}" alt="预测覆盖图"><span style="mask-image:url(${mask})"></span></div><figcaption>前景叠加</figcaption></figure>` : ""}</div>`;
+}
+
+function segmentationEvaluation(ctx, job, result) {
+  const stats = fieldsInfo([["mIoU", segmentationPercent(result.mean_iou)], ["前景 IoU", segmentationPercent(result.foreground_iou)],
+    ["前景 Dice", segmentationPercent(result.foreground_dice)], ["有效像素", e(result.valid_pixels ?? "—")]]);
+  const base = `/api/v1/workspaces/${encodeURIComponent(ctx.workspace.id)}/dataset-versions/${encodeURIComponent(job.dataset_version_id)}/segmentation`;
+  const examples = can(ctx, "datasets.read") ? (ctx.data.segmentationExamples || []).slice(0, 3).flatMap(example => {
+    const mask = maskUrl(example.mask_png), error = maskUrl(example.error_png);
+    if (!Number.isInteger(example.index) || !mask) return [];
+    return [`<figure><div class="seg-pair"><img src="${base}/${example.index}/image" alt="测试原图"><img src="${base}/${example.index}/mask" alt="真实掩码"><img src="${mask}" alt="预测掩码">${error ? `<img src="${error}" alt="错误像素">` : ""}</div><figcaption>原图 / 标注 / 预测${error ? " / 错误像素" : ""} · 前景 IoU ${segmentationPercent(example.foreground_iou)}</figcaption></figure>`];
+  }).join("") : "";
+  return result.valid_pixels ? `<div class="section-heading"><h2>像素级评估</h2></div>${stats}${examples ? `<div class="seg-grid eval">${examples}</div>` : ""}` : "";
 }
 
 export function renderWorkflow(ctx) {
@@ -130,7 +159,7 @@ export function renderWorkflow(ctx) {
   if (isResultPage(ctx.path)) return renderResults(ctx);
   if (ctx.data.comparison) return '<div class="breadcrumb"><a href="#/runs">训练任务</a><span>/</span><span>实验对比</span></div>' + pageHeader("实验对比", "", "");
   if (ctx.data.project) return renderProjectDetail(ctx);
-  if (ctx.data.item) return ctx.data.item.kind === "train" ? renderTrainingDetail(ctx, metricChart) : detail(ctx) + (ctx.data.item.kind === "service" ? renderCallHistory(ctx) : renderEvaluationReport(ctx) + (ctx.data.item.status === "succeeded" && can(ctx, "datasets.read") ? link("错误样本", `/evaluation/errors/${ctx.data.item.id}`) : ''));
+  if (ctx.data.item) return ctx.data.item.kind === "train" ? renderTrainingDetail(ctx, metricChart) : detail(ctx) + (ctx.data.item.kind === "service" ? renderCallHistory(ctx) : renderEvaluationReport(ctx) + (ctx.data.item.status === "succeeded" && ctx.data.item.snapshot?.task_type !== "image_segmentation" && can(ctx, "datasets.read") ? link("错误样本", `/evaluation/errors/${ctx.data.item.id}`) : ''));
   if (ctx.path === "/projects") return renderProjectCatalog(ctx);
   if (ctx.path === "/api-keys") return renderKeys(ctx);
   const kind = routes[ctx.path] || "train", write = can(ctx, kind === "service" ? "services.write" : "training.write");
@@ -170,7 +199,7 @@ export function workflowDialog(modal, ctx) {
   }
   if (modal.kind === "job-stop") return { title: "停止任务", fields: fieldsInfo([["任务", e(item.name)], ["当前状态", e(JOB_STATUS[item.status])]]), submit: "确认" };
   if (modal.kind === "job-priority") return { title: "调整排队优先级", fields: fieldsInfo([["任务", e(item.name)], ["当前优先级", e(item.priority ?? 0)]]) + input("新优先级（0-10，越大越优先）", "priority", item.priority ?? 0, 'required type="number" min="0" max="10" step="1"'), submit: "保存" };
-  if (modal.kind === "service-invoke") return { title: "调用测试", fields: item.snapshot?.task_type === "image_classification" ? input("图片", "image", "", 'type="file" accept="image/png,image/jpeg" required') :
+  if (modal.kind === "service-invoke") return { title: "调用测试", fields: ["image_classification", "image_segmentation"].includes(item.snapshot?.task_type) ? input("图片", "image", "", 'type="file" accept="image/png,image/jpeg" required') :
     (item.config?.inference?.mode === "label" ? `<div class="heading-actions">${item.config.inference.labels.map(tag).join("")}</div>` : "") + `<div class="field"><label for="call-text">输入内容</label><textarea id="call-text" class="textarea" name="text" required maxlength="4096" rows="5"></textarea></div>`, submit: "发送" };
   if (modal.kind === "key-new") return { title: "创建 API KEY", fields: input("名称", "name", "", 'required maxlength="100"') + select("服务", "job_id", options((ctx.data.services || []).map(job => [job.id, job.name])), "required") + input("有效天数", "days", 30, 'type="number" min="1" max="365" required'), submit: "创建" };
   if (modal.kind === "key-revoke") return { title: "撤销密钥", fields: fieldsInfo([["密钥名称", e(item.name)]]), submit: "撤销" };
@@ -195,13 +224,15 @@ export async function saveWorkflow(api, modal, form, ctx) {
   if (modal.kind === "job-stop") { await api.request(`${base}/jobs/${item.id}/stop`, { method: "POST" }); return {}; }
   if (modal.kind === "job-priority") { await api.request(`${base}/jobs/${item.id}/priority`, { method: "PATCH", revision: item.revision, body: { priority: Number(form.get("priority")) } }); return {}; }
   if (modal.kind === "service-invoke") {
-    let body = { text: form.get("text") };
+    let body = { text: form.get("text") }, preview = null;
     if (form.get("image")) {
       const file = form.get("image"); if (file.size > 1024 * 1024) throw new Error("图片不得超过 1 MiB");
       const encoded = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result.split(",")[1]); reader.onerror = reject; reader.readAsDataURL(file); });
       body = { image_base64: encoded };
+      if (item.snapshot?.task_type === "image_segmentation") preview = {encoded, type: file.type === "image/jpeg" ? "jpeg" : "png"};
     }
     const call = (await api.request(`${base}/jobs/${item.id}/calls`, { method: "POST", body })).data;
+    if (preview) ctx.segmentationCallPreview = {...preview, id: call.id, workspaceId: modal.workspaceId, jobId: item.id};
     ctx.pendingCall = { id: call.id, workspaceId: modal.workspaceId, jobId: item.id }; ctx.callResult = { ...call, result: { 状态: "等待推理" } };
     return {};
   }

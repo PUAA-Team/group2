@@ -36,6 +36,28 @@ def preset_content(kind, *, english=False):
     if kind == "llm_sft":
         rows = [{"instruction": "判断反馈情感，只回答正向或负向。", "input": text, "output": label} for texts, label in [(positive[:4], "正向"), (negative[:4], "负向")] for text in texts]
         return "sentiment.jsonl", ("\n".join(json.dumps(row, ensure_ascii=False) for row in rows) + "\n").encode()
+    if kind == "image_segmentation":
+        # Synthetic shape pairs are a known fixture, not a real-image benchmark.
+        buffer, pairs = io.BytesIO(), io.StringIO(newline="")
+        writer = csv.writer(pairs); writer.writerow(["filename", "mask"])
+        with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for index in range(24):
+                image = Image.new("RGB", (96, 96), (24 + index, 52, 92))
+                mask = Image.new("L", image.size)
+                x, y = 11 + index % 17, 12 + index % 9
+                rectangle = (x, y, x + 35, y + 29 + index % 12)
+                if index % 2:
+                    ImageDraw.Draw(image).ellipse(rectangle, fill=(233, 165, 91))
+                    ImageDraw.Draw(mask).ellipse(rectangle, fill=1)
+                else:
+                    ImageDraw.Draw(image).rectangle(rectangle, fill=(233, 165, 91))
+                    ImageDraw.Draw(mask).rectangle(rectangle, fill=1)
+                names = [f"images/{index}.png", f"masks/{index}.png"]
+                for name, item in zip(names, (image, mask), strict=True):
+                    stream = io.BytesIO(); item.save(stream, format="PNG"); archive.writestr(name, stream.getvalue())
+                writer.writerow(names)
+            archive.writestr("pairs.csv", pairs.getvalue())
+        return "segmentation-demo-synthetic.zip", buffer.getvalue()
     buffer = io.BytesIO(); labels = io.StringIO(newline=""); writer = csv.writer(labels); writer.writerow(["filename", "label"])
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for label in ("圆形", "方形"):
@@ -56,11 +78,13 @@ async def seed_presets(db, settings, actor, workspace_id, selected, *, lightweig
     records = []
     catalog = [("text_classification", "text-classifier-v1", "文本线性分类器", "反馈情感教学样本"),
                                            ("image_classification", "image-classifier-v1", "TinyCNN", "几何图形教学样本"),
+                                           ("image_segmentation", "image-unet-v1", "小型 U-Net", "几何图形分割 · 合成样本"),
                                            ("llm_sft", "qwen-lora-v1", "Qwen3-0.6B LoRA", "情感分类教学指令")]
     if lightweight_only:
         catalog = [
             ("text_classification", "text-cnn-v1", "Tiny TextCNN", "反馈情感教学样本"),
             ("image_classification", "image-depthwise-v1", "Depthwise CNN", "几何图形教学样本"),
+            ("image_segmentation", "image-unet-v1", "小型 U-Net", "几何图形分割 · 合成样本"),
             ("llm_sft", SMOLLM2_TRAINER, "SmolLM2-135M LoRA", "英文反馈教学指令"),
         ]
     for kind, trainer, name, data_name in catalog:

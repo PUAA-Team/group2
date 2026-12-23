@@ -10,6 +10,7 @@ from .training_data import read_rows, split_rows
 from .epoch_metrics import EpochMetrics
 from .training_logs import log_epoch
 from .pretrained import PRETRAINED, QWEN, SMOLLM2
+from .parameter_metrics import monitored_parameters, sample_parameters
 
 REPO = QWEN.repo
 REVISION = QWEN.revision
@@ -95,7 +96,9 @@ class Qwen:
         step = 0
         batch_size = config["batch_size"]
         metrics = EpochMetrics(self.spec["device"])
+        observed = monitored_parameters(self.model, adapters_only=True) if self.spec.get("telemetry_batch") == 1 else []
         for epoch in range(1, config["epochs"] + 1):
+            sampled, scalars = [], {}
             self.model.train(); total = 0; optimizer.zero_grad()
             for start in range(0, len(train), batch_size):
                 batch = train[start:start + batch_size]
@@ -106,11 +109,25 @@ class Qwen:
                     if not torch.isfinite(raw_loss):
                         raise ValueError("loss 非有限值，请调整学习率或数据")
                     (raw_loss / len(batch)).backward(); total += raw_loss.item()
-                torch.nn.utils.clip_grad_norm_(self.model.parameters(), 1.0); optimizer.step(); optimizer.zero_grad(); step += 1
+                capture = observed and start + len(batch) == len(train)
+                if capture:
+                    sampled = sample_parameters(observed, "gradient")
+                grad_norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), 1.0)
+                optimizer.step(); optimizer.zero_grad(); step += 1
+                if capture:
+                    value = grad_norm.detach().item()
+                    if math.isfinite(value):
+                        scalars["gradient_norm"] = value
+                    sampled += sample_parameters(observed, "weight")
             val_loss, tokens = self.validation(validation)
             log_epoch(self.runtime, epoch, config["epochs"], step, total / len(train), val_loss if tokens else None)
+            if tokens and math.isfinite(val_loss):
+                scalars["val_perplexity"] = math.exp(min(20, val_loss))
+                scalars["val_response_tokens"] = tokens
             self.runtime.emit("metric", metrics.record(epoch, step, optimizer, len(train), len(validation),
-                loss=total / len(train), val_loss=val_loss))
+                loss=total / len(train), val_loss=val_loss, **scalars))
+            if sampled:
+                self.runtime.emit("distribution", {"epoch": epoch, "step": step, "tensors": sampled})
         self.runtime.check_stop()
         adapter = self.runtime.root / "output"; adapter.mkdir(exist_ok=True)
         preset = PRETRAINED[self.spec["snapshot"].get("trainer_id", QWEN.trainer)]

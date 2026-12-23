@@ -79,6 +79,11 @@ def worker_run(worker, tmp_path, job, *, service=False):
     root = tmp_path / job["id"]
     root.mkdir()
     spec = {**lease, "run_dir": str(root), "snapshot": lease["snapshot"]}
+    if job["kind"] == "train":
+        control = worker.get(endpoint + "/control")
+        assert control.status_code == 200
+        spec["telemetry_batch"] = control.json()["data"]["telemetry_batch"]
+        assert spec["telemetry_batch"] == 1
     for resource, field, filename in (("input", "dataset_path", "input"), ("model", "model_path", "model.zip")):
         reply = worker.get(f"{endpoint}/{resource}")
         if reply.status_code == 200:
@@ -104,6 +109,11 @@ def worker_run(worker, tmp_path, job, *, service=False):
         result = json.loads((root / "result.json").read_text())
         assert result["status"] == "succeeded", result
         if job["kind"] == "train":
+            events = [json.loads(line) for line in (root / "events.jsonl").read_text().splitlines()]
+            tensors = [tensor for event in events if event["type"] == "distribution" for tensor in event["payload"]["tensors"]]
+            assert {tensor["kind"] for tensor in tensors} == {"weight", "gradient"}
+            if job["snapshot"]["trainer_id"] == "smollm2-lora-v1":
+                assert all("lora_A" in tensor["name"].split(".") or "lora_B" in tensor["name"].split(".") for tensor in tensors)
             response = worker.post(endpoint + "/artifact", files={"file": ("artifact.zip", (root / "artifact.zip").read_bytes())})
             assert response.status_code == 200, response.text
         response = worker.post(endpoint + "/finish", json=result)
@@ -213,7 +223,7 @@ def test_real_lightweight_cpu_classification(app, admin, workspace, tmp_path, ta
         assert result["label"] in result["scores"] and sum(result["scores"].values()) == pytest.approx(1.0)
 
 
-def test_offline_public_smollm2_real_cpu_reuses_adapter(app, admin, workspace, tmp_path):
+def test_offline_public_smollm2_real_cpu_reuses_adapter(app, admin, workspace, tmp_path, monkeypatch):
     pytest.importorskip("torch")
     pytest.importorskip("peft")
     from training_worker.pretrained import SMOLLM2
@@ -221,6 +231,11 @@ def test_offline_public_smollm2_real_cpu_reuses_adapter(app, admin, workspace, t
 
     if not SMOLLM2.ready():
         pytest.skip("Optional official SmolLM2 snapshot is not cached on this worker")
+    from training_worker.trainer_registry import supported_trainers
+    with monkeypatch.context() as isolated:
+        isolated.setenv("HF_HOME", str(tmp_path / "uncached"))
+        assert SMOLLM2.trainer not in supported_trainers()
+    assert SMOLLM2.trainer in supported_trainers()
     base, model, data = prepare(app, admin, workspace, "llm_sft")
     config = {"epochs": 1, "batch_size": 2, "max_length": 32, "learning_rate": .002, "lora_rank": 4}
     held_out = put_data(admin, base, "llm_sft", "held-out.jsonl", "\n".join(

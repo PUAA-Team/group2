@@ -28,7 +28,7 @@ QWEN_REVISION = "c1899de289a04d12100db370d81485cdf75e47ca"
 BUILTINS = {
     "text-classifier-v1": "builtin://text-linear-v1", "image-classifier-v1": "builtin://tiny-cnn-v1",
     "text-cnn-v1": "builtin://tiny-text-cnn-v1", "image-depthwise-v1": "builtin://depthwise-cnn-v1",
-    "qwen-lora-v1": "Qwen/Qwen3-0.6B", SMOLLM2_TRAINER: SMOLLM2_REPO,
+    "image-unet-v1": "builtin://small-unet-v1", "qwen-lora-v1": "Qwen/Qwen3-0.6B", SMOLLM2_TRAINER: SMOLLM2_REPO,
 }
 
 
@@ -194,7 +194,19 @@ def submit_job(db, settings, actor, job, expected, *, finalize=None):
         rows, metadata = parse_samples(path.read_bytes(), dataset.task_type, data.filename, max(settings.max_samples, data.sample_count))
         if metadata["sha256"] != data.sha256:
             raise Problem(409, "DATA_CHANGED", "数据文件校验失败")
-        if model.task_type != "llm_sft":
+        if model.task_type == "image_segmentation":
+            if len(rows) < 2:
+                raise Problem(422, "INSUFFICIENT_SAMPLES", "分割数据至少需要两组图像和掩码")
+            if job.kind == "evaluate" and source:
+                from .data_samples import read_source
+                train_version = db.get(DatasetVersion, source.dataset_version_id)
+                if not train_version:
+                    raise Problem(409, "DATA_NOT_READY", "无法核对产物的训练数据版本")
+                train_dataset = db.get(Dataset, train_version.dataset_id)
+                training, _ = read_source(settings, train_dataset, train_version)
+                if {row["image_sha256"] for row in rows} & {row["image_sha256"] for row in training}:
+                    raise Problem(422, "EVALUATION_DATA_OVERLAP", "独立评估数据与产物训练数据有重复图片")
+        elif model.task_type != "llm_sft":
             labels = Counter(row["label"] for row in rows)
             if not 2 <= len(labels) <= 32 or min(labels.values()) < 2 or any(len(label) > 100 for label in labels):
                 raise Problem(422, "INSUFFICIENT_SAMPLES", "分类数据需2～32类、每类至少两条，标签不超过100字")

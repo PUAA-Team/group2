@@ -107,3 +107,13 @@
   .section-heading h2 { flex-shrink:0; }
   .section-heading .heading-actions { flex-basis:100%; }
 }
+
+.seg-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr)); gap:12px; margin:12px 0 22px; }
+.seg-grid.eval { grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr)); }
+.seg-grid figure { margin:0; padding:10px; border:1px solid var(--line); border-radius:10px; background:var(--surface,#fff); }
+.seg-grid figcaption { margin-top:7px; font-size:13px; overflow-wrap:anywhere; }
+.seg-grid img { display:block; width:100%; aspect-ratio:1; object-fit:fill; border-radius:5px; }
+.seg-pair { display:flex; gap:6px; }
+.seg-pair img { min-width:0; flex:1 1 0; }
+.seg-overlay { position:relative; }
+.seg-overlay span { position:absolute; inset:0; mask-mode:luminance; mask-size:100% 100%; background:#41e4ad; opacity:.43; }

@@ -5,8 +5,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from .permissions import ACTIONS, QUOTAS
 
-TaskType = Literal["text_classification", "image_classification", "llm_sft"]
-DatasetTaskType = Literal["text_classification", "text_multilabel", "image_classification", "llm_sft"]
+TaskType = Literal["text_classification", "image_classification", "image_segmentation", "llm_sft"]
+DatasetTaskType = Literal["text_classification", "text_multilabel", "image_classification", "image_segmentation", "llm_sft"]
 
 
 class Input(BaseModel):

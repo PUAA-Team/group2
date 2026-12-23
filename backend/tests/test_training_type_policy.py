@@ -8,6 +8,7 @@ from test_jobs import node_client, prepare, submit
 PREFIX = "training.type."
 TEXT = PREFIX + "text_classification.write"
 IMAGE = PREFIX + "image_classification.write"
+SEGMENTATION = PREFIX + "image_segmentation.write"
 QWEN = PREFIX + "llm_sft.write"
 
 
@@ -56,7 +57,7 @@ def test_revoke_queued_training_type_then_restore(app, admin, workspace):
     with TestClient(app) as client, node_client(app, admin, workspace) as worker:
         login(client, "member")
         assert data(client.get(base + "/job-options"))["allowed_training_types"] == [
-            "text_classification", "image_classification", "llm_sft"]
+            "text_classification", "image_classification", "image_segmentation", "llm_sft"]
         queued = submit(client, base, text)
         group = edit(admin, "/api/v1/admin/groups/" + group["id"], group, deny_actions=[TEXT])
         assert claim(worker) is None
@@ -64,6 +65,49 @@ def test_revoke_queued_training_type_then_restore(app, admin, workspace):
         assert view["status"] == "queued" and view["queue_reason_code"] == "training_type_forbidden"
         edit(admin, "/api/v1/admin/groups/" + group["id"], group, deny_actions=[])
         assert claim(worker)["job_id"] == queued["id"]
+
+
+def test_segmentation_write_requires_matching_explicit_policy_and_no_denial(app, admin, workspace):
+    base, text = prepare(app, admin, workspace)
+    app.state.settings = replace(app.state.settings, max_upload_bytes=1024 * 1024, max_samples=100)
+    data(admin.post(base + "/presets", json={"task_types": ["image_segmentation"]}))
+    options = data(admin.get(base + "/job-options"))
+    model = next(row for row in options["models"] if row["task_type"] == "image_segmentation")
+    dataset = next(row for row in options["datasets"] if row["task_type"] == "image_segmentation")
+    payload = {**text, "model_version_id": model["id"], "dataset_version_id": dataset["id"]}
+
+    common = ["training.write", "training.read", "models.read", "datasets.read"]
+    group = create_group(admin, name="分割权限", allow_actions=[*common, TEXT])
+    member = create_user(admin, group_id=group["id"], allow_actions=[SEGMENTATION])
+    data(admin.post(base + "/members", json={"user_id": member["id"], "role": "editor"}))
+    group_path = "/api/v1/admin/groups/" + group["id"]
+    member_path = "/api/v1/admin/users/" + member["id"]
+
+    with TestClient(app) as client:
+        login(client, "member")
+        assert data(client.get(base + "/job-options"))["allowed_training_types"] == []
+        blocked = client.post(base + "/jobs", json=payload)
+        assert blocked.status_code == 403 and blocked.json()["error"]["code"] == "TRAINING_TYPE_FORBIDDEN"
+
+        group = edit(admin, group_path, group, allow_actions=[*common, TEXT, SEGMENTATION])
+        assert data(client.get(base + "/job-options"))["allowed_training_types"] == ["image_segmentation"]
+        draft = data(client.post(base + "/jobs", json=payload), 201)
+
+        member = edit(admin, member_path, member, deny_actions=[SEGMENTATION])
+        assert data(client.get(base + "/job-options"))["allowed_training_types"] == []
+        blocked = client.post(base + f"/jobs/{draft['id']}/submit",
+                              headers={"If-Match": str(draft["revision"])})
+        assert blocked.status_code == 403 and blocked.json()["error"]["code"] == "TRAINING_TYPE_FORBIDDEN"
+
+        edit(admin, member_path, member, deny_actions=[])
+        group = edit(admin, group_path, group, deny_actions=[SEGMENTATION])
+        blocked = client.post(base + f"/jobs/{draft['id']}/submit",
+                              headers={"If-Match": str(draft["revision"])})
+        assert blocked.status_code == 403 and blocked.json()["error"]["code"] == "TRAINING_TYPE_FORBIDDEN"
+
+        edit(admin, group_path, group, deny_actions=[])
+        assert data(client.post(base + f"/jobs/{draft['id']}/submit",
+                               headers={"If-Match": str(draft["revision"])}))["status"] == "queued"
 
 
 def test_downgrade_rejects_dropping_active_training_restrictions(app, admin):

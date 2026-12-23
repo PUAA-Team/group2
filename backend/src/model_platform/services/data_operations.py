@@ -29,6 +29,8 @@ def operation_view(operation):
 def create_operation(db, actor, workspace_id, payload, *, finalize=None):
     dataset, version = source(db, workspace_id, payload.version_id)
     ensure_active(dataset)
+    if dataset.task_type == "image_segmentation":
+        raise Problem(422, "UNSUPPORTED_OPERATION", "分割数据需保留图像与掩码配对，请导入已处理版本")
     if dataset.task_type == "text_multilabel" and payload.kind == "clean":
         from .multilabel import valid_label
         if any(not valid_label(label) or label != label.strip()

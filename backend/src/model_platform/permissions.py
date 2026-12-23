@@ -3,7 +3,7 @@ from sqlalchemy import select
 from .errors import Problem
 from .models import Membership, UserGroup, Workspace
 
-TRAINING_TYPES = ("text_classification", "image_classification", "llm_sft")
+TRAINING_TYPES = ("text_classification", "image_classification", "image_segmentation", "llm_sft")
 TRAINING_TYPE_ACTIONS = {kind: f"training.type.{kind}.write" for kind in TRAINING_TYPES}
 TYPE_ACTIONS = frozenset(TRAINING_TYPE_ACTIONS.values())
 

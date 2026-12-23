@@ -12,7 +12,7 @@ from ..permissions import workspace_access
 from .common import serialize
 from .jobs import get_job
 
-METRICS = ("accuracy", "macro_f1", "loss", "validation_loss", "perplexity", "samples", "response_tokens")
+METRICS = ("accuracy", "macro_f1", "loss", "validation_loss", "perplexity", "samples", "response_tokens", "mean_iou", "foreground_iou", "foreground_dice", "valid_pixels")
 
 
 def compare_evaluations(db, actor, workspace_id, identifiers):

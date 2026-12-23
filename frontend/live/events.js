@@ -41,6 +41,7 @@ function policy(form) {
 }
 function template(task) {
   if (task === "image_classification") { const anchor = document.createElement("a"); anchor.href = "/api/v1/dataset-templates/image-classification"; anchor.download = "image-template.zip"; anchor.click(); return; }
+  if (task === "image_segmentation") { const anchor = document.createElement("a"); anchor.href = "/api/v1/dataset-templates/image-segmentation"; anchor.download = "segmentation-demo-synthetic.zip"; anchor.click(); return; }
   const file = templateDownload(task);
   const url = URL.createObjectURL(new Blob([file.content], { type: file.type }));
   const anchor = document.createElement("a"); anchor.href = url; anchor.download = file.filename; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);

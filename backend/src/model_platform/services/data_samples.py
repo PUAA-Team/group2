@@ -36,7 +36,10 @@ def read_source(settings, dataset, version):
 def sample_page(settings, dataset, version, page, page_size):
     rows, _ = read_source(settings, dataset, version)
     start = (page - 1) * page_size
-    if dataset.task_type == "text_multilabel":
+    if dataset.task_type == "image_segmentation":
+        rows = [{key: value for key, value in row.items() if key != "image_sha256"} for row in rows]
+        labels = {}
+    elif dataset.task_type == "text_multilabel":
         labels = Counter(label for row in rows for label in (label_list(row["labels"]) or ["未标注"]))
     else:
         labels = Counter(row.get("label", "") or "未标注" for row in rows) if dataset.task_type != "llm_sft" else {}

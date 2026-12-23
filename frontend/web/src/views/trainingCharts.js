@@ -1,9 +1,12 @@
 export const keys={loss:"训练损失",val_loss:"验证损失",accuracy:"训练准确率",val_accuracy:"验证准确率",
+  mean_iou:"训练 mIoU",val_mean_iou:"验证 mIoU",foreground_iou:"训练前景 IoU",val_foreground_iou:"验证前景 IoU",
+  foreground_dice:"训练前景 Dice",val_foreground_dice:"验证前景 Dice",
   learning_rate:"学习率",samples_per_second:"吞吐量（条/秒）",elapsed_seconds:"已用时间（秒）",
+  gradient_norm:"裁剪前梯度范数",val_perplexity:"验证困惑度",val_response_tokens:"验证响应 Token",
   cpu_percent:"CPU %",ram_percent:"内存 %",gpu_percent:"GPU %",vram_percent:"显存 %"};
 export function fmt(k,v){
   if(!Number.isFinite(v))return "—";
-  if(k.includes("accuracy"))return (100*v).toFixed(2)+"%";
+  if(/accuracy|iou|dice/.test(k))return (100*v).toFixed(2)+"%";
   return String(+v.toPrecision(6));
 }
 const base={animation:false,color:["#0e806e","#286ac2","#b96a0c","#596978","#a34146","#297b99"],

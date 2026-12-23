@@ -73,6 +73,9 @@ def run_job(spec_path):
         if spec["snapshot"]["trainer_id"] in PRETRAINED:
             from .qwen import Qwen
             model = Qwen(spec, runtime)
+        elif spec["snapshot"]["trainer_id"] == "image-unet-v1":
+            from .segmentation import Segmenter
+            model = Segmenter(spec, runtime)
         else:
             from .classification import Classifier
             model = Classifier(spec, runtime)
