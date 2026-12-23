@@ -56,7 +56,8 @@ def test_live_search_then_train_uses_current_turn_receipt(app, admin, workspace,
             assert ctx["current_request"] == "提交并启动训练"
             assert "找情感分析数据自己决定参数并训练" in ctx["recent_user_requests"]
             assert ctx["turn_observation_tools"] == []
-            return {"tool": "submit_job", "job": obs["create_train"]["job"]}
+            assert "list_datasets" not in obs and "list_datasets" in ctx["historical_observations"]
+            return {"tool": "submit_job", "job": ctx["historical_observations"]["create_train"]["job"]}
         return {"tool": "finish", "note": "当前列出了多个数据集"}
     calls = mocked_model(monkeypatch, choose)
     url = new_chat(admin, base, target, goal="有哪些数据集？", allow_experiment=True)
@@ -149,9 +150,9 @@ def test_split_publish_submit_observe_timeout_tracks_real_queue_and_worker(app, 
         if n == 7:
             return {"tool": "submit_job", "job": obs["create_train"]["job"]}
         if n in {8, 10, 12}:
-            return {"tool": "observe_job", "job": obs["create_train"]["job"]}
+            return {"tool": "observe_job", "job": (obs.get("create_train") or ctx["historical_observations"]["create_train"])["job"]}
         if n in {9, 11, 13}:
-            last = obs["observe_job"][obs["create_train"]["job"]]
+            last = obs["observe_job"][(obs.get("create_train") or ctx["historical_observations"]["create_train"])["job"]]
             assert last["status"] == "wait_timeout"
             # Deliberately untrustworthy planner text; platform has the latest actual status.
             return {"tool": "finish", "note": "训练已启动并且圆满完成"}
@@ -318,7 +319,7 @@ def test_observation_followup_and_old_wait_resume_without_changing_job(app, admi
             return {"tool": "observe_job", "job": "J1"}
         if interrupt:
             assert ctx["current_request"] == "先回答我现在有没有开始"
-            assert obs["observe_job"]["J1"]["wait_outcome"] == "interrupted"
+            assert ctx["historical_observations"]["observe_job"]["J1"]["wait_outcome"] == "interrupted"
             return {"tool": "finish", "note": "上一条状态已返回，本次继续。"}
         assert obs["observe_job"]["J1"]["wait_outcome"] == "legacy_wait"
         return {"tool": "finish", "note": "训练成功完成"}
@@ -366,3 +367,98 @@ def test_observation_followup_and_old_wait_resume_without_changing_job(app, admi
         with app.state.sessions() as db:
             assert db.scalar(select(Job)).status == "queued"
         assert count(app, JobSubmission) == 1
+
+
+def test_finished_training_to_retrain_requires_fresh_goal_and_parameters(app, admin, workspace, monkeypatch):
+    """Old directory and success cannot be the answer to a new draft/configuration request."""
+    from test_direct_agent_tools import finish_worker
+    from test_jobs import node_client
+
+    base, _, _ = setup(app, admin, workspace)
+    target = configure(admin, base)
+    requests = ["列出目录", "选一个语料训练", "再训练提高效果", "我不懂参数，你决定", "提交新任务"]
+    saved = {}
+
+    def choose(n, ctx):
+        obs = ctx["observations"]
+        history = ctx.get("historical_observations", {})
+        if n == 1:
+            return {"tool": "list_datasets"}
+        if n == 2:
+            return {"tool": "finish", "note": "目录已展示"}
+        if n == 3:
+            assert ctx["goal"] == ctx["current_request"] == requests[1]
+            assert obs == {} and "list_datasets" in history
+            return {"tool": "find_data", "task_type": "text_classification"}
+        if n == 4:
+            return {"tool": "find_models", "task_type": "text_classification"}
+        if n == 5:
+            saved.update(dataset=obs["find_data"]["items"][0]["ref"], model=obs["find_models"]["items"][0]["ref"])
+            return {"tool": "create_train", **saved, "epochs": 3, "batch_size": 8}
+        if n == 6:
+            assert obs["create_train"]["configuration"]["epochs"] == 3
+            return {"tool": "submit_job", "job": "J1"}
+        if n == 7:
+            return {"tool": "observe_job", "job": "J1"}
+        if n == 8:
+            assert obs["observe_job"]["J1"]["status"] == "succeeded"
+            return {"tool": "finish", "note": "已完成训练"}
+        if n == 9:
+            assert ctx["goal"] == requests[2] and not obs
+            assert history["observe_job"]["J1"]["configuration"]["epochs"] == 3
+            return {"tool": "ask", "question": "你希望如何调整训练参数？"}
+        if n == 10:
+            assert ctx["goal"] == requests[3] and not obs
+            assert requests[2] in ctx["recent_user_requests"]
+            old = history["observe_job"]["J1"]
+            assert old["configuration"]["epochs"] == 3 and old["metrics"]["accuracy"] == .75
+            return {"tool": "create_train", "dataset": old["dataset"], "model": old["model"], "epochs": 12, "batch_size": 16}
+        if n == 11:
+            assert obs["create_train"]["job"] == "J2"
+            assert obs["create_train"]["configuration"]["epochs"] == 12
+            assert "list_datasets" not in obs and "observe_job" not in obs
+            return {"tool": "finish", "note": "历史数据集目录已展示"}
+        if n == 12:
+            assert ctx["goal"] == requests[4] and not obs
+            draft = history["create_train"]
+            assert draft["job"] == "J2" and draft["configuration"]["batch_size"] == 16
+            assert history["observe_job"]["J1"]["status"] == "succeeded"
+            return {"tool": "submit_job", "job": draft["job"]}
+        assert obs["submit_job"]["job"] == "J2"
+        return {"tool": "finish", "note": "已完成旧训练"}
+
+    mocked_model(monkeypatch, choose)
+    url = new_chat(admin, base, target, goal=requests[0], allow_experiment=True)
+
+    def approve(tool):
+        deliver(app, admin, url)
+        approve_once(admin, url, pending(app, admin, url, "tool_approval"), tool)
+        advance(app, admin, url)
+
+    deliver(app, admin, url); deliver(app, admin, url)
+    pending(app, admin, url, "done")
+    data(send_message(admin, url, requests[1]))
+    with node_client(app, admin, workspace) as worker:
+        deliver(app, admin, url); deliver(app, admin, url)
+        approve("create_train"); approve("submit_job")
+        finish_worker(worker, training=True)
+        deliver(app, admin, url); deliver(app, admin, url)
+        pending(app, admin, url, "done")
+    data(send_message(admin, url, requests[2]))
+    deliver(app, admin, url)
+    pending(app, admin, url, "input")
+    data(send_message(admin, url, requests[3]))
+    approve("create_train")
+    deliver(app, admin, url)
+    state = pending(app, admin, url, "done")
+    assert "尚未提交" in state["messages"][-1]["text"] and count(app, JobSubmission) == 1
+    data(send_message(admin, url, requests[4]))
+    approve("submit_job")
+    deliver(app, admin, url)
+    state = pending(app, admin, url, "done")
+    assert "进入队列" in state["messages"][-1]["text"]
+    with app.state.sessions() as db:
+        jobs = list(db.scalars(select(Job).order_by(Job.created_at)))
+        assert [(j.status, j.config["epochs"], j.config["batch_size"]) for j in jobs] == [
+            ("succeeded", 3, 8), ("queued", 12, 16)]
+        assert jobs[0].dataset_version_id == jobs[1].dataset_version_id

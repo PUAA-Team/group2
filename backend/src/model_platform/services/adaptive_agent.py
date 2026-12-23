@@ -73,7 +73,7 @@ DIRECT_INSTRUCTION = BASE_INSTRUCTION + (
     "问任务列表用 find_jobs/list_training_runs，服务列表用 list_services；按 next_page 与 total 认清分页。"
     "问既有任务用 lookup_jobs，以 R 读取指标或对比，优先唯一精确项；多个候选先澄清。任务真实名称在平台卡片。 "
     "authoritative_cards 表示用户已看到平台结果，不复述猜测的数值；未找到也要如实说明。状态追问重新查询；观察只短暂等待，pending/wait_timeout 不代表任务失败，job_status 才是最后观察的训练状态。长任务仍独立运行；没有新进展就如实说明当前状态和排队原因后结束本轮，用户可随时追问，不要持续轮询。"
-    "优先处理 current_request，goal 只是最初目标；recent_user_requests 保留此前用户要求，用于理解简短补充。turn_observation_tools 标记本轮产生的新回执；旧回执仅作引用，不要把旧问题当作本轮答案。prior_observations 是此前不同参数的回执；收到 repeated_read 后换方向或依据已有结果用 finish，勿重复。"
+    "goal 与 current_request 都是当前用户要求；recent_user_requests 是历史要求，仅用于理解简短补充。observations 仅含本轮回执，historical_observations 和 prior_observations 是历史事实及代号，不能当成本轮新结果。若继续旧任务可引用历史代号，但状态应重新查询；用户要求重新训练时参考既有配置，不复用已结束任务。收到 repeated_read 后换方向或依据已有结果用 finish，勿重复。"
     "可以另填 progress（至多 240 字）向用户说明已经观察到的结果和下一步，不写推理过程、不承诺还未完成的动作。"
 )
 
@@ -408,8 +408,10 @@ def _read_only(text):
 
 
 def _start_message(run, message):
+    previous_requests = run.memory.get("user_requests") or [item["text"] for item in _messages(run) if item["role"] == "user"]
     _append_message(run, {"role": "user", **message})
-    run.memory = {**run.memory, "answer": message["text"], "progress_checks": [], "model_retries": 0,
+    run.memory = {**run.memory, "answer": message["text"], "user_requests": [*previous_requests[-7:], message["text"]],
+                  "turn_receipts": {}, "progress_checks": [], "model_retries": 0,
                   "read_only": bool(run.memory.get("read_only") or _read_only(message["text"])),
                   "repeated_read": None, "used_read_recovery": False, "turn_has_cards": False,
                   "turn_workspace_answer": None, "turn_has_other_results": False,
@@ -468,7 +470,7 @@ def start(db, actor, space, payload):
               # While rolling back, an older runner must never create a fixed workflow for this run.
               memory={"engine": "direct", "allow_experiment": False, "allow_direct_experiment": payload.allow_experiment,
                       "connection_revision": connection.revision, "read_only": _read_only(goal),
-                      "catalog": {}, "observations": {},
+                      "catalog": {}, "observations": {}, "turn_receipts": {}, "user_requests": [goal],
                       "messages": [{"role": "user", "text": goal, "at": utcnow().isoformat()}],
                       **({"delivery": delivery} if delivery else {})},
               pending={}, trace=[])
@@ -692,12 +694,25 @@ def _prepare(db, actor, run, settings):
     direct = direct_agent_tools.enabled(run)
     if direct:
         messages = [item for item in _messages(run) if not item.get("local_only")]
-        # Context window, not execution budget: keep the original goal, latest input, tools
-        # and observation projection, and fit as much recent conversation as policy permits.
-        context["current_request"] = run.memory.get("answer") or run.goal
-        context["turn_observation_tools"] = run.memory.get("turn_observation_tools", [])
-        # Assistant progress messages must not evict the user request that a short follow-up refers to.
-        context["recent_user_requests"] = [item["text"] for item in messages if item["role"] == "user"][-4:-1]
+        # Stored goal is the immutable conversation identity, not the current task.
+        context["current_request"] = context["goal"] = run.memory.get("answer") or run.goal
+        current = run.memory.get("turn_receipts")
+        if current is None:  # Existing sessions: only explicitly marked tools can count as current.
+            current = {key: observations[key] for key in run.memory.get("turn_observation_tools", []) if key in observations}
+        context["observations"] = current
+        history = {key: receipt for key, receipt in observations.items() if key not in current or receipt != current[key]}
+        if "observe_job" in current and "observe_job" in history:
+            older_jobs = {ref: receipt for ref, receipt in history["observe_job"].items()
+                          if ref not in current["observe_job"]}
+            if older_jobs:
+                history["observe_job"] = older_jobs
+            else:
+                history.pop("observe_job")
+        context["historical_observations"] = history
+        context["turn_observation_tools"] = list(current)
+        # Independent of progress chatter, retain prior user intentions.
+        users = run.memory.get("user_requests") or [item["text"] for item in messages if item["role"] == "user"]
+        context["recent_user_requests"] = users[:-1][-7:]
         context["conversation"] = [{"role": item["role"], "text": item["text"]} for item in messages[-8:]]
         evidence = list(run.memory.get("read_evidence", []))
         newest = {item["tool"]: item["key"] for item in evidence}
@@ -725,6 +740,9 @@ def _prepare(db, actor, run, settings):
         text = encode()
     while context.get("prior_observations") and len(instruction) + len(text) > policy["max_characters"]:
         context["prior_observations"].pop(0)
+        text = encode()
+    while context.get("historical_observations") and len(instruction) + len(text) > policy["max_characters"]:
+        context["historical_observations"].pop(next(iter(context["historical_observations"])))
         text = encode()
     while context.get("recent_user_requests") and len(instruction) + len(text) > policy["max_characters"]:
         context["recent_user_requests"].pop(0)
@@ -824,10 +842,19 @@ def _observe(run, tool, value, *, links=None, card=None, local_workspace_answer=
             _state(run, "planning")
             return
         run.memory = {**run.memory, "repeated_read": None}
-    observations = {**_public_observations(run), tool: value}
+    observations = {**{key: receipt for key, receipt in _public_observations(run).items() if key != tool}, tool: value}
     run.memory = {**run.memory, "observations": observations}
     if direct:
         checkpoint = run.memory.get("turn_job_checkpoint")
+        current = run.memory.get("turn_receipts")
+        if current is None:
+            current = {key: observations[key] for key in run.memory.get("turn_observation_tools", []) if key in observations}
+        current_value = value
+        if tool == "observe_job":
+            ref = (run.pending.get("choice") or {}).get("job")
+            if ref in value:
+                current_value = {**current.get(tool, {}), ref: value[ref]}
+        current = {**current, tool: current_value}
         observation_key = _observation_key(tool, run.pending.get("choice") or {})
         targets = run.memory.get("turn_observation_targets", [])
         if observation_key:
@@ -844,7 +871,7 @@ def _observe(run, tool, value, *, links=None, card=None, local_workspace_answer=
                     "tool": tool, "job": ref, "status": observed_job.get("status"),
                     "job_status": observed_job.get("job_status"),
                     "queue_reason": observed_job.get("queue_reason")}
-        run.memory = {**run.memory, "turn_last_tool": tool, "turn_job_checkpoint": checkpoint,
+        run.memory = {**run.memory, "turn_receipts": current, "turn_last_tool": tool, "turn_job_checkpoint": checkpoint,
                       "turn_observation_targets": targets,
                       "turn_observation_tools": list(dict.fromkeys([*run.memory.get("turn_observation_tools", []), tool]))}
     if direct and card:

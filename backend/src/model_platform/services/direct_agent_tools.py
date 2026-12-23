@@ -7,7 +7,7 @@ from ..database import utcnow
 from ..errors import Problem
 from ..job_models import Job
 from ..job_schemas import JobInput, TrainConfig
-from ..models import ModelAsset, ModelVersion
+from ..models import Dataset, DatasetVersion, ModelAsset, ModelVersion
 from ..permissions import require_training_type, workspace_access
 from . import agent_asset_actions, agent_platform_actions
 from .asset_lifecycle import ensure_active
@@ -289,7 +289,10 @@ def _draft(db, actor, run, choice):
     for key, entry in run.memory["catalog"].items():
         if key.startswith("J") and all(entry.get(field) == value for field, value in fingerprint.items()):
             job = _owned(db, run, key, Job)
-            _finish(db, actor, run, choice.tool, {"job": key, "kind": kind, "status": job.status, "reused": True},
+            _finish(db, actor, run, choice.tool, {"job": key, "kind": kind, "status": job.status, "reused": True,
+                    "configuration": _training_configuration(job), "dataset": choice.dataset,
+                    **({"model": choice.model} if train else {}),
+                    **({"next_tool": "submit_job", "requires_approval": True} if job.status == "draft" else {})},
                     links=_job_link(job))
             commit(db)
             return
@@ -311,7 +314,9 @@ def _draft(db, actor, run, choice):
 
     def checkpoint(job):
         _set_ref(run, ref, {"id": job.id, "name": job.name, "node_id": job.node_id, **fingerprint})
-        _finish(db, actor, run, choice.tool, {"job": ref, "kind": kind, "status": "draft", "next_tool": "submit_job", "requires_approval": True}, links=_job_link(job))
+        _finish(db, actor, run, choice.tool, {"job": ref, "kind": kind, "status": "draft", "next_tool": "submit_job", "requires_approval": True,
+                   "configuration": _training_configuration(job), "dataset": choice.dataset,
+                   **({"model": choice.model} if train else {})}, links=_job_link(job))
 
     create_job(db, actor, run.workspace_id, payload, finalize=checkpoint)
 
@@ -363,6 +368,13 @@ def _metric_receipt(job):
             and abs(metrics[k]) <= 10**12 and math.isfinite(metrics[k])}
 
 
+def _training_configuration(job):
+    # Only typed numeric and boolean training settings; no inference data or identifiers.
+    allowed = ("epochs", "batch_size", "learning_rate", "validation_ratio", "seed", "max_length", "lora_rank", "preemptible")
+    return {key: value for key, value in (job.config or {}).items()
+            if key in allowed and type(value) in (int, float, bool)}
+
+
 def _observe_target(db, settings, actor, run, choice, *, continuing=False):
     from .adaptive_agent import _observation_wait
     name = choice.tool
@@ -393,6 +405,23 @@ def _observe_target(db, settings, actor, run, choice, *, continuing=False):
         _finish(db, actor, run, name, value)
     else:
         value = {"kind": item.kind, "status": item.status if ready else pending_status}
+        if item.kind == "train":
+            value["configuration"] = _training_configuration(item)
+            # Observe_job itself requires model/data read permissions. Bind the actual
+            # source versions, not the trained artifact or an unrelated latest version.
+            from .adaptive_agent import _alias
+            original = db.get(DatasetVersion, item.dataset_version_id) if item.dataset_version_id else None
+            dataset = db.get(Dataset, original.dataset_id) if original else None
+            if original and original.status == "available" and dataset and not dataset.archived and dataset.workspace_id == run.workspace_id:
+                part = (original.provenance or {}).get("partition")
+                part = part if part in {"train", "validation", "test"} else "unassigned"
+                value["dataset"] = _alias(run, "D", {"id": original.id, "task_type": dataset.task_type,
+                                                     "sha256": original.sha256, "partition": part})
+            model = db.get(ModelVersion, item.model_version_id)
+            asset = db.get(ModelAsset, model.model_id) if model else None
+            if model and asset and not asset.archived and asset.workspace_id == run.workspace_id and model.status in {"registered", "available"}:
+                value["model"] = _alias(run, "M", {"id": model.id, "task_type": asset.task_type,
+                    "trainer": asset.trainer_id, "source": model.source_ref, "sha256": model.sha256, "status": model.status})
         if not ready:
             # The observation deadline is not a job terminal state. Preserve the last authoritative job status.
             value.update(job_status=item.status, wait_outcome=outcome)
