@@ -462,3 +462,30 @@ def test_finished_training_to_retrain_requires_fresh_goal_and_parameters(app, ad
         assert [(j.status, j.config["epochs"], j.config["batch_size"]) for j in jobs] == [
             ("succeeded", 3, 8), ("queued", 12, 16)]
         assert jobs[0].dataset_version_id == jobs[1].dataset_version_id
+
+
+def test_parameter_advice_survives_card_without_allowing_unverified_metric(app, admin, workspace, monkeypatch):
+    base, _, _ = setup(app, admin, workspace)
+    target = configure(admin, base)
+
+    def choose(n, ctx):
+        if n in {1, 3}:
+            return {"tool": "list_datasets"}
+        if n == 2:
+            # Reproduces the former guard: numeric free text after the card is suppressed.
+            return {"tool": "finish", "note": "建议训练12轮，准确率99.99%"}
+        assert "training_advice" in next(tool for tool in ctx["tools"] if tool["tool"] == "finish")
+        return {"tool": "finish", "note": "准确率99.99%",
+                "training_advice": {"epochs": 12, "batch_size": 16}}
+
+    mocked_model(monkeypatch, choose)
+    url = new_chat(admin, base, target, goal="查看数据，给训练建议")
+    deliver(app, admin, url); deliver(app, admin, url)
+    first = pending(app, admin, url, "done")["messages"][-1]["text"]
+    assert "12" not in first and "99.99" not in first
+    data(send_message(admin, url, "请重新查看后建议轮数"))
+    deliver(app, admin, url); deliver(app, admin, url)
+    note = pending(app, admin, url, "done")["messages"][-1]["text"]
+    assert "建议训练参数（尚未应用）：训练轮数 12，批次大小 16" in note
+    assert "99.99" not in note
+    assert count(app, Job) == 0

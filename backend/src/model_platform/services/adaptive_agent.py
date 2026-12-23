@@ -74,6 +74,7 @@ DIRECT_INSTRUCTION = BASE_INSTRUCTION + (
     "问既有任务用 lookup_jobs，以 R 读取指标或对比，优先唯一精确项；多个候选先澄清。任务真实名称在平台卡片。 "
     "authoritative_cards 表示用户已看到平台结果，不复述猜测的数值；未找到也要如实说明。状态追问重新查询；观察只短暂等待，pending/wait_timeout 不代表任务失败，job_status 才是最后观察的训练状态。长任务仍独立运行；没有新进展就如实说明当前状态和排队原因后结束本轮，用户可随时追问，不要持续轮询。"
     "goal 与 current_request 都是当前用户要求；recent_user_requests 是历史要求，仅用于理解简短补充。observations 仅含本轮回执，historical_observations 和 prior_observations 是历史事实及代号，不能当成本轮新结果。若继续旧任务可引用历史代号，但状态应重新查询；用户要求重新训练时参考既有配置，不复用已结束任务。收到 repeated_read 后换方向或依据已有结果用 finish，勿重复。"
+    "若用户只要求训练参数建议，可在 finish 中另填 training_advice（epochs 和可选 batch_size，均为建议，未执行）；不要把建议当平台实际配置或指标。"
     "可以另填 progress（至多 240 字）向用户说明已经观察到的结果和下一步，不写推理过程、不承诺还未完成的动作。"
 )
 
@@ -686,6 +687,7 @@ def _prepare(db, actor, run, settings):
             options["platform_info"] = {"tool": "platform_info", "topic": "|".join(allowed), "limit": "1..10"}
         navigation = [*ROUTES, *_allowed_platform(db, actor, run, ("data_process", "manage_members", "manage_users", "manage_workspace"))]
         options["navigate"] = {"tool": "navigate", "destination": "|".join(navigation)}
+        options["finish"]["training_advice"] = {"epochs": "建议整数1..100", "batch_size": "可选建议整数1..64"}
         instruction = DIRECT_INSTRUCTION
     # Protected run memory is not the model context. This projection is the complete outbound payload.
     counts = {}
@@ -1255,6 +1257,12 @@ def _finish_reply(db, run, choice):
     # Values on a platform card are authoritative; don't repeat metric claims from free model text.
     if not local and run.memory.get("turn_has_cards") and re.search(r"[0-9０-９%％]", note):
         note = "结果与口径说明请以上方的平台卡片为准。"
+    if direct_agent_tools.enabled(run) and not local and choice.training_advice:
+        advice = choice.training_advice
+        params = f"建议训练参数（尚未应用）：训练轮数 {advice.epochs}"
+        if advice.batch_size is not None:
+            params += f"，批次大小 {advice.batch_size}"
+        note = note + "\n" + params + "。实际训练效果须以验证结果为准。"
     run.pending = {"tool": choice.tool, "note": note}
     _event(run, "智能体结束")
     _state(run, "done")

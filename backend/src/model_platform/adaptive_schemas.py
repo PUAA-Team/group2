@@ -350,9 +350,15 @@ class Ask(AgentChoice):
     question: Label
 
 
+class TrainingAdvice(Input):
+    epochs: StrictInt = Field(ge=1, le=100)
+    batch_size: StrictInt | None = Field(default=None, ge=1, le=64)
+
+
 class Finish(AgentChoice):
     tool: Literal["finish"]
     note: Label
+    training_advice: TrainingAdvice | None = None
 
 
 PlannerChoice = TypeAdapter(Annotated[
