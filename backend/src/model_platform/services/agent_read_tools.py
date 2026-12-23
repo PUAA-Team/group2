@@ -13,7 +13,7 @@ from .jobs import BUILTINS
 
 TOOLS = {
     "list_datasets": {"task_type": "可选任务类型", "page": "正整数，默认 1；一项一个数据集"},
-    "lookup_data": {"query": "用户给出的数据集名称或 ID", "version": "可选版本整数，例如 v2 填 2", "task_type": "可选任务类型"},
+    "lookup_data": {"query": "用户给出的数据集名称或 ID", "partition": "可选 train|validation|test|unassigned", "version": "可选版本整数，例如 v2 填 2", "task_type": "可选任务类型"},
     "lookup_models": {"query": "用户给出的模型名称或 ID", "version": "可选完整模型版本字符串", "task_type": "可选任务类型"},
     "lookup_jobs": {"query": "训练或评估的名字或 ID", "kind": "可选 train|evaluate"},
     "lookup_services": {"query": "本人服务的名称或 ID（同空间）"},
@@ -52,13 +52,37 @@ def _page_info(choice, total):
             "next_page": choice.page + 1 if more and choice.page < 1000 else None}
 
 
+def _partition(query, partition):
+    part = DatasetVersion.provenance["partition"].as_string()
+    if partition == "unassigned":
+        return query.where(or_(part.is_(None), part.not_in(("train", "validation", "test"))))
+    return query.where(part == partition) if partition else query
+
+
+def _without_dataset_suffix(term):
+    if term.endswith("数据集"):
+        return term[:-3].strip()
+    return ""
+
+
 def dataset_page(db, run, choice, alias):
-    query = _dataset_versions(run, choice.task_type)
+    query = _partition(_dataset_versions(run, choice.task_type), choice.partition)
+    term = (choice.query or "").strip()
+    if choice.query is not None:
+        if not term or term == "数据集":
+            query = query.where(False)
+        else:
+            filtered = search_query(query, term, Dataset.name)
+            shorter = _without_dataset_suffix(term)
+            if shorter and not db.scalar(select(func.count()).select_from(filtered.subquery())):
+                filtered = search_query(query, shorter, Dataset.name)
+            query = filtered
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     rows = db.execute(query.order_by(DatasetVersion.created_at.desc(), DatasetVersion.id)
                       .offset((choice.page - 1) * PAGE).limit(PAGE))
     items, local = _data_rows(run, rows, alias)
-    return {**_page_info(choice, total), "items": items}, {
+    return {**_page_info(choice, total), "items": items, "total_unit": "versions",
+            "name_filtered": bool(choice.query), "partition_filter": choice.partition}, {
         "kind": "datasets", "rows": local, "page": choice.page, "total": total}
 
 
@@ -81,7 +105,7 @@ def dataset_assets(db, run, choice, alias):
     items, local = _data_rows(run, [(version, asset) for version, asset, _ in rows], alias)
     for item, card, row in zip(items, local, rows, strict=True):
         item["versions"] = card["versions"] = row[2]
-    return {**_page_info(choice, total), "items": items}, {
+    return {**_page_info(choice, total), "items": items, "total_unit": "datasets"}, {
         "kind": "dataset_assets", "rows": local, "page": choice.page, "total": total}
 
 
@@ -100,11 +124,14 @@ def _lookup(db, query, term, asset, version):
 
 
 def lookup_data(db, run, choice, alias):
-    query = _dataset_versions(run, choice.task_type)
+    query = _partition(_dataset_versions(run, choice.task_type), choice.partition)
     if choice.version is not None:
         query = query.where(DatasetVersion.number == choice.version)
     term = choice.query.strip()
-    rows, match = _lookup(db, query, term, Dataset, DatasetVersion) if term else ([], "none")
+    rows, match = _lookup(db, query, term, Dataset, DatasetVersion) if term and term != "数据集" else ([], "none")
+    shorter = _without_dataset_suffix(term)
+    if not rows and shorter:
+        rows, match = _lookup(db, query, shorter, Dataset, DatasetVersion)
     items, local = _data_rows(run, rows[:PAGE], alias)
     return {"match": match, "items": items, "truncated": len(rows) > PAGE}, {
         "kind": "datasets", "title": "匹配的数据版本", "rows": local, "match": match}
@@ -221,6 +248,10 @@ def _result(db, ref, job):
         if task in {"text_classification", "image_classification"} and type(validation) is int and validation > 0:
             row["basis"] = "validation"
             row["metrics"] = _numbers(result, ("accuracy", "precision", "recall", "f1", "loss", "validation_samples"))
+        elif task == "image_segmentation" and type(validation) is int and validation > 0:
+            row["basis"] = "validation"
+            row["metrics"] = _numbers(result, ("mean_iou", "foreground_iou", "foreground_dice", "loss",
+                                                "validation_loss", "validation_samples", "valid_pixels"))
         elif task == "llm_sft":
             row["metrics"] = _numbers(result, ("eval_loss", "validation_loss", "perplexity"))
             if row["metrics"]:
