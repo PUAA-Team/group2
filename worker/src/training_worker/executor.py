@@ -12,6 +12,8 @@ from .transfers import download, upload
 EXECUTION_CONTRACT_VERSION = 1
 EVENT_BATCH_ROWS = 24
 EVENT_BATCH_BYTES = 60 * 1024
+EVENT_DRAIN_BATCHES = 3
+EVENT_DRAIN_SECONDS = 1
 
 
 def pending_events(path, journal):
@@ -158,6 +160,32 @@ class Executor:
                 if not (path / "result.json").exists():
                     write_json(path / "result.json", {"status": "failed", "result": {}, "error": f"Worker 任务轮询异常：{type(error).__name__}: {str(error)[:400]}"})
 
+    def _flush_events(self, path, prefix, journal, batch_supported):
+        deadline = time.monotonic() + EVENT_DRAIN_SECONDS
+        # Bounded catch-up after a disconnection. A slow/failed request stops
+        # this burst; each confirmed batch independently persists its cursor.
+        for index in range(EVENT_DRAIN_BATCHES if batch_supported else 1):
+            if index and time.monotonic() >= deadline:
+                return
+            pending, more = pending_events(path / "events.jsonl", journal)
+            if not pending:
+                return
+            if batch_supported:
+                reply = self.client.request(prefix + "/events/batch", {"events": [row for row, _ in pending]})
+                if reply.get("next_seq", 0) <= pending[-1][0]["seq"]:
+                    raise WorkerError(0, "EVENT_ACK", "控制端未确认事件批次")
+                journal["cursor"] += len(pending)
+                journal["event_offset"] = pending[-1][1]
+                write_json(path / "journal.json", journal)
+            else:
+                for event, offset in pending:
+                    self.client.request(prefix + "/events", event)
+                    journal["cursor"] += 1
+                    journal["event_offset"] = offset
+                    write_json(path / "journal.json", journal)
+            if not more:
+                return
+
     def _tick_one(self, eid, journal):
         path = self.root / eid; prefix = f"/executions/{eid}"
         proc = self.processes.get(eid)
@@ -195,22 +223,7 @@ class Executor:
                 self.client.request(prefix + "/calls/" + call["id"], result)
             elif not (call_dir / (call["id"] + ".json")).exists():
                 write_json(call_dir / (call["id"] + ".json"), call["input"])
-        pending, _ = pending_events(path / "events.jsonl", journal)
-        if pending and command.get("telemetry_batch") == 1:
-            reply = self.client.request(prefix + "/events/batch", {"events": [row for row, _ in pending]})
-            if reply.get("next_seq", 0) <= pending[-1][0]["seq"]:
-                raise WorkerError(0, "EVENT_ACK", "控制端未确认事件批次")
-            # Offset and cursor advance together only after a server commit;
-            # losing the response or crashing here simply replays the batch.
-            journal["cursor"] += len(pending)
-            journal["event_offset"] = pending[-1][1]
-            write_json(path / "journal.json", journal)
-        else:
-            for event, offset in pending:
-                self.client.request(prefix + "/events", event)
-                journal["cursor"] += 1
-                journal["event_offset"] = offset
-                write_json(path / "journal.json", journal)
+        self._flush_events(path, prefix, journal, command.get("telemetry_batch") == 1)
         result = read_json(path / "result.json", {})
         if not result and journal["phase"] == "running" and not alive(journal["pid"], proc):
             result = {"status": "failed", "result": {}, "error": "训练子进程异常退出，请查看 Worker 执行日志"}

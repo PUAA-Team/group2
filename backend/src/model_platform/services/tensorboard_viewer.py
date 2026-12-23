@@ -17,7 +17,7 @@ from sqlalchemy import select
 
 from ..errors import Problem
 from ..job_models import Execution, ExecutionEvent
-from .tensorboard_events import encode_events, encode_run_hparams, encode_run_end
+from .tensorboard_events import encode_events, encode_run_hparams, encode_run_end, encode_final_result
 
 
 MAX_INSTANCES = 4
@@ -117,10 +117,12 @@ class Viewer:
                 if metadata:
                     payload = metadata + encode_events(rows, job.result or {}, include_header=False)
                     hparams_written = True
-        if hparams_written and not finalized and job.status in {"succeeded", "failed", "stopped", "cancelled"}:
+        if not finalized and job.status in {"succeeded", "failed", "stopped", "cancelled"}:
             finished = db.scalar(select(Execution.finished_at).where(Execution.job_id == job.id))
             if finished is not None:
-                payload += encode_run_end(job.status, finished, last_step)
+                payload += encode_final_result(job, finished, last_step, include_header=self.size == 0 and not payload)
+                if hparams_written:
+                    payload += encode_run_end(job.status, finished, last_step)
                 finalized = True
         if self.size + len(payload) > MAX_LOG_BYTES:
             raise Problem(413, "TOO_MANY_METRICS", "TensorBoard 事件文件超过大小限制")

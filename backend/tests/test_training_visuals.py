@@ -21,7 +21,9 @@ def test_cpu_epoch_without_validation(monkeypatch):
     row = sample.record(1, 3, SimpleNamespace(param_groups=[{"lr": 0.002}]), 30, 0,
                         loss=0.55, val_loss=0, val_accuracy=0)
     assert row == dict(epoch=1, step=3, loss=0.55, validation_samples=0, samples_per_second=15,
-                       elapsed_seconds=2, learning_rate=0.002, cpu_percent=36, ram_percent=25)
+                       elapsed_seconds=2, learning_rate=0.002, cpu_percent=36, ram_percent=25,
+                       training_samples=30, epoch_duration_seconds=2, optimizer_steps_per_second=1.5,
+                       ram_used_mb=250, ram_total_mb=1000)
 
 
 def test_device_sample_selects_assigned_device(monkeypatch):
@@ -29,7 +31,7 @@ def test_device_sample_selects_assigned_device(monkeypatch):
         assert "--id=GPU-sample" in argv and kwargs["timeout"] == 1
         return SimpleNamespace(stdout="45, 2048, 8192\n")
     monkeypatch.setattr(epoch_metrics.subprocess, "run", probe)
-    assert epoch_metrics.device_usage("nvidia:GPU-sample") == {"gpu_percent": 45, "vram_percent": 25}
+    assert epoch_metrics.device_usage("nvidia:GPU-sample") == {"gpu_percent": 45, "vram_percent": 25, "vram_used_mb": 2048, "vram_total_mb": 8192}
     assert epoch_metrics.device_usage("") == {}
     def absent(*args, **kwargs):
         raise FileNotFoundError()

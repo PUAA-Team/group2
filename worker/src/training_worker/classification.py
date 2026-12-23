@@ -99,6 +99,23 @@ def load_model(path, device, expected_trainer=None):
     return model.to(device), manifest
 
 
+def validation_macro_metrics(expected, predicted, classes):
+    # O(N + C) count reduction on actual validation predictions; no
+    # per-example output or labels leave this process.
+    expected = expected.cpu().long()
+    predicted = predicted.cpu().long()
+    if not expected.numel():
+        return {}
+    actual = torch.bincount(expected, minlength=classes)
+    guessed = torch.bincount(predicted, minlength=classes)
+    matched = torch.bincount(expected[expected == predicted], minlength=classes)
+    return {
+        "val_macro_precision": float((matched.double() / guessed.clamp_min(1)).mean()),
+        "val_macro_recall": float((matched.double() / actual.clamp_min(1)).mean()),
+        "val_macro_f1": float((2 * matched.double() / (actual + guessed).clamp_min(1)).mean()),
+    }
+
+
 class Classifier:
     def __init__(self, spec, runtime):
         self.spec, self.runtime, self.device = spec, runtime, runtime.device
@@ -138,6 +155,7 @@ class Classifier:
         observed = monitored_parameters(self.model) if self.spec.get("telemetry_batch") == 1 else []
         for epoch in range(1, config["epochs"] + 1):
             sampled = []
+            extra = {}
             self.model.train(); total = 0; correct = 0
             indices = torch.randperm(len(train))
             for start in range(0, len(train), config["batch_size"]):
@@ -159,11 +177,13 @@ class Classifier:
                 self.model.eval()
                 with torch.no_grad():
                     output = self.model(vx.to(self.device)); val_loss = criterion(output, vy.to(self.device)).item()
-                    accuracy = (output.argmax(-1).cpu() == vy).float().mean().item()
+                    predicted = output.argmax(-1).cpu()
+                    accuracy = (predicted == vy).float().mean().item()
+                    extra = validation_macro_metrics(vy, predicted, len(self.manifest["labels"]))
             log_epoch(self.runtime, epoch, config["epochs"], step, total / len(train),
                       val_loss if has_validation else None, correct / len(train), accuracy if has_validation else None)
             self.runtime.emit("metric", metrics.record(epoch, step, optimizer, len(train), len(validation),
-                loss=total / len(train), accuracy=correct / len(train), val_loss=val_loss, val_accuracy=accuracy))
+                loss=total / len(train), accuracy=correct / len(train), val_loss=val_loss, val_accuracy=accuracy, **extra))
             if sampled:
                 self.runtime.emit("distribution", {"epoch": epoch, "step": step, "tensors": sampled})
         self.runtime.check_stop()
