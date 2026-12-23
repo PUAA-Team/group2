@@ -115,3 +115,122 @@ def test_suffix_lookup_original_priority_and_filters(app, admin, workspace, monk
     state = pending(app, admin, url, "done")
     views = cards(state, "datasets")
     assert [card["rows"][0]["title"] if card["rows"] else None for card in views] == [row[4] for row in requests]
+
+
+def test_split_publish_submit_observe_timeout_tracks_real_queue_and_worker(app, admin, workspace, monkeypatch):
+    """The model's premature success text cannot hide a fresh nonterminal receipt."""
+    from datetime import timedelta
+    from model_platform.assistant_models import AdaptiveAgentRun
+    from model_platform.database import utcnow
+    from model_platform.operations_runner import run_one
+    from test_jobs import node_client
+
+    base, _, original = setup(app, admin, workspace)
+    target = configure(admin, base)
+
+    def choose(n, ctx):
+        obs = ctx["observations"]
+        if n == 1:
+            return {"tool": "lookup_data", "query": "流程测试语料", "version": 1}
+        if n == 2:
+            return {"tool": "split_data", "dataset": obs["lookup_data"]["items"][0]["ref"]}
+        if n == 3:
+            return {"tool": "observe_data", "preparation": obs["split_data"]["preparation"]}
+        if n == 4:
+            return {"tool": "publish_data", "preparation": obs["split_data"]["preparation"]}
+        if n == 5:
+            return {"tool": "find_models", "task_type": "text_classification"}
+        if n == 6:
+            split = {row["partition"]: row for row in obs["publish_data"]["items"]}
+            assert set(split) == {"train", "validation", "test"}
+            assert sum(row["samples"] for row in split.values()) == 24
+            return {"tool": "create_train", "dataset": split["train"]["ref"],
+                    "model": obs["find_models"]["items"][0]["ref"]}
+        if n == 7:
+            return {"tool": "submit_job", "job": obs["create_train"]["job"]}
+        if n in {8, 10, 12}:
+            return {"tool": "observe_job", "job": obs["create_train"]["job"]}
+        if n in {9, 11, 13}:
+            last = obs["observe_job"][obs["create_train"]["job"]]
+            assert last["status"] == "wait_timeout"
+            # Deliberately untrustworthy planner text; platform has the latest actual status.
+            return {"tool": "finish", "note": "训练已启动并且圆满完成"}
+        raise AssertionError(n)
+
+    mocked_model(monkeypatch, choose)
+    url = new_chat(admin, base, target, goal="请对流程测试语料 v1 完成划分和训练", allow_experiment=True)
+
+    def approved(tool):
+        state = pending(app, admin, url, "tool_approval")
+        approve_once(admin, url, state, tool)
+        return advance(app, admin, url)
+
+    def time_out_and_finish():
+        deliver(app, admin, url)
+        state = pending(app, admin, url, "waiting_tool")
+        with app.state.sessions() as db:
+            run = db.get(AdaptiveAgentRun, url.split("/")[-1])
+            run.pending = {**run.pending, "until": (utcnow() - timedelta(seconds=1)).isoformat()}
+            db.commit()
+        assert advance(app, admin, url)["status"] == "planning"
+        deliver(app, admin, url)
+        return pending(app, admin, url, "done")
+
+    with node_client(app, admin, workspace) as worker:
+        deliver(app, admin, url)
+        deliver(app, admin, url)
+        approved("split_data")
+        assert run_one(app.state.sessions, app.state.settings)
+        deliver(app, admin, url)
+        deliver(app, admin, url)
+        approved("publish_data")
+        deliver(app, admin, url)
+        deliver(app, admin, url)
+        approved("create_train")
+        assert count(app, JobSubmission) == 0
+        deliver(app, admin, url)
+        approved("submit_job")
+        with app.state.sessions() as db:
+            job = db.scalar(select(Job))
+            job_id = job.id
+            version = db.get(DatasetVersion, job.dataset_version_id)
+            assert version.id != original["dataset_version_id"] and version.provenance["partition"] == "train"
+            assert job.status == "queued"
+        assert count(app, JobSubmission) == 1
+        done = time_out_and_finish()
+        assert "超时" in done["messages"][-1]["text"] and "排队" in done["messages"][-1]["text"]
+        assert "圆满完成" not in done["messages"][-1]["text"]
+
+        lease = data(worker.post("/api/worker/v1/claim", json={}))
+        assert lease["job_id"] == job_id
+        assert data(admin.get(base + "/jobs/" + job_id))["status"] == "preparing"
+        data(send_message(admin, url, "这个任务有没有开始？"))
+        done = time_out_and_finish()
+        assert "准备" in done["messages"][-1]["text"] and "圆满完成" not in done["messages"][-1]["text"]
+
+        route = "/api/worker/v1/executions/" + lease["execution_id"]
+        data(worker.post(route + "/events", json={"seq": 1, "type": "started", "payload": {}}))
+        assert data(admin.get(base + "/jobs/" + job_id))["status"] == "running"
+        data(send_message(admin, url, "现在还在运行吗？"))
+        done = time_out_and_finish()
+        assert "运行中" in done["messages"][-1]["text"] and "圆满完成" not in done["messages"][-1]["text"]
+        assert count(app, JobSubmission) == 1
+
+
+def test_segmentation_projection_marks_validation_and_omits_raw_samples():
+    from types import SimpleNamespace
+    from model_platform.services.agent_read_tools import _result
+    from model_platform.services.direct_agent_tools import _metric_receipt
+
+    result = {"mean_iou": .63, "foreground_iou": .52, "foreground_dice": .684,
+              "validation_samples": 4, "valid_pixels": 100, "segmentation_examples": ["private pixel data"]}
+    job = SimpleNamespace(result=result, kind="train", status="succeeded",
+                          snapshot={"task_type": "image_segmentation"},
+                          output_model_version_id=None, artifact_key=None)
+    observation = _metric_receipt(job)
+    row = _result(None, "J1", job)
+    assert row["basis"] == "validation" and row["metrics"]["mean_iou"] == .63
+    assert observation["foreground_dice"] == .684 and observation["valid_pixels"] == 100
+    assert "segmentation_examples" not in observation and "segmentation_examples" not in row["metrics"]
+    job.result = {**result, "validation_samples": 0}
+    assert _result(None, "J1", job)["basis"] == "training"

@@ -72,7 +72,7 @@ DIRECT_INSTRUCTION = BASE_INSTRUCTION + (
     "卡片本地有真实名称，对模型隐藏；不要要求用户找 D/M 代号。唯一精确回执可继续，多项或模糊候选先核对。"
     "问任务列表用 find_jobs/list_training_runs，服务列表用 list_services；按 next_page 与 total 认清分页。"
     "问既有任务用 lookup_jobs，以 R 读取指标或对比，优先唯一精确项；多个候选先澄清。任务真实名称在平台卡片。 "
-    "authoritative_cards 表示用户已看到平台结果，不复述猜测的数值；未找到也要如实说明。"
+    "authoritative_cards 表示用户已看到平台结果，不复述猜测的数值；未找到也要如实说明。状态追问重新查询；wait_timeout 只是等待期限，job_status 才是最后观察的任务状态。"
     "优先处理 current_request，goal 只是最初目标；recent_user_requests 保留此前用户要求，用于理解简短补充。turn_observation_tools 标记本轮产生的新回执；旧回执仅作引用，不要把旧问题当作本轮答案。prior_observations 是此前不同参数的回执；收到 repeated_read 后换方向或依据已有结果用 finish，勿重复。"
     "可以另填 progress（至多 240 字）向用户说明已经观察到的结果和下一步，不写推理过程、不承诺还未完成的动作。"
 )
@@ -769,8 +769,15 @@ def _observe(run, tool, value, *, links=None, card=None, local_workspace_answer=
         checkpoint = run.memory.get("turn_job_checkpoint")
         if tool in {"create_train", "create_eval", "submit_job"} and value.get("job"):
             checkpoint = {"tool": tool, "job": value["job"], "status": value.get("status")}
-        elif tool == "observe_job" and checkpoint and checkpoint["job"] in value:
-            checkpoint = None
+        elif tool == "observe_job":
+            # The receipt retains earlier aliases, so only this invocation's chosen alias
+            # can update the current turn checkpoint. A wait deadline is not job completion.
+            ref = (run.pending.get("choice") or {}).get("job")
+            observed_job = value.get(ref, {})
+            if ref and observed_job:
+                checkpoint = None if observed_job.get("status") == "succeeded" else {
+                    "tool": tool, "job": ref, "status": observed_job.get("status"),
+                    "job_status": observed_job.get("job_status")}
         run.memory = {**run.memory, "turn_last_tool": tool, "turn_job_checkpoint": checkpoint,
                       "turn_observation_tools": list(dict.fromkeys([*run.memory.get("turn_observation_tools", []), tool]))}
     if direct and card:
@@ -1125,6 +1132,18 @@ def _finish_reply(db, run, choice):
             note = "已创建任务草稿，尚未提交或启动。还需提交工具及独立批准。"
         elif checkpoint.get("tool") == "submit_job" and checkpoint.get("status") == "queued":
             note = "任务已提交并进入队列，尚未确认开始训练。"
+        elif checkpoint.get("tool") == "observe_job":
+            status = checkpoint.get("status")
+            if status == "wait_timeout":
+                labels = {"queued": "排队中，尚未确认已开始", "preparing": "Worker 准备中，尚未确认已开始",
+                          "running": "运行中，尚未完成", "stopping": "停止处理中，尚未确认停止"}
+                label = labels.get(checkpoint.get("job_status"), "未取得确定的结束状态")
+                note = f"等待结果超时；最后一次平台查询：{label}。这不表示任务成功或失败，可继续查询。"
+            elif status in {"draft", "failed", "cancelled", "stopped"}:
+                note = {"draft": "当前任务仍为草稿，尚未提交或启动。",
+                        "failed": "平台回执显示任务已失败。",
+                        "cancelled": "平台回执显示任务已取消。",
+                        "stopped": "平台回执显示任务已停止。"}[status]
     # Values on a platform card are authoritative; don't repeat metric claims from free model text.
     if not local and run.memory.get("turn_has_cards") and re.search(r"[0-9０-９%％]", note):
         note = "结果与口径说明请以上方的平台卡片为准。"

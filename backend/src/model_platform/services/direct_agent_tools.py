@@ -359,7 +359,8 @@ def _metric_receipt(job):
     result = job.result or {}
     metrics = result.get("metrics", result)
     allowed = ("accuracy", "precision", "recall", "f1", "macro_f1", "loss", "train_loss", "val_loss",
-               "perplexity", "eval_loss", "validation_loss", "sample_count", "samples")
+               "perplexity", "eval_loss", "validation_loss", "sample_count", "samples",
+               "mean_iou", "foreground_iou", "foreground_dice", "valid_pixels")
     return {k: metrics[k] for k in allowed if isinstance(metrics, dict) and type(metrics.get(k)) in (int, float)
             and abs(metrics[k]) <= 10**12 and math.isfinite(metrics[k])}
 
@@ -388,6 +389,9 @@ def _observe_target(db, actor, run, choice, *, continuing=False):
         _finish(db, actor, run, name, value)
     else:
         value = {"kind": item.kind, "status": item.status if ready else "wait_timeout"}
+        if not ready:
+            # The observation deadline is not a job terminal state. Preserve the last authoritative job status.
+            value["job_status"] = item.status
         if item.status == "succeeded":
             value["metrics"] = _metric_receipt(item)
             if item.kind == "train":

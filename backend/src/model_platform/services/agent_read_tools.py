@@ -248,6 +248,10 @@ def _result(db, ref, job):
         if task in {"text_classification", "image_classification"} and type(validation) is int and validation > 0:
             row["basis"] = "validation"
             row["metrics"] = _numbers(result, ("accuracy", "precision", "recall", "f1", "loss", "validation_samples"))
+        elif task == "image_segmentation" and type(validation) is int and validation > 0:
+            row["basis"] = "validation"
+            row["metrics"] = _numbers(result, ("mean_iou", "foreground_iou", "foreground_dice", "loss",
+                                                "validation_loss", "validation_samples", "valid_pixels"))
         elif task == "llm_sft":
             row["metrics"] = _numbers(result, ("eval_loss", "validation_loss", "perplexity"))
             if row["metrics"]:
