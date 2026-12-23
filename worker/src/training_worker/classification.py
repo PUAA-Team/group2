@@ -14,20 +14,64 @@ from .epoch_metrics import EpochMetrics
 from .training_logs import log_epoch
 
 
+TEXT_TRAINERS = {"text-classifier-v1", "text-cnn-v1"}
+IMAGE_TRAINERS = {"image-classifier-v1", "image-depthwise-v1"}
+TEXT_SEQUENCE = 128
+
+
+class TextCNN(nn.Module):
+    def __init__(self, vocabulary_size, labels):
+        super().__init__()
+        self.embedding = nn.Embedding(vocabulary_size + 2, 16, padding_idx=0)
+        self.conv = nn.Conv1d(16, 32, kernel_size=3, padding=1)
+        self.head = nn.Linear(32, labels)
+
+    def forward(self, x):
+        features = self.conv(self.embedding(x).transpose(1, 2)).relu()
+        # Mask padding independently of the convolution bias; empty text is
+        # rejected by the dataset contract, but all-padding is still finite.
+        mask = x.ne(0)
+        pooled = features.masked_fill(~mask[:, None, :], 0).amax(dim=-1)
+        return self.head(pooled)
+
+
+def separable(in_channels, out_channels):
+    return nn.Sequential(nn.Conv2d(in_channels, in_channels, 3, padding=1, groups=in_channels, bias=False),
+                         nn.Conv2d(in_channels, out_channels, 1), nn.ReLU(), nn.MaxPool2d(2))
+
+
 def network(manifest):
     labels = manifest["labels"]
     if not 2 <= len(labels) <= 32 or any(not isinstance(label, str) or len(label) > 100 for label in labels):
         raise ValueError("分类模型标签超限")
-    if manifest["trainer_id"] == "text-classifier-v1":
-        if not 1 <= len(manifest["vocabulary"]) <= 2048:
-            raise ValueError("词表超限")
-        return nn.Linear(len(manifest["vocabulary"]), len(labels))
+    trainer = manifest["trainer_id"]
+    if trainer in TEXT_TRAINERS:
+        vocabulary = manifest["vocabulary"]
+        if (not isinstance(vocabulary, list) or not 1 <= len(vocabulary) <= 2048
+                or any(not isinstance(char, str) or len(char) != 1 for char in vocabulary)
+                or len(set(vocabulary)) != len(vocabulary)):
+            raise ValueError("词表无效或超限")
+        if trainer == "text-cnn-v1":
+            return TextCNN(len(vocabulary), len(labels))
+        return nn.Linear(len(vocabulary), len(labels))
+    if trainer == "image-depthwise-v1":
+        return nn.Sequential(nn.Conv2d(3, 12, 3, padding=1), nn.ReLU(),
+                             separable(12, 24), separable(24, 32),
+                             nn.AdaptiveAvgPool2d((2, 2)), nn.Flatten(), nn.Linear(128, len(labels)))
+    if trainer not in IMAGE_TRAINERS:
+        raise ValueError("分类模型与训练模板不匹配")
     return nn.Sequential(nn.Conv2d(3, 16, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),
                          nn.Conv2d(16, 32, 3, padding=1), nn.ReLU(), nn.AdaptiveAvgPool2d((4, 4)), nn.Flatten(), nn.Linear(512, len(labels)))
 
 
 def tensors(rows, manifest):
-    if manifest["trainer_id"] == "text-classifier-v1":
+    if manifest["trainer_id"] == "text-cnn-v1":
+        vocabulary = {char: index + 2 for index, char in enumerate(manifest["vocabulary"])}
+        x = torch.zeros((len(rows), TEXT_SEQUENCE), dtype=torch.long)
+        for index, row in enumerate(rows):
+            ids = [vocabulary.get(char, 1) for char in row["text"][:TEXT_SEQUENCE]]
+            x[index, :len(ids)] = torch.tensor(ids, dtype=torch.long)
+    elif manifest["trainer_id"] == "text-classifier-v1":
         vocabulary = {char: index for index, char in enumerate(manifest["vocabulary"])}
         x = torch.zeros((len(rows), len(vocabulary)))
         for index, row in enumerate(rows):
@@ -37,13 +81,18 @@ def tensors(rows, manifest):
         x = x / x.sum(dim=1, keepdim=True).clamp(min=1)
     else:
         x = torch.tensor([row_pixels(row) for row in rows], dtype=torch.float32).reshape(-1, 32, 32, 3).permute(0, 3, 1, 2) / 255
-    y = torch.tensor([manifest["labels"].index(row["label"]) for row in rows], dtype=torch.long)
+    labels = {label: index for index, label in enumerate(manifest["labels"])}
+    if any(row["label"] not in labels for row in rows):
+        raise ValueError("数据标签不在当前模型的标签表内，请保持原标签或从基础模板训练")
+    y = torch.tensor([labels[row["label"]] for row in rows], dtype=torch.long)
     return x, y
 
 
-def load_model(path, device):
+def load_model(path, device, expected_trainer=None):
     with zipfile.ZipFile(path) as archive:
         manifest = json.loads(archive.read("manifest.json"))
+        if expected_trainer is not None and manifest.get("trainer_id") != expected_trainer:
+            raise ValueError("分类模型产物与训练模板不匹配")
         model = network(manifest)
         model.load_state_dict(load(archive.read("weights.safetensors")), strict=True)
     return model.to(device), manifest
@@ -54,7 +103,7 @@ class Classifier:
         self.spec, self.runtime, self.device = spec, runtime, runtime.device
         self.model = self.manifest = None
         if spec.get("model_path"):
-            self.model, self.manifest = load_model(spec["model_path"], self.device)
+            self.model, self.manifest = load_model(spec["model_path"], self.device, spec["snapshot"]["trainer_id"])
 
     def train(self):
         config = self.spec["snapshot"]["config"]
@@ -66,11 +115,12 @@ class Classifier:
         has_validation = len(validation) > 0
         if self.model is None:
             self.manifest = {"format_version": 1, "trainer_id": self.spec["snapshot"]["trainer_id"], "labels": sorted({row["label"] for row in rows})}
-            if self.manifest["trainer_id"] == "text-classifier-v1":
+            if self.manifest["trainer_id"] in TEXT_TRAINERS:
                 # 逐行累计词频，不把全部训练文本拼成一个大字符串。
+                limit = TEXT_SEQUENCE if self.manifest["trainer_id"] == "text-cnn-v1" else 4096
                 counts = Counter()
                 for row in train:
-                    counts.update(row["text"][:4096])
+                    counts.update(row["text"][:limit])
                 self.manifest["vocabulary"] = [char for char, count in counts.most_common(2048)]
             self.model = network(self.manifest).to(self.device)
         x, y = tensors(train, self.manifest)
@@ -127,7 +177,7 @@ class Classifier:
 
     def predict(self, payload):
         row = {"label": self.manifest["labels"][0]}
-        if self.manifest["trainer_id"] == "text-classifier-v1":
+        if self.manifest["trainer_id"] in TEXT_TRAINERS:
             row["text"] = payload["text"]
         else:
             row["pixels"] = image_input(payload["image_base64"])

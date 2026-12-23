@@ -24,7 +24,11 @@ from .resource_policies import configured_devices, device_allowed, device_fits, 
 ACTIVE = {"preparing", "running", "ready", "stopping"}
 TERMINAL = {"succeeded", "failed", "stopped", "cancelled"}
 QWEN_REVISION = "c1899de289a04d12100db370d81485cdf75e47ca"
-BUILTINS = {"text-classifier-v1": "builtin://text-linear-v1", "image-classifier-v1": "builtin://tiny-cnn-v1", "qwen-lora-v1": "Qwen/Qwen3-0.6B"}
+BUILTINS = {
+    "text-classifier-v1": "builtin://text-linear-v1", "image-classifier-v1": "builtin://tiny-cnn-v1",
+    "text-cnn-v1": "builtin://tiny-text-cnn-v1", "image-depthwise-v1": "builtin://depthwise-cnn-v1",
+    "qwen-lora-v1": "Qwen/Qwen3-0.6B",
+}
 
 
 def action_for(kind, write=False):
