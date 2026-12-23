@@ -37,10 +37,11 @@ const earlier = ref<HistoryItem[]>([]), earlierBefore = ref<number | null | unde
 const before = computed(() => earlierBefore.value === undefined ? selected.value?.history?.before : earlierBefore.value);
 const chat = computed<ChatMessage[]>(() => selected.value?.messages || (selected.value ?
   [{ role: "user", text: selected.value.goal }] : []));
-const canQueue = computed(() => selected.value && !terminal.has(selected.value.status) && selected.value.status !== "input");
+const waitingRead = computed(() => selected.value?.engine === "direct" && selected.value.status === "waiting_tool");
+const canQueue = computed(() => selected.value && !terminal.has(selected.value.status) && selected.value.status !== "input" && !waitingRead.value);
 const canSend = computed(() => selected.value && !selected.value.restricted && (props.legacyArchive ?
   selected.value.status === "input" : Boolean(selected.value.model_target) &&
-    (selected.value.ongoing_delivery || terminal.has(selected.value.status) || selected.value.status === "input")));
+    (selected.value.ongoing_delivery || waitingRead.value || terminal.has(selected.value.status) || selected.value.status === "input")));
 const quietEvents = new Set(["生成逐次外发预览", "收到后续消息", "需要补充条件", "智能体结束"]);
 const timeline = computed<Timeline[]>(() => {
   const page = selected.value?.history?.items || [];
@@ -80,7 +81,7 @@ function eventCaption(events: Trace[]) {
   return last;
 }
 const labels: Record<string, string> = { planning: "准备中", model: "处理中", tool: "使用工具", tool_approval: "待批准",
-  fetching_hf: "读取公开数据文件", waiting_experiment: "等待旧实验结果", waiting_tool: "等待平台任务", input: "等你回复", done: "可以继续提问", failed: "已停止", cancelled: "已取消" };
+  fetching_hf: "读取公开数据文件", waiting_experiment: "等待旧实验结果", waiting_tool: "短暂观察任务，可继续对话", input: "等你回复", done: "可以继续提问", failed: "已停止", cancelled: "已取消" };
 const tools: Record<string, string> = { find_data: "查找数据版本", list_datasets: "列出数据集", lookup_data: "按名查数据版本",
   lookup_models: "按名查模型版本", find_models: "查找模型版本", find_resources: "查询资源",
   find_jobs: "查询本人训练", lookup_jobs: "查找本人任务", read_job_result: "读取任务结果",
@@ -311,7 +312,7 @@ onUnmounted(() => { disposed = true; clearInterval(interval); });
       </ul>
       <form v-if="canSend" class="reply" aria-label="继续对话" @submit.prevent="submit">
         <textarea v-model="answer" ref="input" aria-label="继续对话" maxlength="800" rows="2" required
-          :placeholder="canQueue ? '追加消息，等待当前处理完成' : '继续提问或补充条件'" @keydown.enter="enter" />
+          :placeholder="waitingRead ? '继续提问，结束当前观察（不取消任务）' : canQueue ? '追加消息，等待当前处理完成' : '继续提问或补充条件'" @keydown.enter="enter" />
         <div class="reply-controls">
           <AssistantModelPicker v-if="selected.model_target && !legacyArchive" :connections="modelOptions || []"
             :pinned="selected.model_target" :loading="modelsLoading" :disabled="busy || modelSwitchDisabled"

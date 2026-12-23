@@ -1,5 +1,5 @@
 """Bounded goal → approved model turn → typed platform tool → observed receipt."""
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import get_args
 import json
 from hashlib import sha256
@@ -72,7 +72,7 @@ DIRECT_INSTRUCTION = BASE_INSTRUCTION + (
     "卡片本地有真实名称，对模型隐藏；不要要求用户找 D/M 代号。唯一精确回执可继续，多项或模糊候选先核对。"
     "问任务列表用 find_jobs/list_training_runs，服务列表用 list_services；按 next_page 与 total 认清分页。"
     "问既有任务用 lookup_jobs，以 R 读取指标或对比，优先唯一精确项；多个候选先澄清。任务真实名称在平台卡片。 "
-    "authoritative_cards 表示用户已看到平台结果，不复述猜测的数值；未找到也要如实说明。状态追问重新查询；wait_timeout 只是等待期限，job_status 才是最后观察的任务状态。"
+    "authoritative_cards 表示用户已看到平台结果，不复述猜测的数值；未找到也要如实说明。状态追问重新查询；观察只短暂等待，pending/wait_timeout 不代表任务失败，job_status 才是最后观察的训练状态。长任务仍独立运行；没有新进展就如实说明当前状态和排队原因后结束本轮，用户可随时追问，不要持续轮询。"
     "优先处理 current_request，goal 只是最初目标；recent_user_requests 保留此前用户要求，用于理解简短补充。turn_observation_tools 标记本轮产生的新回执；旧回执仅作引用，不要把旧问题当作本轮答案。prior_observations 是此前不同参数的回执；收到 repeated_read 后换方向或依据已有结果用 finish，勿重复。"
     "可以另填 progress（至多 240 字）向用户说明已经观察到的结果和下一步，不写推理过程、不承诺还未完成的动作。"
 )
@@ -135,6 +135,61 @@ def _event(run, label, **details):
 
 def _state(run, value, seconds=0):
     run.state, run.next_at = value, utcnow() + timedelta(seconds=seconds)
+
+
+OBSERVATION_WAIT_SECONDS = 8
+
+
+def _observation_key(tool, choice):
+    # A distinct training, evaluation, preparation or call may earn its own short window.
+    # Rechecking the same target in the same turn does not.
+    if tool not in {"observe_job", "observe_data", "observe_service", "observe_call"}:
+        return None
+    target = choice.get("job") or choice.get("preparation") or choice.get("call")
+    return f"{tool}:{target}" if target else None
+
+
+def _observation_wait(run, choice, continuing, ready, *, blocked=False, detail=None):
+    """One short, interruptible observation. Never wait for an entire training job."""
+    if ready:
+        return "ready"
+    if _queued(run):
+        return "interrupted"
+    if blocked:
+        return "blocked"
+    now = utcnow()
+    if continuing:
+        # The old release stored hour-long absolute deadlines without a marker.
+        # Release those on their next scheduling tick instead of extending them.
+        if not run.pending.get("short_wait"):
+            return "legacy_wait"
+        until = datetime.fromisoformat(run.pending["until"])
+        if now >= until:
+            return "deadline"
+    else:
+        if _observation_key(choice.tool, choice.model_dump(mode="json")) in run.memory.get("turn_observation_targets", []):
+            return "snapshot"
+        until = now + timedelta(seconds=OBSERVATION_WAIT_SECONDS)
+        run.pending = {"tool": choice.tool, "choice": choice.model_dump(mode="json", exclude={"progress"}),
+                       "until": until.isoformat(), "short_wait": True}
+        _event(run, "短暂观察平台状态，可继续对话", tool=choice.tool)
+        if detail:
+            _append_local_message(run, detail + "。正在短暂查看进展，可直接继续提问。")
+    _state(run, "waiting_tool", min(3, max(0, (until - now).total_seconds())))
+    return None
+
+
+def _job_observation_note(receipt):
+    status = receipt.get("status")
+    if status not in {"pending", "wait_timeout"}:
+        return None
+    labels = {"queued": "排队中，尚未确认已开始", "preparing": "Worker 准备中，尚未确认已开始",
+              "running": "运行中，尚未完成", "stopping": "停止处理中，尚未确认停止"}
+    label = labels.get(receipt.get("job_status"), "未取得确定的结束状态")
+    reason = receipt.get("queue_reason")
+    prefix = "等待结果超时" if status == "wait_timeout" else "本次观察已返回"
+    return f"{prefix}；最后一次平台查询：{label}。" + (
+        f"排队原因：{reason}。" if reason else "") + "任务没有因结束观察而被取消，可继续提问或稍后查看。"
 
 
 MODEL_FAILURES = {
@@ -358,7 +413,8 @@ def _start_message(run, message):
                   "read_only": bool(run.memory.get("read_only") or _read_only(message["text"])),
                   "repeated_read": None, "used_read_recovery": False, "turn_has_cards": False,
                   "turn_workspace_answer": None, "turn_has_other_results": False,
-                  "turn_observation_tools": [], "turn_last_tool": None, "turn_job_checkpoint": None}
+                  "turn_observation_tools": [], "turn_observation_targets": [], "turn_last_tool": None,
+                  "turn_job_checkpoint": None, "turn_job_note": None}
     run.pending, run.active_request_id = {}, None
     _event(run, "收到后续消息")
     _state(run, "planning")
@@ -497,7 +553,7 @@ def follow_up(db, actor, space, run_id, payload):
         delivery = _disclosed_delivery(policy, connection, payload.delivery)
         if run.memory.get("delivery") and run.memory["delivery"] != delivery:
             raise Problem(409, "AGENT_POLICY_CHANGED", "空间模型策略已改变，请在新对话中确认当前设置")
-        if not run.memory.get("delivery") and run.state not in TERMINAL | {"input"}:
+        if not run.memory.get("delivery") and run.state not in TERMINAL | {"input", "waiting_tool"}:
             raise Problem(409, "AGENT_RUN_ACTIVE", "旧版请求仍在处理；请先停止，再继续对话")
         run.memory = {**run.memory, "delivery": delivery}
     _seed_existing_message(run)
@@ -509,7 +565,11 @@ def follow_up(db, actor, space, run_id, payload):
         if len(_queued(run)) >= MAX_PENDING_MESSAGES:
             raise Problem(409, "AGENT_QUEUE_FULL", "待处理消息较多，请等待或移除一条")
         run.memory = {**run.memory, "queued": [*_queued(run), message]}
-        _event(run, "已排队，当前批准内容不变")
+        if run.state == "waiting_tool":
+            _event(run, "已收到追加消息，结束当前观察后继续；真实任务不受影响")
+            run.next_at = utcnow()
+        else:
+            _event(run, "已排队，当前批准内容不变")
     commit(db)
     return _view(db, actor, run)
 
@@ -722,6 +782,7 @@ def _model_result(db, actor, run):
 
 def _observe(run, tool, value, *, links=None, card=None, local_workspace_answer=None):
     direct = direct_agent_tools.enabled(run)
+    interrupted = direct and run.state == "waiting_tool" and bool(_queued(run))
     if direct and (tool in (set(TOOL_PRIVILEGES) | {"observe_data", "observe_job", "platform_info"}) or value.get("reused")
                    or value.get("status") == "missing_reference"):
         parameters = {key: item for key, item in (run.pending.get("choice") or {}).items()
@@ -748,7 +809,7 @@ def _observe(run, tool, value, *, links=None, card=None, local_workspace_answer=
                       "latest_reads": latest_reads,
                       "read_evidence": [*old[-(EVIDENCE_LIMIT - 1):],
                                         {"key": key, "tool": tool, "arguments": public_args, "receipt": value}]}
-        if repeated:
+        if repeated and not interrupted:
             if run.memory.get("used_read_recovery"):
                 run.pending = {"tool": "finish", "note": "没有查到更多新结果，已保留上方的平台回执。"}
                 _append_message(run, {"role": "assistant", "text": run.pending["note"]})
@@ -767,6 +828,10 @@ def _observe(run, tool, value, *, links=None, card=None, local_workspace_answer=
     run.memory = {**run.memory, "observations": observations}
     if direct:
         checkpoint = run.memory.get("turn_job_checkpoint")
+        observation_key = _observation_key(tool, run.pending.get("choice") or {})
+        targets = run.memory.get("turn_observation_targets", [])
+        if observation_key:
+            targets = list(dict.fromkeys([*targets, observation_key]))
         if tool in {"create_train", "create_eval", "submit_job"} and value.get("job"):
             checkpoint = {"tool": tool, "job": value["job"], "status": value.get("status")}
         elif tool == "observe_job":
@@ -777,8 +842,10 @@ def _observe(run, tool, value, *, links=None, card=None, local_workspace_answer=
             if ref and observed_job:
                 checkpoint = None if observed_job.get("status") == "succeeded" else {
                     "tool": tool, "job": ref, "status": observed_job.get("status"),
-                    "job_status": observed_job.get("job_status")}
+                    "job_status": observed_job.get("job_status"),
+                    "queue_reason": observed_job.get("queue_reason")}
         run.memory = {**run.memory, "turn_last_tool": tool, "turn_job_checkpoint": checkpoint,
+                      "turn_observation_targets": targets,
                       "turn_observation_tools": list(dict.fromkeys([*run.memory.get("turn_observation_tools", []), tool]))}
     if direct and card:
         topic = "platform:" + value["topic"] if tool == "platform_info" else tool
@@ -794,7 +861,20 @@ def _observe(run, tool, value, *, links=None, card=None, local_workspace_answer=
             run.memory = {**run.memory, "turn_workspace_answer": local_workspace_answer}
         else:
             run.memory = {**run.memory, "turn_has_other_results": True}
+        if tool == "observe_job":
+            note = _job_observation_note(run.memory.get("turn_job_checkpoint") or {})
+            if note and note != run.memory.get("turn_job_note"):
+                _append_local_message(run, note)
+                run.memory = {**run.memory, "turn_job_note": note}
+        elif tool in {"observe_data", "observe_service", "observe_call"} and value.get("status") in {"pending", "wait_timeout"}:
+            note = "平台操作已结束本次短暂观察；实际操作尚未完成，未被取消，可以继续提问。"
+            if note != run.memory.get("turn_job_note"):
+                _append_local_message(run, note)
+                run.memory = {**run.memory, "turn_job_note": note}
     _state(run, "planning")
+    if interrupted:
+        _event(run, "已结束当前观察并继续处理追加消息")
+        _advance_queued(run)
 
 
 def _alias(run, prefix, item):
@@ -1128,17 +1208,18 @@ def _finish_reply(db, run, choice):
     note = local or _clean_text(choice.note)
     if direct_agent_tools.enabled(run) and not local:
         checkpoint = run.memory.get("turn_job_checkpoint") or {}
-        if checkpoint.get("tool") in {"create_train", "create_eval"} and checkpoint.get("status") == "draft":
+        last = run.memory.get("turn_last_tool")
+        last_receipt = _public_observations(run).get(last, {})
+        if last in {"observe_data", "observe_service", "observe_call"} and last_receipt.get("status") in {"pending", "wait_timeout"}:
+            note = "平台操作已结束本次短暂观察；实际操作尚未完成，未被取消，可以继续提问。"
+        elif checkpoint.get("tool") in {"create_train", "create_eval"} and checkpoint.get("status") == "draft":
             note = "已创建任务草稿，尚未提交或启动。还需提交工具及独立批准。"
         elif checkpoint.get("tool") == "submit_job" and checkpoint.get("status") == "queued":
             note = "任务已提交并进入队列，尚未确认开始训练。"
         elif checkpoint.get("tool") == "observe_job":
             status = checkpoint.get("status")
-            if status == "wait_timeout":
-                labels = {"queued": "排队中，尚未确认已开始", "preparing": "Worker 准备中，尚未确认已开始",
-                          "running": "运行中，尚未完成", "stopping": "停止处理中，尚未确认停止"}
-                label = labels.get(checkpoint.get("job_status"), "未取得确定的结束状态")
-                note = f"等待结果超时；最后一次平台查询：{label}。这不表示任务成功或失败，可继续查询。"
+            if status in {"pending", "wait_timeout"}:
+                note = _job_observation_note(checkpoint)
             elif status in {"draft", "failed", "cancelled", "stopped"}:
                 note = {"draft": "当前任务仍为草稿，尚未提交或启动。",
                         "failed": "平台回执显示任务已失败。",
@@ -1151,7 +1232,8 @@ def _finish_reply(db, run, choice):
     _event(run, "智能体结束")
     _state(run, "done")
     if direct_agent_tools.enabled(run):
-        if not local:
+        if not local and not (note == run.memory.get("turn_job_note") and
+                              _visible_messages(run)[-1].get("text") == note):
             _append_message(run, {"role": "assistant", "text": note})
         _advance_queued(run)
     commit(db)

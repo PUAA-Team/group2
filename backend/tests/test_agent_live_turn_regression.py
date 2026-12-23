@@ -234,3 +234,135 @@ def test_segmentation_projection_marks_validation_and_omits_raw_samples():
     assert "segmentation_examples" not in observation and "segmentation_examples" not in row["metrics"]
     job.result = {**result, "validation_samples": 0}
     assert _result(None, "J1", job)["basis"] == "training"
+
+
+def test_incompatible_worker_queued_job_returns_reason_and_stops_repeating(app, admin, workspace, monkeypatch):
+    from test_lightweight_catalog import prepare
+    from test_jobs import node_client
+    base, _, _ = prepare(app, admin, workspace, "text_classification")
+    target = configure(admin, base)
+    def choose(n, ctx):
+        obs = ctx["observations"]
+        if n == 1:
+            return {"tool": "find_data", "task_type": "text_classification"}
+        if n == 2:
+            return {"tool": "find_models", "task_type": "text_classification"}
+        if n == 3:
+            model = next(row for row in obs["find_models"]["items"] if row["trainer"] == "text-cnn-v1")
+            return {"tool": "create_train", "dataset": obs["find_data"]["items"][0]["ref"],
+                    "model": model["ref"]}
+        if n == 4:
+            return {"tool": "submit_job", "job": obs["create_train"]["job"]}
+        if n > 5:
+            observed = obs["observe_job"]["J1"]
+            assert observed["job_status"] == "queued"
+            assert observed["queue_reason"] == "等待兼容的 Worker 运行环境"
+        return {"tool": "observe_job", "job": "J1"}
+    calls = mocked_model(monkeypatch, choose)
+    url = new_chat(admin, base, target, goal="用轻量 TextCNN 训练", allow_experiment=True)
+    with node_client(app, admin, workspace) as worker:  # Only text-classifier-v1, not text-cnn-v1.
+        for _ in range(2):
+            deliver(app, admin, url)
+        for tool in ("create_train", "submit_job"):
+            deliver(app, admin, url)
+            state = pending(app, admin, url, "tool_approval")
+            approve_once(admin, url, state, tool)
+            assert advance(app, admin, url)["status"] == "planning"
+        deliver(app, admin, url)
+        state = advance(app, admin, url)
+        assert state["status"] in {"planning", "model"}  # Never a long waiting_tool.
+        receipt = state["observations"]["observe_job"]["J1"]
+        assert receipt["status"] == "pending" and receipt["wait_outcome"] == "blocked"
+        assert receipt["queue_reason"] == "等待兼容的 Worker 运行环境"
+        # An incompatible worker cannot claim; actual job is never changed by observation.
+        with app.state.sessions() as db:
+            job = db.scalar(select(Job))
+            assert job.status == "queued" and job.snapshot["trainer_id"] == "text-cnn-v1"
+        assert data(worker.post("/api/worker/v1/claim", json={})) is None
+        # The exact repeated read circuit breaker terminates in this turn without waiting again.
+        for _ in range(3):
+            if state["status"] == "done":
+                break
+            deliver(app, admin, url)
+            state = advance(app, admin, url)
+        assert state["status"] == "done" and len(calls) <= 8
+        assert any("等待兼容的 Worker" in message["text"] for message in state["messages"])
+        assert count(app, JobSubmission) == 1
+
+
+import pytest
+
+
+@pytest.mark.parametrize(("legacy", "interrupt"), [(False, True), (True, True), (True, False)])
+def test_observation_followup_and_old_wait_resume_without_changing_job(app, admin, workspace, monkeypatch, legacy, interrupt):
+    from datetime import datetime, timedelta
+    from model_platform.assistant_models import AdaptiveAgentRun
+    from model_platform.database import utcnow, aware
+    from model_platform.services.adaptive_agent import run_once, OBSERVATION_WAIT_SECONDS
+    from test_jobs import node_client
+    base, _, _ = setup(app, admin, workspace)
+    target = configure(admin, base)
+
+    def choose(n, ctx):
+        obs = ctx["observations"]
+        if n == 1:
+            return {"tool": "find_data", "task_type": "text_classification"}
+        if n == 2:
+            return {"tool": "find_models", "task_type": "text_classification"}
+        if n == 3:
+            return {"tool": "create_train", "dataset": obs["find_data"]["items"][0]["ref"],
+                    "model": obs["find_models"]["items"][0]["ref"]}
+        if n == 4:
+            return {"tool": "submit_job", "job": obs["create_train"]["job"]}
+        if n == 5:
+            return {"tool": "observe_job", "job": "J1"}
+        if interrupt:
+            assert ctx["current_request"] == "先回答我现在有没有开始"
+            assert obs["observe_job"]["J1"]["wait_outcome"] == "interrupted"
+            return {"tool": "finish", "note": "上一条状态已返回，本次继续。"}
+        assert obs["observe_job"]["J1"]["wait_outcome"] == "legacy_wait"
+        return {"tool": "finish", "note": "训练成功完成"}
+
+    mocked_model(monkeypatch, choose)
+    url = new_chat(admin, base, target, goal="训练一次", allow_experiment=True)
+    with node_client(app, admin, workspace):
+        for _ in range(2):
+            deliver(app, admin, url)
+        for tool in ("create_train", "submit_job"):
+            deliver(app, admin, url)
+            approve_once(admin, url, pending(app, admin, url, "tool_approval"), tool)
+            advance(app, admin, url)
+        deliver(app, admin, url)
+        wait = pending(app, admin, url, "waiting_tool")
+        assert any("短暂查看进展" in message["text"] for message in wait["messages"])
+        assert 0 <= (datetime.fromisoformat(wait["pending"]["until"]) - utcnow()).total_seconds() <= OBSERVATION_WAIT_SECONDS
+        with app.state.sessions() as db:
+            run = db.get(AdaptiveAgentRun, url.split("/")[-1])
+            assert (aware(run.next_at) - utcnow()).total_seconds() <= 3
+            if legacy:
+                old = dict(run.pending)
+                old.pop("short_wait")
+                old["until"] = (utcnow() + timedelta(hours=12)).isoformat()
+                run.pending = old
+            if not interrupt:
+                # Simulate the next normally due scheduling tick. No deadline mutation.
+                run.next_at = utcnow() - timedelta(seconds=1)
+            db.commit()
+        if interrupt:
+            state = data(send_message(admin, url, "先回答我现在有没有开始"))
+            assert state["queued"][0]["text"] == "先回答我现在有没有开始"
+            # HTTP submit wakes the normal scheduler, without a test-only forced deadline.
+            with app.state.sessions() as db:
+                assert aware(db.get(AdaptiveAgentRun, url.split("/")[-1]).next_at) <= utcnow()
+        assert run_once(app.state.sessions, app.state.settings)
+        state = data(admin.get(url))
+        assert state["status"] == "planning" and state["queued"] == []
+        assert state["observations"]["observe_job"]["J1"]["job_status"] == "queued"
+        assert any("任务没有因结束观察而被取消" in message["text"] for message in state["messages"])
+        deliver(app, admin, url)
+        done = pending(app, admin, url, "done")
+        if not interrupt:
+            assert "排队" in done["messages"][-1]["text"] and "训练成功完成" not in done["messages"][-1]["text"]
+        with app.state.sessions() as db:
+            assert db.scalar(select(Job)).status == "queued"
+        assert count(app, JobSubmission) == 1

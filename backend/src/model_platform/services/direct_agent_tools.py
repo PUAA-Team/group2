@@ -1,5 +1,4 @@
 """Typed experiment actions. No hidden orchestration or workflow side effects."""
-from datetime import datetime, timedelta
 import math
 
 from ..data_models import DataOperation
@@ -15,7 +14,7 @@ from .asset_lifecycle import ensure_active
 from .common import audit, commit
 from .data_operations import create_operation, publish_operation
 from .data_samples import source
-from .jobs import BUILTINS, TERMINAL, create_job, requested_device, source_job, submit_job
+from .jobs import BUILTINS, TERMINAL, create_job, queue_reason, requested_device, source_job, submit_job
 
 DATA_READ = ("datasets.read",)
 DATA_WRITE = ("datasets.read", "datasets.write")
@@ -42,11 +41,10 @@ TOOLS = {
                      "max_length": "可选 32..512", "lora_rank": "可选 4|8|16",
                      "min_memory_mb": "可选最小显存 MiB", "preemptible": "可选 true|false"},
     "submit_job": {"job": "草稿 J（提交真实任务，需要单独确认）"},
-    "observe_job": {"job": "本人的训练或评估 J/R（等待真实结果，返回指标或模型产物是否可用）"},
+    "observe_job": {"job": "本人的训练或评估 J/R；短暂读取，返回真实状态、排队原因或已完成指标"},
     "create_eval": {"training": "成功且有产物的训练 J", "dataset": "独立测试 D"},
     **agent_platform_actions.TOOLS, **agent_asset_actions.TOOLS,
 }
-MAX_WAIT = timedelta(hours=12)
 
 
 def enabled(run):
@@ -365,8 +363,8 @@ def _metric_receipt(job):
             and abs(metrics[k]) <= 10**12 and math.isfinite(metrics[k])}
 
 
-def _observe_target(db, actor, run, choice, *, continuing=False):
-    from .adaptive_agent import _event, _state
+def _observe_target(db, settings, actor, run, choice, *, continuing=False):
+    from .adaptive_agent import _observation_wait
     name = choice.tool
     if name == "observe_data":
         item = _owned(db, run, choice.preparation, DataOperation)
@@ -376,22 +374,30 @@ def _observe_target(db, actor, run, choice, *, continuing=False):
         if item.kind not in {"train", "evaluate"}:
             raise Problem(404, "NOT_FOUND", "请使用推理服务的专用状态工具")
         ready = item.status in TERMINAL | {"draft"}
-    until = datetime.fromisoformat(run.pending["until"]) if continuing else utcnow() + MAX_WAIT
-    if not ready and utcnow() < until:
-        if not continuing:
-            run.pending = {"tool": name, "choice": choice.model_dump(mode="json", exclude={"progress"}), "until": until.isoformat()}
-            _event(run, "等待此工具的真实结果", tool=name)
-        _state(run, "waiting_tool", 3)
-    elif name == "observe_data":
-        value = {"preparation": choice.preparation, "status": item.status if ready else "wait_timeout"}
+    code, reason = queue_reason(db, item, settings) if name == "observe_job" else (None, None)
+    detail = "当前数据处理尚未结束" if name == "observe_data" else {
+        "queued": "任务排队中", "preparing": "Worker 准备中", "running": "任务运行中",
+        "stopping": "任务正在停止"}.get(item.status, "任务尚未结束")
+    if reason:
+        detail += "；" + reason
+    outcome = _observation_wait(run, choice, continuing, ready, blocked=bool(code and code != "waiting"), detail=detail)
+    if outcome is None:
+        return commit(db)
+    pending_status = "wait_timeout" if outcome == "deadline" else "pending"
+    if name == "observe_data":
+        value = {"preparation": choice.preparation, "status": item.status if ready else pending_status}
+        if not ready:
+            value.update(operation_status=item.status, wait_outcome=outcome)
         if item.status == "review":
             value["candidates"] = [{"partition": c["partition"], "samples": c["sample_count"]} for c in item.candidates]
         _finish(db, actor, run, name, value)
     else:
-        value = {"kind": item.kind, "status": item.status if ready else "wait_timeout"}
+        value = {"kind": item.kind, "status": item.status if ready else pending_status}
         if not ready:
             # The observation deadline is not a job terminal state. Preserve the last authoritative job status.
-            value["job_status"] = item.status
+            value.update(job_status=item.status, wait_outcome=outcome)
+            if reason:
+                value.update(queue_reason_code=code, queue_reason=reason)
         if item.status == "succeeded":
             value["metrics"] = _metric_receipt(item)
             if item.kind == "train":
@@ -439,4 +445,4 @@ def execute(db, settings, actor, run, choice, alias, *, continuing=False):
         return _draft(db, actor, run, choice)
     if name == "submit_job":
         return _submit(db, settings, actor, run, choice)
-    return _observe_target(db, actor, run, choice, continuing=continuing)
+    return _observe_target(db, settings, actor, run, choice, continuing=continuing)

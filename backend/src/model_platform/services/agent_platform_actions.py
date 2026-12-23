@@ -1,5 +1,4 @@
 """Single-target platform mutations. Model chooses the next typed tool, never a URL."""
-from datetime import datetime, timedelta
 from hashlib import sha256
 
 from sqlalchemy import select
@@ -305,17 +304,11 @@ def _member_role(db, actor, run, choice):
 
 
 def _waiting(db, run, choice, continuing, ready):
-    from .adaptive_agent import _event, _state
-    until = datetime.fromisoformat(run.pending["until"]) if continuing else utcnow() + timedelta(hours=2)
-    if ready or utcnow() >= until:
-        return False
-    if not continuing:
-        run.pending = {"tool": choice.tool, "choice": choice.model_dump(mode="json", exclude={"progress"}),
-                       "until": until.isoformat()}
-        _event(run, "等待此工具的真实结果", tool=choice.tool)
-    _state(run, "waiting_tool", 3)
-    commit(db)
-    return True
+    from .adaptive_agent import _observation_wait
+    outcome = _observation_wait(run, choice, continuing, ready, detail="平台推理或部署尚未结束")
+    if outcome is None:
+        commit(db)
+    return outcome
 
 
 def execute(db, settings, actor, run, choice, *, continuing=False):
@@ -334,9 +327,13 @@ def execute(db, settings, actor, run, choice, *, continuing=False):
                                          Job.kind == "service", Job.created_by == actor.id)) if call else None
         if not call or not job or call.job_id != job.id or call.created_by != actor.id:
             raise Problem(404, "NOT_FOUND", "未找到本次会话发起的本人推理")
-        if _waiting(db, run, choice, continuing, call.status != "pending"):
+        outcome = _waiting(db, run, choice, continuing, call.status != "pending")
+        if outcome is None:
             return
-        value = {"call": choice.call, "status": "wait_timeout" if call.status == "pending" else call.status}
+        value = {"call": choice.call, "status": ("wait_timeout" if outcome == "deadline" else "pending")
+                 if call.status == "pending" else call.status}
+        if call.status == "pending":
+            value.update(call_status=call.status, wait_outcome=outcome)
         result = call.result or {}
         if call.status == "succeeded":
             # Predictions may themselves contain private input or training information.
@@ -358,14 +355,16 @@ def execute(db, settings, actor, run, choice, *, continuing=False):
         return _invoke(db, actor, run, choice, job)
     if tool == "observe_service":
         ready = job.status in TERMINAL | {"ready", "draft"}
-        if _waiting(db, run, choice, continuing, ready):
+        outcome = _waiting(db, run, choice, continuing, ready)
+        if outcome is None:
             return
-        status = job.status if ready else "wait_timeout"
+        status = job.status if ready else ("wait_timeout" if outcome == "deadline" else "pending")
         detail = {"ready": "服务已就绪", "wait_timeout": "等待超时，部署未被取消",
-                  "draft": "尚未部署", "failed": "部署失败", "stopped": "服务已停止",
+                  "pending": "部署尚未结束，本次观察已返回", "draft": "尚未部署", "failed": "部署失败", "stopped": "服务已停止",
                   "cancelled": "部署已取消", "succeeded": "服务已结束"}.get(status, status)
         _finish(db, actor, run, tool, {"job": choice.job, "status": status,
-                                      "task_type": (job.snapshot or {}).get("task_type")},
+                                      "task_type": (job.snapshot or {}).get("task_type"),
+                                      **({"job_status": job.status, "wait_outcome": outcome} if not ready else {})},
                 card=_card(job.name, "/runs/" + job.id, detail))
         return commit(db)
     raise Problem(403, "AGENT_TOOL_NOT_OFFERED", "此会话未提供该工具")
