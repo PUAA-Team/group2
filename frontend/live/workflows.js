@@ -1,3 +1,4 @@
+import { isLoraTrainer, recommendedDevice, trainingDevices } from "./trainer-options.js";
 import { badge, breadcrumb, btn, can, date, e, fieldsInfo, input, link, options, pageHeader, pager, raw, select, table, tag, TASKS, toolbar, workspaceRequired } from "./components.js?v=stage22a-sample-scroll-2";
 import { renderProjectCatalog, taskFilter } from "./catalog.js?v=stage22a-sample-scroll-2";
 import { renderTrainingDetail } from "./job-detail.js?v=stage22a-sample-scroll-2";
@@ -104,8 +105,8 @@ function detail(ctx) {
   const meta = [["状态", badge(JOB_STATUS[job.status])], ["任务类型", tag(TASKS[job.snapshot?.task_type || source?.task_type] || "待提交")],
     ["模型版本", e(source ? `${source.name} / ${source.version}` : job.model_version_id)], ["数据版本", e(dataset ? `${dataset.name} / v${dataset.number}` : job.dataset_version_id || "—")],
     ["执行设备", tag(job.device_kind === "cuda" ? "GPU" : "CPU")], ["GPU 数量", e(job.gpu_count || 1)], ["任务模式", tag(job.mock ? "模拟训练" : "真实")], ["可被抢占", tag(job.config?.preemptible ? "是（从头重跑）" : "否")], ["优先级", e(job.priority ?? 0)], ["创建时间", e(date(job.created_at))]];
-  if (job.kind === "service" && (job.snapshot?.trainer_id === "qwen-lora-v1" || source?.trainer_id === "qwen-lora-v1")) meta.push(["输出方式", tag(job.config.inference?.mode === "label" ? "标签分类" : "自由生成")], ...(job.config.inference?.mode === "label" ? [["输出标签", job.config.inference.labels.map(tag).join(" ")]] : []));
-  const configuration = `<div class="section-heading"><h2>训练配置</h2></div>` + fieldsInfo([["Epochs", e(job.config.epochs)], ["Batch size", e(job.config.batch_size)], ["Learning rate", e(job.config.learning_rate)], ["验证比例", e(job.config.validation_ratio)], ["Seed", e(job.config.seed)], ...(job.snapshot?.trainer_id === "qwen-lora-v1" ? [["最大长度", e(job.config.max_length)], ["LoRA rank", e(job.config.lora_rank)]] : [])]);
+  if (job.kind === "service" && (isLoraTrainer(job.snapshot?.trainer_id) || isLoraTrainer(source?.trainer_id))) meta.push(["输出方式", tag(job.config.inference?.mode === "label" ? "标签分类" : "自由生成")], ...(job.config.inference?.mode === "label" ? [["输出标签", job.config.inference.labels.map(tag).join(" ")]] : []));
+  const configuration = `<div class="section-heading"><h2>训练配置</h2></div>` + fieldsInfo([["Epochs", e(job.config.epochs)], ["Batch size", e(job.config.batch_size)], ["Learning rate", e(job.config.learning_rate)], ["验证比例", e(job.config.validation_ratio)], ["Seed", e(job.config.seed)], ...(isLoraTrainer(job.snapshot?.trainer_id) ? [["最大长度", e(job.config.max_length)], ["LoRA rank", e(job.config.lora_rank)]] : [])]);
   const outcome = job.mock && job.status === "succeeded"
     ? '<div class="section-heading"><h2>模拟结果</h2></div>' + fieldsInfo([
       ["调度", tag("模拟调度完成")], ["模拟 GPU", e(result.gpu_count ?? job.gpu_count)],
@@ -156,12 +157,12 @@ export function workflowDialog(modal, ctx) {
     const kind = item.kind || "train";
     const models = choices.models.filter(model => kind === "train" || model.status === "available");
     const model = models.find(model => model.id === item.model_version_id) || models[0];
-    const deviceKind = item.device_kind || (model?.task_type === "llm_sft" ? "cuda" : "cpu");
+    const deviceKind = item.device_kind || recommendedDevice(model);
     const config = { epochs: model?.task_type === "llm_sft" ? 1 : 5, batch_size: model?.task_type === "llm_sft" ? 1 : 8, learning_rate: model?.task_type === "llm_sft" ? 0.0002 : 0.01, validation_ratio: 0.2, seed: 42, max_length: 128, lora_rank: 4, ...(item.config || {}) };
     let fields = input("名称", "name", item.name || "", 'required maxlength="100"') +
       `<div class="live-field-grid">${select("模型版本", "model_version_id", options(models.map(m => [m.id, `${m.name} / ${m.version}`]), model?.id), "required data-job-model")}${kind === "service" ? "" : select("数据版本", "dataset_version_id", options([...(item.assistant_draft ? [["", "选择独立的评估数据版本"]] : []), ...choices.datasets.filter(data => data.task_type === model?.task_type).map(data => [data.id, `${data.name} / v${data.number}`])], item.dataset_version_id), "required")}</div>` +
-      `<div class="live-field-grid">${select("设备", "device_kind", options([["cpu", "CPU"], ["cuda", "GPU"]], deviceKind), `data-resource-kind="${e(kind)}"`)}${select("节点", "node_id", nodeOptions(ctx.data.nodes || [], kind, deviceKind, item.node_id || ""))}</div>`;
-    if (kind === "service") fields += `<div class="stack" data-inference-settings>${model?.trainer_id === "qwen-lora-v1" ? inferenceFields(config.inference || model.inference_suggestion) : ""}</div>`;
+      `<div class="live-field-grid">${select("设备", "device_kind", options(trainingDevices(model), deviceKind), `data-resource-kind="${e(kind)}"`)}${select("节点", "node_id", nodeOptions(ctx.data.nodes || [], kind, deviceKind, item.node_id || ""))}</div>`;
+    if (kind === "service") fields += `<div class="stack" data-inference-settings>${isLoraTrainer(model?.trainer_id) ? inferenceFields(config.inference || model.inference_suggestion) : ""}</div>`;
     if (kind === "train") fields += select("项目", "project_id", options([["", "未分组"], ...(ctx.data.projects || []).map(project => [project.id, project.name])], item.project_id || ctx.params?.get("project"))) +
       `<div class="section-heading"><h2>训练参数</h2></div><div class="live-field-grid">${[["epochs", "Epochs", 1, 100, 1], ["batch_size", "Batch size", 1, 64, 1], ["learning_rate", "Learning rate", 0.000001, 1, "any"], ["validation_ratio", "验证比例", 0.1, 0.5, 0.05], ["seed", "Seed", 0, 2147483647, 1], ["max_length", "最大长度", 32, 512, 1]].map(([key, title, min, max, step]) => input(title, key, config[key], `required type="number" min="${min}" max="${max}" step="${step}"`)).join("")}${select("LoRA rank", "lora_rank", options([[4, "4"], [8, "8"], [16, "16"]], config.lora_rank))}</div>`;
     fields += `<label class="live-check"><input type="checkbox" name="submit_now"${item.assistant_draft ? "" : " checked"} />立即提交</label>`;
@@ -219,7 +220,7 @@ export async function workflowAction(action, id, { api, ctx, openModal, render, 
   if (action === "workflow-priority") openModal("job-priority", job);
   if (action === "workflow-submit") {
     const model = ctx.data.options?.models.find(item => item.id === job.model_version_id);
-    if (job.kind === "service" && !job.config.inference && (job.snapshot?.trainer_id === "qwen-lora-v1" || model?.trainer_id === "qwen-lora-v1")) { openModal("job-edit", job); return true; }
+    if (job.kind === "service" && !job.config.inference && (isLoraTrainer(job.snapshot?.trainer_id) || isLoraTrainer(model?.trainer_id))) { openModal("job-edit", job); return true; }
     await api.request(`/workspaces/${ctx.workspace.id}/jobs/${id}/submit`, { method: "POST", revision: job.revision }); await load();
   }
   if (action === "workflow-retry") { const result = (await api.request(`/workspaces/${ctx.workspace.id}/jobs/${id}/retry`, { method: "POST" })).data; navigate(result.kind === "train" ? `/train/new?edit=${result.id}` : `/runs/${result.id}`); }
@@ -236,10 +237,13 @@ export function workflowModelChanged(form, ctx) {
   const selected = ctx.data.options?.models.find(item => item.id === form.elements.model_version_id.value);
   if (form.elements.dataset_version_id) form.elements.dataset_version_id.innerHTML = options((ctx.data.options?.datasets || []).filter(item => item.task_type === selected?.task_type).map(item => [item.id, `${item.name} / v${item.number}`]));
   const inference = form.querySelector("[data-inference-settings]");
-  if (inference) inference.innerHTML = selected?.trainer_id === "qwen-lora-v1" ? inferenceFields(selected.inference_suggestion) : "";
-  if (selected?.task_type === "llm_sft") {
-    form.elements.device_kind.value = "cuda";
+  if (inference) inference.innerHTML = isLoraTrainer(selected?.trainer_id) ? inferenceFields(selected.inference_suggestion) : "";
+  if (form.elements.device_kind) {
+    const device = recommendedDevice(selected);
+    form.elements.device_kind.innerHTML = options(trainingDevices(selected), device);
     syncResourceNodes(form.elements.device_kind, ctx.data.nodes || []);
+  }
+  if (selected?.task_type === "llm_sft") {
     for (const [key, value] of Object.entries({ epochs: 1, batch_size: 1, learning_rate: 0.0002 })) if (form.elements[key]) form.elements[key].value = value;
   }
 }

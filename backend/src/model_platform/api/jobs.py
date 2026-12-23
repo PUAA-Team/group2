@@ -18,9 +18,10 @@ from ..schemas import Input, TaskType
 from pydantic import Field
 from ..services.common import audit, commit, find_asset, page_data, revision_update, search_query, serialize
 from ..services.dataset_files import controlled_path
-from ..services.jobs import TERMINAL, action_for, create_job, get_job, inputs, job_view, requested_device, stop_job, submit_job, update_job_priority
+from ..services.jobs import BUILTINS, TERMINAL, action_for, create_job, get_job, inputs, job_view, requested_device, stop_job, submit_job, update_job_priority
 from ..services.presets import seed_presets
 from ..services.inference_contracts import inference_suggestion
+from ..services.assets import LORA_TRAINERS, SMOLLM2_TRAINER
 from ..services.console import job_summary
 from ..services.tensorboard_events import encode_events
 from ..services.assistant_sources import redact
@@ -31,21 +32,39 @@ router = APIRouter(prefix="/api/v1/workspaces/{workspace_id}", tags=["训练与�
 
 class PresetInput(Input):
     task_types: list[TaskType] = Field(default_factory=lambda: ["text_classification", "image_classification", "llm_sft"], min_length=1, max_length=3)
+    lightweight_only: bool = False
 
 
 @router.post("/presets")
 async def presets(workspace_id: str, payload: PresetInput, request: Request, actor: Actor, db: Db):
-    return response(request, await seed_presets(db, request.app.state.settings, actor, workspace_id, payload.task_types))
+    return response(request, await seed_presets(db, request.app.state.settings, actor, workspace_id, payload.task_types,
+                                         lightweight_only=payload.lightweight_only))
 
 
 @router.get("/job-options")
 def job_options(workspace_id: str, request: Request, actor: Actor, db: Db):
     workspace_access(db, actor, workspace_id, "models.read")
     workspace_access(db, actor, workspace_id, "datasets.read")
+    candidates = db.execute(select(ModelVersion, ModelAsset).join(ModelAsset).where(
+        ModelAsset.workspace_id == workspace_id, ModelAsset.archived.is_(False))
+        .order_by(ModelVersion.created_at.desc()).limit(500)).all()
+    adapter_ids = [version.id for version, model in candidates if model.trainer_id == SMOLLM2_TRAINER
+                   and version.status == "available" and version.source_ref.startswith("artifact://")]
+    parents = {job.output_model_version_id: job for job in db.scalars(select(Job).where(
+        Job.workspace_id == workspace_id, Job.output_model_version_id.in_(adapter_ids), Job.status == "succeeded"))} if adapter_ids else {}
     models = []
-    for version, model in db.execute(select(ModelVersion, ModelAsset).join(ModelAsset).where(ModelAsset.workspace_id == workspace_id, ModelAsset.archived.is_(False)).order_by(ModelVersion.created_at.desc()).limit(500)):
+    for version, model in candidates:
         item = {**serialize(version), "name": model.name, "task_type": model.task_type, "trainer_id": model.trainer_id}
-        if model.trainer_id == "qwen-lora-v1" and version.status == "available":
+        known_source = version.source_ref == BUILTINS.get(model.trainer_id) or (
+            version.source_ref.startswith("artifact://") or
+            (version.source_ref.startswith("upload://") and bool(version.storage_key)))
+        item["trainable"] = known_source and (
+            version.status == "available" or
+            (version.status == "registered" and version.source_ref == BUILTINS.get(model.trainer_id)))
+        parent = parents.get(version.id)
+        if parent and version.source_ref == "artifact://" + parent.id and parent.config.get("lora_rank") in {4, 8, 16}:
+            item["adapter_rank"] = parent.config["lora_rank"]
+        if model.trainer_id in LORA_TRAINERS and version.status == "available":
             item["inference_suggestion"] = inference_suggestion(db, request.app.state.settings, workspace_id, version)
         models.append(item)
     datasets = [{**serialize(version), "name": dataset.name, "task_type": dataset.task_type} for version, dataset in db.execute(select(DatasetVersion, Dataset).join(Dataset).where(Dataset.workspace_id == workspace_id, Dataset.archived.is_(False), DatasetVersion.status == "available").order_by(DatasetVersion.created_at.desc()).limit(500))]
