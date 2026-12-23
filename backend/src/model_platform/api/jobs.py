@@ -23,7 +23,7 @@ from ..services.presets import seed_presets
 from ..services.inference_contracts import inference_suggestion
 from ..services.assets import LORA_TRAINERS, SMOLLM2_TRAINER
 from ..services.console import job_summaries
-from ..services.tensorboard_events import encode_events
+from ..services.tensorboard_events import encode_events, encode_final_result, last_observed_step
 from ..services.assistant_sources import redact
 from .deps import Actor, Db, Expected, Page, PageSize, Search, session_user
 
@@ -272,7 +272,11 @@ def tensorboard(workspace_id: str, job_id: str, actor: Actor, db: Db):
     ).order_by(ExecutionEvent.seq).limit(2001)).all()
     if len(events) > 2000:
         raise Problem(413, "TOO_MANY_METRICS", "单次最多导出 2000 条指标")
-    content = encode_events(events, job.result or {})
+    content = encode_events(events, job.result or {}, allow_empty=True)
+    finished = db.scalar(select(Execution.finished_at).where(Execution.job_id == job.id))
+    content += encode_final_result(job, finished, last_observed_step(events), include_header=not content)
+    if not content:
+        raise Problem(409, "NO_METRICS", "当前训练还没有可导出的指标")
     return Response(content, media_type="application/octet-stream", headers={
         "Content-Disposition": f'attachment; filename="events.out.tfevents.{job.id}"',
     })

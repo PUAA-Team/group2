@@ -141,6 +141,14 @@ def test_real_cpu_trainer_emits_weights_and_gradients(tmp_path):
     assert result["result"]["device"] == "cpu" and (tmp_path / "artifact.zip").exists()
     observed = [EventInput.model_validate_json(line) for line in (tmp_path / "events.jsonl").read_text().splitlines()]
     assert [row.seq for row in observed] == list(range(1, len(observed) + 1))
+    metrics = [row.payload for row in observed if row.type == "metric"]
+    assert len(metrics) == 2
+    for metric in metrics:
+        assert all(0 <= metric[k] <= 1 for k in ("val_macro_precision", "val_macro_recall", "val_macro_f1"))
+        assert metric["training_samples"] == 4 and metric["validation_samples"] == 2
+        assert metric["epoch_duration_seconds"] > 0 and metric["optimizer_steps_per_second"] > 0
+    for key in ("macro_f1", "macro_precision", "macro_recall"):
+        assert result["result"][key] == pytest.approx(metrics[-1]["val_" + key])
     payloads = [row.payload for row in observed if row.type == "distribution"]
     assert [row["step"] for row in payloads] == [2, 4]
     assert {entry["kind"] for entry in payloads[0]["tensors"]} == {"weight", "gradient"}
@@ -182,6 +190,9 @@ def test_real_cpu_tinycnn_samples_convolutions_without_mock(tmp_path):
     assert result["status"] == "succeeded", result
     assert result["result"]["device"] == "cpu"
     events = [EventInput.model_validate_json(line) for line in (tmp_path / "events.jsonl").read_text().splitlines()]
+    metrics = [row.payload for row in events if row.type == "metric"]
+    assert all("val_macro_f1" in row and row["training_samples"] == 6 and row["validation_samples"] == 2
+               for row in metrics)
     first = next(row.payload for row in events if row.type == "distribution")
     convolution = next(item for item in first["tensors"] if item["name"] == "0.weight" and item["kind"] == "weight")
     dense = next(item for item in first["tensors"] if item["name"] == "7.weight" and item["kind"] == "weight")

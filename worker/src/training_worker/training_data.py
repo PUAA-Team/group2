@@ -92,15 +92,18 @@ def split_rows(rows, ratio, seed, classification=True):
 def scores(labels, expected, predicted):
     labels = list(labels)
     if not labels:
-        return {"accuracy": 0.0, "macro_f1": 0.0, "labels": labels, "confusion_matrix": [], "samples": len(expected)}
+        return {"accuracy": 0.0, "macro_f1": 0.0, "macro_precision": 0.0, "macro_recall": 0.0, "labels": labels, "confusion_matrix": [], "samples": len(expected)}
     matrix = [[0 for _ in labels] for _ in labels]
     for actual, result in zip(expected, predicted):
         matrix[actual][result] += 1
-    f1 = []
+    f1, precision, recall = [], [], []
     for index in range(len(labels)):
         tp = matrix[index][index]
         precision_den = sum(row[index] for row in matrix)
         recall_den = sum(matrix[index])
         f1.append(2 * tp / (precision_den + recall_den) if precision_den + recall_den else 0)
+        precision.append(tp / precision_den if precision_den else 0)
+        recall.append(tp / recall_den if recall_den else 0)
     return {"accuracy": sum(a == p for a, p in zip(expected, predicted)) / max(1, len(expected)),
-            "macro_f1": sum(f1) / len(f1), "labels": labels, "confusion_matrix": matrix, "samples": len(expected)}
+            "macro_f1": sum(f1) / len(f1), "macro_precision": sum(precision) / len(precision),
+            "macro_recall": sum(recall) / len(recall), "labels": labels, "confusion_matrix": matrix, "samples": len(expected)}

@@ -1,6 +1,10 @@
 """Chromium acceptance of official standalone TensorBoard via platform auth."""
 import argparse
 import hashlib
+import io
+import json
+import struct
+import zipfile
 import re
 import secrets
 from pathlib import Path
@@ -66,7 +70,10 @@ def check_browser(executable=None):
                 def apply_gateway_csp(route):
                     response = route.fetch()
                     route.fulfill(response=response, headers={**response.headers, "content-security-policy": CSP})
-                context.route(origin + "**/tensorboard/view/**", apply_gateway_csp)
+                # CSP of the top-level HTML governs its scripts and data.
+                # Keep subresources on direct live HTTP, rather than replacing
+                # every browser resource with a synthetic route.fetch request.
+                context.route(origin + base + f"/jobs/{job_id}/tensorboard/view/", apply_gateway_csp)
                 def debug(response):
                     if "tensorboard/view/" in response.url and response.status >= 400:
                         req = response.request
@@ -147,6 +154,44 @@ def check_browser(executable=None):
                 board.get_by_role("tab", name="hparams", exact=True).click()
                 expect(board.get_by_text("epochs", exact=False).first).to_be_visible(timeout=20000)
                 expect(board.get_by_text("batch_size", exact=False).first).to_be_visible(timeout=20000)
+                # Finish the synthetic Worker protocol run with actual aggregate
+                # result receipt; native Images must render the generated PNG.
+                artifact = io.BytesIO()
+                header = json.dumps({"weight": {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]}}).encode()
+                with zipfile.ZipFile(artifact, "w") as archive:
+                    archive.writestr("manifest.json", json.dumps({"format_version": 1, "trainer_id": "text-classifier-v1"}))
+                    archive.writestr("weights.safetensors", struct.pack("<Q", len(header)) + header + struct.pack("<f", 1))
+                with httpx.Client(base_url=origin, trust_env=False,
+                                  headers={"Authorization": "Bearer " + worker_key}) as worker:
+                    checked(worker.post(f"/api/worker/v1/executions/{execution}/artifact",
+                                        files={"file": ("artifact.zip", artifact.getvalue())}))
+                    checked(worker.post(f"/api/worker/v1/executions/{execution}/finish", json={
+                        "status": "succeeded", "result": {"validation_samples": 8, "training_samples": 24,
+                            "accuracy": .75, "macro_precision": .75, "macro_recall": .75, "macro_f1": .75,
+                            "labels": ["fixture A", "fixture B"], "confusion_matrix": [[3,1],[1,3]]},
+                    }))
+                deadline = time.monotonic() + 18
+                while time.monotonic() < deadline:
+                    tags = board.request.get(root + "data/plugin/images/tags")
+                    if tags.status == 200 and "confusion_matrix" in tags.text():
+                        break
+                    time.sleep(.3)
+                else:
+                    raise AssertionError("TensorBoard did not ingest final aggregate matrix")
+                board.get_by_role("tab", name="Time Series", exact=True).click()
+                board.get_by_role("button", name=re.compile("Last Updated:")).click()
+                matrix = board.get_by_text("final/validation/confusion_matrix", exact=True)
+                group = board.get_by_role("button", name="Expand group").filter(has_text="final")
+                expect(group).to_be_visible(timeout=30000)
+                with board.expect_response(lambda response: "imageData" in response.url and response.status == 200,
+                                           timeout=30000) as pixels:
+                    group.click()
+                    expect(matrix.first).to_be_visible(timeout=30000)
+                    matrix.first.scroll_into_view_if_needed()
+                assert pixels.value.body().startswith(b"\x89PNG"), "native image route must return PNG bytes"
+                # Native Time Series loads image bytes from the Images plugin.
+                expect(board.get_by_text("Data failed to load.", exact=True)).to_have_count(0)
+                board.screenshot(path="test-results/browser/tensorboard-final-matrix.png")
                 # Revoke browser session; all future data requests rejected.
                 page.get_by_role("button", name="退出登录", exact=True).click()
                 expect(page.locator("input[name=account]")).to_be_visible()

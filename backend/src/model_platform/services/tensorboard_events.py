@@ -18,6 +18,12 @@ TAGS = {
     "gradient_norm": "optimizer/gradient_norm_before_clip",
     "val_perplexity": "loss/validation_perplexity",
     "val_response_tokens": "samples/validation_response_tokens",
+    "val_macro_precision": "precision/macro_validation", "val_macro_recall": "recall/macro_validation",
+    "val_macro_f1": "f1/macro_validation", "training_samples": "samples/training",
+    "validation_samples": "samples/validation", "epoch_duration_seconds": "time/epoch_seconds",
+    "optimizer_steps_per_second": "speed/optimizer_steps_per_second",
+    "ram_used_mb": "host/ram_used_mb", "ram_total_mb": "host/ram_total_mb",
+    "vram_used_mb": "device/vram_used_mb", "vram_total_mb": "device/vram_total_mb",
 }
 
 
@@ -153,3 +159,105 @@ def encode_run_end(status, finished_at, step):
     summary.value.add(tag=metadata.SESSION_END_INFO_TAG,
                       metadata=metadata.create_summary_metadata(data), tensor=metadata.NULL_TENSOR)
     return _record(Event(wall_time=end, step=step, summary=summary).SerializeToString())
+
+
+def _aggregate_matrix(result, task_type):
+    """Return only a verified aggregate count matrix, never original samples."""
+    matrix = result.get("confusion_matrix")
+    if not isinstance(matrix, list) or not 1 <= len(matrix) <= 32:
+        return None
+    n = len(matrix)
+    if not isinstance(result.get("labels"), list) or len(result["labels"]) != n:
+        return None
+    if any(not isinstance(row, list) or len(row) != n or
+           any(type(value) is not int or not 0 <= value <= 2**31 - 1 for value in row)
+           for row in matrix):
+        return None
+    expected = result.get("valid_pixels" if task_type == "image_segmentation" else "validation_samples")
+    if type(expected) is not int or expected <= 0 or sum(map(sum, matrix)) != expected:
+        return None
+    if task_type == "image_segmentation" and n != 2:
+        return None
+    return matrix
+
+
+def _matrix_png(matrix, task_type):
+    """Bounded generated image from numeric counts only. No data images/labels."""
+    import io
+    from PIL import Image, ImageDraw
+
+    n = len(matrix)
+    cell, margin, top = max(26, min(120, 720 // n)), 64, 58
+    size = n * cell
+    image = Image.new("RGB", (margin + size + 12, top + size + 12), "#ffffff")
+    draw = ImageDraw.Draw(image)
+    draw.text((8, 8), "Final validation confusion matrix", fill="#1f2937")
+    draw.text((margin, 27), "Predicted (columns)  /  Actual (rows)", fill="#4b5563")
+    peak = max(max(row) for row in matrix)
+    labels = ["BG", "FG"] if task_type == "image_segmentation" else [f"C{i}" for i in range(n)]
+    for i, label in enumerate(labels):
+        draw.text((margin + i * cell + cell // 2, top - 9), label, fill="#1f2937", anchor="mm")
+        draw.text((margin - 18, top + i * cell + cell // 2), label, fill="#1f2937", anchor="mm")
+    for i, row in enumerate(matrix):
+        for j, value in enumerate(row):
+            intensity = value / max(1, peak)
+            color = tuple(round(246 - (246 - c) * intensity) for c in (38, 82, 156))
+            x, y = margin + j * cell, top + i * cell
+            draw.rectangle((x, y, x + cell - 1, y + cell - 1), fill=color, outline="#ffffff")
+            # Large-class grids still show a valid heatmap; use compact
+            # annotated counts if an exact number doesn't fit in the cell.
+            label = str(value) if len(str(value)) * 7 < cell else f"{value/1000:.0f}k"
+            draw.text((x + cell // 2, y + cell // 2), label,
+                      fill="#ffffff" if intensity > .6 else "#111827", anchor="mm")
+    raw = io.BytesIO()
+    image.save(raw, format="PNG", optimize=True)
+    return raw.getvalue(), image.width, image.height
+
+
+def last_observed_step(events):
+    return max((next((row.payload[key] for key in ("step", "epoch")
+                      if type(row.payload.get(key)) is int and 0 <= row.payload[key] < 2**63), 0)
+                for row in events), default=0)
+
+
+def encode_final_result(job, finished_at, step, *, include_header=False):
+    """Native final-result scalars/Images from the actual successful job receipt."""
+    if job.status != "succeeded" or job.kind != "train" or job.mock or finished_at is None:
+        return b""
+    from tensorboard.compat.proto.event_pb2 import Event
+    from tensorboard.compat.proto.summary_pb2 import Summary
+
+    result, task = job.result or {}, (job.snapshot or {}).get("task_type")
+    summary = Summary()
+    counts = {"training_samples": "final/samples/training", "validation_samples": "final/samples/validation"}
+    if task == "image_segmentation":
+        counts["valid_pixels"] = "final/validation/valid_pixels"
+    elif task == "llm_sft":
+        counts["response_tokens"] = "final/validation/response_tokens"
+    for key, tag in counts.items():
+        value = result.get(key)
+        if type(value) is int and 0 <= value < 2**53:
+            summary.value.add(tag=tag, simple_value=value)
+    valid = type(result.get("validation_samples")) is int and result["validation_samples"] > 0
+    if valid:
+        bounded = {
+            "text_classification": ("accuracy", "macro_precision", "macro_recall", "macro_f1"),
+            "image_classification": ("accuracy", "macro_precision", "macro_recall", "macro_f1"),
+            "image_segmentation": ("mean_iou", "foreground_iou", "foreground_dice"),
+        }.get(task, ())
+        for key in (*bounded, "validation_loss", *(("perplexity",) if task == "llm_sft" else ())):
+            value = result.get(key)
+            if (type(value) in (int, float) and 0 <= value <= (1 if key in bounded else 3.40282346e38)
+                    and math.isfinite(value)):
+                summary.value.add(tag="final/validation/" + key, simple_value=value)
+        if task in {"text_classification", "image_classification", "image_segmentation"}:
+            matrix = _aggregate_matrix(result, task)
+            if matrix is not None:
+                payload, width, height = _matrix_png(matrix, task)
+                summary.value.add(tag="final/validation/confusion_matrix", image=Summary.Image(
+                    encoded_image_string=payload, width=width, height=height, colorspace=3))
+    if not summary.value:
+        return b""
+    wall = aware(finished_at).timestamp()
+    header = _record(Event(wall_time=wall, file_version="brain.Event:2").SerializeToString()) if include_header else b""
+    return header + _record(Event(wall_time=wall, step=step, summary=summary).SerializeToString())

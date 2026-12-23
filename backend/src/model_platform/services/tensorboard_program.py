@@ -12,11 +12,12 @@ def main():
     from tensorboard.plugins.histogram.histograms_plugin import HistogramsPlugin
     from tensorboard.plugins.distribution.distributions_plugin import DistributionsPlugin
     from tensorboard.plugins.hparams.hparams_plugin import HParamsPlugin
+    from tensorboard.plugins.image.images_plugin import ImagesPlugin
 
     # No externally installed plugins, profile redirects or write/upload tools.
     tb = program.TensorBoard(plugins=[
         CorePluginLoader(include_debug_info=False), MetricsPlugin,
-        ScalarsPlugin, DistributionsPlugin, HistogramsPlugin, HParamsPlugin,
+        ScalarsPlugin, DistributionsPlugin, HistogramsPlugin, ImagesPlugin, HParamsPlugin,
     ])
     prefix = sys.argv[1]  # server-generated from DB IDs only
     tb.configure(argv=["tensorboard", "--logdir", "runs", "--host", "127.0.0.1",
