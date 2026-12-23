@@ -179,6 +179,9 @@ def submit_job(db, settings, actor, job, expected, *, finalize=None):
         else:
             raise Problem(409, "MOCK_CAPACITY_UNAVAILABLE", "本空间没有在线且匹配卡数、显存和用途的模拟节点")
     source = None if job.mock else source_job(db, job.workspace_id, version)
+    if (source and job.kind == "train" and model.trainer_id == SMOLLM2_TRAINER
+            and job.config["lora_rank"] != source.config["lora_rank"]):
+        raise Problem(422, "ADAPTER_RANK_MISMATCH", "二次微调的 LoRA rank 必须与所选 Adapter 相同")
     uploaded_model = not job.mock and version.source_ref.startswith("upload://") and version.status == "available" and version.storage_key
     if not job.mock and not source and not uploaded_model and version.source_ref != BUILTINS.get(model.trainer_id):
         raise Problem(422, "MODEL_SOURCE_UNSUPPORTED", "当前训练器支持预置基础模型、平台训练产物或受控导入权重，请登记兼容来源")

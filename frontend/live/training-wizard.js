@@ -1,5 +1,6 @@
 import { breadcrumb, btn, can, card, e, fieldsInfo, input, options, pageHeader, select, tag, TASKS, workspaceRequired } from "./components.js?v=stage22a-sample-scroll-2";
 import { gpuOptions, nodeOptions } from "./resource-options.js?v=stage22a-sample-scroll-2";
+import { lightweightTrainer, recommendedDevice, trainerDescription, trainingDevices, trainingRecipe } from "./trainer-options.js";
 import { repairBatch } from "./training-diagnosis.js?v=stage22a-sample-scroll-2";
 
 const steps = ["任务与模型", "数据集", "参数与资源", "核对提交"];
@@ -16,7 +17,7 @@ function draftKey(ctx) {
 }
 
 const permittedTasks = choices => choices?.allowed_training_types ?? Object.keys(TASKS);
-const permittedModels = choices => (choices?.models || []).filter(item => permittedTasks(choices).includes(item.task_type));
+const permittedModels = choices => (choices?.models || []).filter(item => permittedTasks(choices).includes(item.task_type) && item.trainable !== false);
 
 export function initialDraft(ctx, source) {
   const models = permittedModels(ctx.data.options);
@@ -32,10 +33,11 @@ export function initialDraft(ctx, source) {
     editId: ctx.params?.get("edit") ? source?.id : null, created: null, revision: source?.revision,
     values: { name: source ? source.name + (ctx.params?.get("edit") ? "" : " · 副本") : "", task_type: task,
       project_id: source?.project_id || ctx.params?.get("project") || "", model_version_id: model?.id || "",
-      dataset_version_id: source?.dataset_version_id || ctx.params?.get("dataset_version") || "", device_kind: source?.device_kind || (task === "llm_sft" ? "cuda" : "cpu"),
+      dataset_version_id: source?.dataset_version_id || ctx.params?.get("dataset_version") || "", device_kind: source?.device_kind || recommendedDevice(model, task),
       node_id: source?.node_id || "", device_id: source?.device_id || "", mock: Boolean(source?.mock), gpu_count: source?.gpu_count || 1,
       min_memory_mb: source?.min_memory_mb || 0, priority: source?.priority || 0,
-      ...defaults(task), ...(source?.config || {}), ...(batch ? { batch_size: batch } : {}) } };
+      ...defaults(task), ...(source?.config || {}), ...(model?.adapter_rank ? { lora_rank: model.adapter_rank } : {}),
+      ...(batch ? { batch_size: batch } : {}) } };
 }
 
 export function ensureDraft(ctx) {
@@ -63,16 +65,21 @@ export function captureDraft(draft, form) {
   return draft;
 }
 
-export function updateTask(draft, choices, task, selected) {
+export function updateTask(draft, choices, task, selected, previousModelId = draft.values.model_version_id) {
   draft.templateId = '';
   const model = permittedModels(choices).find(item => item.id === selected && item.task_type === task) || permittedModels(choices).find(item => item.task_type === task);
   const changed = task !== draft.values.task_type;
   Object.assign(draft.values, { task_type: task, model_version_id: model?.id || "", dataset_version_id: changed ? "" : draft.values.dataset_version_id });
-  if (changed) Object.assign(draft.values, defaults(task), { device_kind: draft.values.mock || task === "llm_sft" ? "cuda" : "cpu", node_id: "", device_id: "" });
+  if (changed) Object.assign(draft.values, defaults(task));
+  if (model?.adapter_rank) draft.values.lora_rank = model.adapter_rank;
+  else if (previousModelId !== model?.id && task === "llm_sft") draft.values.lora_rank = defaults(task).lora_rank;
+  if (changed || (previousModelId !== model?.id && task === "llm_sft")) {
+    Object.assign(draft.values, { device_kind: draft.values.mock ? "cuda" : recommendedDevice(model, task), node_id: "", device_id: "" });
+  }
 }
 
-export function parameterFields(values, llm) {
-  return `<div class="live-field-grid">${[["epochs", "Epochs", 1, 100, 1], ["batch_size", "Batch size", 1, 64, 1], ["learning_rate", "Learning rate", 0.000001, 1, "any"], ["validation_ratio", "验证比例", 0.1, 0.5, 0.05], ["seed", "Seed", 0, 2147483647, 1], ...(llm ? [["max_length", "最大长度", 32, 512, 1]] : [])].map(([key, title, min, max, step]) => input(title, key, values[key], `required type="number" min="${min}" max="${max}" step="${step}"`)).join("")}${llm ? select("LoRA rank", "lora_rank", options([[4, "4"], [8, "8"], [16, "16"]], values.lora_rank)) : ""}</div>`;
+export function parameterFields(values, llm, adapterRank) {
+  return `<div class="live-field-grid">${[["epochs", "Epochs", 1, 100, 1], ["batch_size", "Batch size", 1, 64, 1], ["learning_rate", "Learning rate", 0.000001, 1, "any"], ["validation_ratio", "验证比例", 0.1, 0.5, 0.05], ["seed", "Seed", 0, 2147483647, 1], ...(llm ? [["max_length", "最大长度", 32, 512, 1]] : [])].map(([key, title, min, max, step]) => input(title, key, values[key], `required type="number" min="${min}" max="${max}" step="${step}"`)).join("")}${llm ? select("LoRA rank", "lora_rank", options(adapterRank ? [[adapterRank, `${adapterRank}（继承 Adapter）`]] : [[4, "4"], [8, "8"], [16, "16"]], adapterRank || values.lora_rank)) : ""}</div>`;
 }
 
 export function renderWizard(ctx) {
@@ -91,16 +98,21 @@ export function renderWizard(ctx) {
   }
   const model = choices.models.find(item => item.id === v.model_version_id);
   const compatible = choices.datasets.filter(item => item.task_type === v.task_type && !["validation", "test"].includes(item.provenance?.partition));
+  const candidate = lightweightTrainer(v.task_type);
+  const addLightweight = candidate && !permittedModels(choices).some(item => item.trainer_id === candidate) &&
+    can(ctx, "models.write") && can(ctx, "datasets.write");
   let fields;
   if (draft.step === 0) fields = input("训练任务名称", "name", v.name, 'required maxlength="100"') + `<div class="live-field-grid">${select("任务类型", "task_type", options(Object.entries(TASKS).filter(([key]) => allowed.includes(key)), v.task_type), "required data-wizard-task")}${select("训练项目", "project_id", options([["", "未分组"], ...(ctx.data.projects || []).map(item => [item.id, item.name])], v.project_id))}</div>` +
-    select("模型版本", "model_version_id", options(permittedModels(choices).filter(item => item.task_type === v.task_type).map(item => [item.id, `${item.name} / ${item.version}`]), v.model_version_id), "required data-wizard-model") + (model ? `<div class="console-selection">${tag(TASKS[v.task_type])}${tag(model.trainer_id === "qwen-lora-v1" ? "LoRA" : model.source_ref?.startsWith("artifact://") ? "继续训练" : "基础训练")}${tag(model.version)}</div>` : '<div class="notice">请先登记兼容的模型版本。</div>');
+    select("模型版本", "model_version_id", options(permittedModels(choices).filter(item => item.task_type === v.task_type).map(item => [item.id, `${item.name} / ${item.version}`]), v.model_version_id), "required data-wizard-model") + (model ? `<div class="console-selection">${tag(TASKS[v.task_type])}${tag(trainingRecipe(model))}${tag(model.version)}</div>` : '<div class="notice">请先登记兼容的模型版本。</div>') +
+    (trainerDescription(model) ? `<p class="field-hint">${e(trainerDescription(model))}</p>` : "") +
+    (addLightweight ? `<div class="heading-actions">${btn("添加本类型轻量模型和样本", "wizard-lightweight", "", "secondary", ctx.pageBusy)}</div>` : "");
   if (draft.step === 1) fields = select("数据集版本", "dataset_version_id", options([["", "请选择数据版本"], ...compatible.map(item => [item.id, `${item.name} / v${item.number} / ${item.sample_count} 条`])], v.dataset_version_id), "required data-wizard-dataset") +
     `<div class="heading-actions">${btn("样本预览", "wizard-preview", "", "secondary", !v.dataset_version_id)}<a class="btn btn-secondary" href="#/datasets/new">导入数据集</a></div>` + (draft.preview ? `<pre class="template-preview">${e(JSON.stringify(draft.preview.samples, null, 2))}</pre>` : "") + (!compatible.length ? '<div class="notice">当前任务尚无可训练的数据版本。</div>' : "");
   if (draft.step === 2) {
     const cards = !v.mock && v.device_kind === "cuda" ? select("显卡编号", "device_id", gpuOptions(ctx.data.nodes || [], v.node_id, v.device_id, v.min_memory_mb)) : "";
     const templates = (ctx.data.parameterTemplates || []).filter(item => !item.archived && item.task_type === v.task_type && item.trainer_id === model?.trainer_id);
     fields = `<div class="live-field-grid">${select('参数模板', 'parameter_template', options([['', '选择模板'], ...templates.map(item => [item.id, item.name])], draft.templateId), 'data-parameter-template')}<div class="heading-actions parameter-template-actions">${btn('应用', 'param-apply', '', 'secondary', !draft.templateId)}${btn('另存模板', 'param-new', '', 'secondary', !model)}${btn('管理模板', 'param-manage')}</div></div>` +
-      parameterFields(v, v.task_type === 'llm_sft') + `<div class="section-heading"><h2>计算资源</h2></div><div class="live-field-grid">${select("训练模式", "mock_mode", options([["real", "真实训练"], ["mock", "模拟训练（不生成模型）"]], v.mock ? "mock" : "real"), "data-wizard-mock")}${v.mock ? input("模拟 GPU 卡数", "gpu_count", v.gpu_count, 'required type="number" min="1" max="8" data-wizard-mock') : ""}${select('设备', 'device_kind', options(v.mock || v.task_type === 'llm_sft' ? [['cuda', 'GPU']] : [['cpu', 'CPU'], ['cuda', 'GPU']], v.device_kind), 'required data-wizard-gpu')}${select('计算节点', 'node_id', nodeOptions(ctx.data.nodes || [], 'train', v.device_kind, v.node_id, true, Boolean(v.mock), v.gpu_count), 'data-wizard-gpu')}${cards}${input('最低显存 / MiB', 'min_memory_mb', v.min_memory_mb, 'type="number" min="0" max="1048576" required data-wizard-gpu')}${input('优先级', 'priority', v.priority, 'type="number" min="0" max="10" required')}</div>` + '<input type="hidden" name="preemptible_present" value="1"/><label class="check-item"><input type="checkbox" name="preemptible" ' + (v.preemptible ? 'checked' : '') + '/>允许被高优先级任务抢占（结束后从头重跑）</label>';
+      parameterFields(v, v.task_type === 'llm_sft', model?.adapter_rank) + `<div class="section-heading"><h2>计算资源</h2></div><div class="live-field-grid">${select("训练模式", "mock_mode", options([["real", "真实训练"], ["mock", "模拟训练（不生成模型）"]], v.mock ? "mock" : "real"), "data-wizard-mock")}${v.mock ? input("模拟 GPU 卡数", "gpu_count", v.gpu_count, 'required type="number" min="1" max="8" data-wizard-mock') : ""}${select('设备', 'device_kind', options(trainingDevices(model, v.task_type, v.mock), v.device_kind), 'required data-wizard-gpu')}${select('计算节点', 'node_id', nodeOptions(ctx.data.nodes || [], 'train', v.device_kind, v.node_id, true, Boolean(v.mock), v.gpu_count), 'data-wizard-gpu')}${cards}${input('最低显存 / MiB', 'min_memory_mb', v.min_memory_mb, 'type="number" min="0" max="1048576" required data-wizard-gpu')}${input('优先级', 'priority', v.priority, 'type="number" min="0" max="10" required')}</div>` + '<input type="hidden" name="preemptible_present" value="1"/><label class="check-item"><input type="checkbox" name="preemptible" ' + (v.preemptible ? 'checked' : '') + '/>允许被高优先级任务抢占（结束后从头重跑）</label>';
   }
   if (draft.step === 3) {
     const dataset = compatible.find(item => item.id === v.dataset_version_id);

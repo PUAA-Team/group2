@@ -45,9 +45,15 @@ class Qwen:
                             or config.get("task_type") != "CAUSAL_LM" or config.get("peft_type") != "LORA"
                             or config.get("auto_mapping") or config.get("bias", "none") != "none"
                             or sorted(config.get("target_modules") or []) != ["q_proj", "v_proj"]
-                            or config.get("modules_to_save") or config.get("use_dora") or config.get("use_rslora")
+                            or any(config.get(key) for key in ("modules_to_save", "use_dora", "use_rslora", "use_qalora",
+                                "rank_pattern", "alpha_pattern", "layer_replication", "target_parameters",
+                                "trainable_token_indices", "megatron_config", "loftq_config", "eva_config",
+                                "corda_config", "arrow_config", "alora_invocation_tokens", "fan_in_fan_out",
+                                "lora_bias", "layers_to_transform", "exclude_modules", "layers_pattern"))
                             or config.get("r") not in {4, 8, 16}):
                         raise ValueError("LoRA 产物不符合固定轻量配置")
+                    if spec["kind"] == "train" and config["r"] != snapshot["config"]["lora_rank"]:
+                        raise ValueError("二次微调的 LoRA rank 必须与所选 Adapter 相同")
                 for name in ("adapter_config.json", "adapter_model.safetensors"):
                     (adapter / name).write_bytes(archive.read(name))
             self.model = PeftModel.from_pretrained(self.model, adapter, is_trainable=spec["kind"] == "train", local_files_only=True)

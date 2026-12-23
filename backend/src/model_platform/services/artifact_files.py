@@ -36,7 +36,11 @@ def validate_artifact(content, trainer_id):
                         config.get("base_model_name_or_path") != SMOLLM2_REPO or config.get("task_type") != "CAUSAL_LM"
                         or config.get("bias", "none") != "none"
                         or sorted(config.get("target_modules") or []) != ["q_proj", "v_proj"]
-                        or config.get("modules_to_save") or config.get("use_dora") or config.get("use_rslora")
+                        or any(config.get(key) for key in ("modules_to_save", "use_dora", "use_rslora", "use_qalora",
+                                "rank_pattern", "alpha_pattern", "layer_replication", "target_parameters",
+                                "trainable_token_indices", "megatron_config", "loftq_config", "eva_config",
+                                "corda_config", "arrow_config", "alora_invocation_tokens", "fan_in_fan_out",
+                                "lora_bias", "layers_to_transform", "exclude_modules", "layers_pattern"))
                     ):
                         raise ValueError("adapter lightweight contract")
                 else:
