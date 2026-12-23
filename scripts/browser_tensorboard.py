@@ -98,11 +98,39 @@ def check_browser(executable=None):
                 expect(page.get_by_text("损失", exact=True)).to_be_visible()
                 expect(page.get_by_role("link", name="导出事件文件", exact=True)).to_be_visible()
                 expect(page.get_by_role("slider", name="回放轮次")).to_be_visible()
+                def assert_chart_fit():
+                    # Do not let clipping hide a stale desktop-sized canvas.
+                    # ECharts resizes asynchronously through ResizeObserver.
+                    page.wait_for_function("""() => {
+                        const boxes = [...document.querySelectorAll('.metric-plot-surface')];
+                        return boxes.length > 0 && boxes.every(box => {
+                            const canvas = box.querySelector('canvas');
+                            return canvas && box.clientWidth > 0 &&
+                                Math.abs(canvas.clientWidth - box.clientWidth) <= 1;
+                        }) && document.documentElement.scrollWidth <= innerWidth;
+                    }""", timeout=5000)
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+                assert_chart_fit()
+                for _ in range(4):
+                    page.set_viewport_size({"width": 390, "height": 844})
+                    # The stale canvas must not extend the outer page, even
+                    # before its asynchronous resize has completed.
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                    assert_chart_fit()
+                    expect(link).to_be_visible()
+                    expect(page.get_by_role("region", name="参数观测")).to_have_count(0)
+                    page.set_viewport_size({"width": 1500, "height": 1200})
+                    assert_chart_fit()
+                # Also exercise first mount directly at mobile width.
                 page.set_viewport_size({"width": 390, "height": 844})
-                expect(link).to_be_visible()
-                expect(page.get_by_role("region", name="参数观测")).to_have_count(0)
-                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                page.reload()
+                expect(link).to_be_visible(timeout=15000)
+                assert_chart_fit()
+                expect(page.get_by_role("link", name="导出事件文件", exact=True)).to_be_visible()
+                expect(page.get_by_role("slider", name="回放轮次")).to_be_visible()
                 page.set_viewport_size({"width": 1500, "height": 1200})
+                assert_chart_fit()
                 with context.expect_page() as opened:
                     link.click()
                 board = opened.value
