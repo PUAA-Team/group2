@@ -3,7 +3,7 @@ import { installStatusTooltip } from "./ui/status-tooltip.js?v=stage22a-sample-s
 import { ApiClient, errorMessage } from "./api.js?v=stage22a-sample-scroll-2";
 import { btn, options, pageHeader, pageTitle, workspaceRequired } from "./components.js?v=stage22a-sample-scroll-2";
 import { renderDialog } from "./dialogs.js?v=stage22a-sample-scroll-2";
-import { loadPreferences, savePreferences } from "./preferences.js?v=stage22a-sample-scroll-2";
+import { applyTheme, loadPreferences, savePreferences } from "./preferences.js?v=stage22a-sample-scroll-2";
 import { renderAuth } from "./pages/auth.js?v=stage22a-sample-scroll-2";
 import { renderAssets, renderAssetDetail } from "./pages/assets.js?v=stage22a-sample-scroll-2";
 import { renderAudit, renderUsers } from "./pages/admin.js?v=stage22a-sample-scroll-2";
@@ -23,6 +23,13 @@ const api = new ApiClient();
 const hideTip = installStatusTooltip();
 const ctx = { ui: { ...loadPreferences(localStorage), modal: null, menuOpen: false }, session: null,
   setup: {}, workspace: null, workspaces: [], templates: [], groups: [], access: {}, data: {}, error: "", loading: true, epoch: 0, origin: location.origin };
+applyTheme(ctx.ui.theme);
+if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+  const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
+  const syncSystemTheme = () => { if (ctx.ui.theme === "system") { applyTheme(ctx.ui.theme); render(); } };
+  if (systemTheme.addEventListener) systemTheme.addEventListener("change", syncSystemTheme);
+  else systemTheme.addListener?.(syncSystemTheme);
+}
 let activeRequest, toastTimer;
 
 function route() {
@@ -37,6 +44,7 @@ function snapshotNav() {
   if (nav && !root.querySelector("#shell")?.classList.contains("sidebar-collapsed")) ctx.ui.sidebarScroll = nav.scrollTop;
 }
 function render() {
+  document.documentElement.classList.toggle("auth-route", !ctx.session);
   hideTip(); snapshotNav();
   if (!ctx.session) {
     root.innerHTML = ctx.loading ? '<div class="live-loading" role="status">正在连接平台…</div>' : renderAuth(ctx.setup, ctx.error);

@@ -55,7 +55,7 @@ function printReport(){window.print()}
 function scrollParameters(){document.getElementById("parameter-observatory")?.scrollIntoView({behavior:"smooth"})}
 </script>
 <template>
-<div class="training-view">
+<div class="training-view" :data-theme="ctx.themeResolved">
   <div class="tv-row">
     <strong>{{first.job.dataset_name}} · v{{first.job.dataset_number}}</strong>
     <template v-if="!analysis && !mockNotice">

@@ -11,6 +11,7 @@ import { DATASET_TASKS } from "@live/components.js";
 import { agentPage, assistantReturnPath } from "@live/agent-page.js";
 
 const props = defineProps<{ fullPage?: boolean; concealed?: boolean }>();
+const emit = defineEmits<{ (e: "open-change", open: boolean): void }>();
 
 const { threads, index, thread, model, connections, settingsError, busy, status, canRepair,
   defaultId, personal, allowPersonal, loadingModels, savingModel, personalError, modelReady, updatePersonal,
@@ -200,7 +201,6 @@ watch(review, async (pending) => {
   reviewPanel.value?.scrollIntoView({ block: 'nearest' });
 }, { flush: 'post' });
 const input = ref<HTMLTextAreaElement>();
-const launcher = ref<HTMLButtonElement>();
 const taskName = (kind: string) => (DATASET_TASKS as Record<string, string>)[kind] || kind;
 const clock = (time: string) => new Date(time).toLocaleString("zh-CN", { hour12: false });
 function expand() {
@@ -219,8 +219,13 @@ function toggle() {
   open.value = !open.value;
   if (open.value) { optionsOpened = true; void loadOptions(); void refreshHistory(); }
   else historyOpen.value = false;
-  nextTick(() => (open.value ? input.value : launcher.value)?.focus());
+  nextTick(() => (open.value ? input.value : document.querySelector<HTMLButtonElement>(".topbar-assistant"))?.focus());
 }
+function togglePanel() {
+  if (props.concealed) return;
+  toggle();
+}
+watch(() => !props.concealed && visible(), value => emit("open-change", value), { immediate: true });
 function go(path: string) {
   if (busy.value || ctx.loading) return;
   visit(path);
@@ -259,16 +264,11 @@ onBeforeUnmount(() => {
 watch([open, index, status, () => props.fullPage, () => thread.value.turns.length], () => {
   if (feed.value) feed.value.scrollTop = feed.value.scrollHeight;
 }, { flush: "post" });
+defineExpose({ togglePanel });
 </script>
 
 <template>
-  <button v-if="!visible() && !concealed" ref="launcher" class="agent-launch" aria-label="打开训练助手" @click="toggle">
-    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-      <path d="M4 3.5h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H10L5 22v-3.5H4a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2Z"/>
-      <path d="M6 11h3l2-4 2 8 2-4h3" stroke-linejoin="round"/>
-    </svg>训练助手
-  </button>
-  <aside v-else-if="!concealed && visible()" class="training-agent" :class="{ 'training-agent--page': fullPage }"
+  <aside v-if="!concealed && visible()" id="training-assistant-panel" class="training-agent" :class="{ 'training-agent--page': fullPage }"
     aria-label="训练助手" @keydown.esc="onEscape">
     <header class="assistant-header">
       <div class="toolbar">
@@ -526,11 +526,7 @@ watch([open, index, status, () => props.fullPage, () => thread.value.turns.lengt
 </template>
 
 <style scoped>
-.agent-launch,.training-agent { position:fixed; z-index:55; right:0; font-size:14px; }
-.agent-launch { display:flex; align-items:center; gap:8px; right:22px; bottom:78px; padding:11px 15px; color:white;
-  background:#202a3b; box-shadow:0 7px 24px #14213625; border:0; border-radius:18px; }
-.agent-launch:hover { background:#30425f; }
-.training-agent { --agent-surface:#fff; --agent-muted:#556274; --agent-line:#e5eaf0; --agent-tint:#f4f6f9; --agent-accent:#4d5264;
+.training-agent { position:fixed; z-index:55; right:0; font-size:14px; --agent-surface:#fff; --agent-muted:#556274; --agent-line:#e5eaf0; --agent-tint:#f4f6f9; --agent-accent:#4d5264;
   top:50px; bottom:0; width:min(424px,100vw); display:flex; flex-direction:column; background:var(--agent-surface);
   color:#182131; border:1px solid var(--agent-line); box-shadow:-8px 6px 32px #20314a17; line-height:1.6; overflow-wrap:anywhere; }
 .training-agent--page { position:relative; inset:auto; width:100%; z-index:auto; min-height:460px;
@@ -625,7 +621,6 @@ summary { cursor:pointer; color:var(--agent-accent); }
 @media (max-width:480px) {
   .training-agent--page { min-height:430px; height:calc(100dvh - 105px); border-radius:12px; }
   .feed { padding:12px; }
-  .agent-launch { right:12px; bottom:84px; }
   .assistant-header,.training-agent footer { padding:7px 11px; }
   .training-agent .icon-control,.training-agent .send-button { min-height:40px; min-width:40px; }
   .welcome { padding-top:30px; }

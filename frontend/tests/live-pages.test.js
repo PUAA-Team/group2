@@ -6,7 +6,7 @@ import { renderProjectCatalog } from "../live/catalog.js";
 import { renderHome, renderPending, renderSpace } from "../live/pages/overview.js";
 import { renderDialog } from "../live/dialogs.js";
 import { renderUsers } from "../live/pages/admin.js";
-import { loadPreferences, savePreferences } from "../live/preferences.js";
+import { applyTheme, isDarkTheme, loadPreferences, savePreferences } from "../live/preferences.js";
 
 const workspace = { id: "wsp_1", name: "研发组", owner_id: "usr_1" };
 const session = { user: { id: "usr_1", display_name: "甲方", is_admin: true }, access: { actions: ["workspaces.create"] } };
@@ -112,6 +112,29 @@ test("浏览器偏好仅保存布局和选中空间，全部分组默认展开",
   savePreferences(storage, { ...initial, workspaceId: "wsp_1", csrf: "secret", users: [{ password: "secret" }] });
   assert.ok(!storage.value.includes("secret") && !storage.value.includes("users"));
   storage.value = "broken"; assert.equal(loadPreferences(storage).workspaceId, "");
+});
+
+test("深色主题偏好可保存，登录页不应用深色主题", () => {
+  const storage = { value: null, getItem() { return this.value; }, setItem(key, value) { this.value = value; } };
+  const initial = loadPreferences(storage);
+  assert.equal(initial.theme, "light");
+  savePreferences(storage, { ...initial, theme: "dark" });
+  assert.equal(loadPreferences(storage).theme, "dark");
+  savePreferences(storage, { ...initial, theme: "system" });
+  assert.equal(loadPreferences(storage).theme, "system");
+  const classes = new Set();
+  const doc = { documentElement: { dataset: {}, classList: { contains: name => classes.has(name) } } };
+  assert.equal(applyTheme("dark", doc), "dark");
+  assert.equal(doc.documentElement.dataset.theme, "dark");
+  assert.equal(isDarkTheme(doc), true);
+  classes.add("auth-route");
+  assert.equal(isDarkTheme(doc), false);
+  classes.delete("auth-route");
+  assert.equal(applyTheme("system", doc, { matchMedia: () => ({ matches: false }) }), "light");
+  assert.equal(doc.documentElement.dataset.themeMode, "system");
+  assert.equal(applyTheme("system", doc, { matchMedia: () => ({ matches: true }) }), "dark");
+  assert.equal(doc.documentElement.dataset.theme, "dark");
+  assert.equal(applyTheme("unexpected", doc), "light");
 });
 
 test("无法读取用户组时编辑用户仍保留当前分组", () => {

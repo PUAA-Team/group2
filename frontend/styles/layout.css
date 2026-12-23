@@ -8,7 +8,9 @@
 .topbar-user { font-size: 14px; white-space: nowrap; }
 .topbar .icon-button { color: #d9dce0; }
 .topbar .icon-button:hover { background: #363a42; color: #fff; }
-.topbar .topbar-logout { width: auto; padding: 0 8px; white-space: nowrap; }
+.topbar .topbar-logout,.topbar .topbar-assistant { width: auto; padding: 0 8px; white-space: nowrap; }
+.topbar .topbar-assistant { gap: 6px; }
+.topbar-assistant-icon { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 .avatar { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 2px; background: #414750; color: #fff; font-size: 14px; }
 .sidebar { position: fixed; inset: 50px auto 0 0; width: var(--sidebar-width); background: #eaedf1; border-right: 1px solid #d8dde3; z-index: 50; display: flex; flex-direction: column; }
 .nav-product { height: 58px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 14px; }
@@ -73,6 +75,8 @@
 @media(max-width:699px) {
   .topbar { padding: 0 12px; }
   .product-name,.topbar-user,.avatar-small { display: none; }
+  .topbar .topbar-assistant { width: 32px; padding: 0; }
+  .topbar-assistant-label { display: none; }
   .topbar-left,.topbar-right { gap: 10px; }
   .content { padding: 12px 12px 28px; }
   .page-surface { padding: 0; }

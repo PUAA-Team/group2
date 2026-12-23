@@ -173,6 +173,25 @@ test("完整页与浮窗共用同一工作空间实例，无权限或空间时�
   assert.match(view, /training-agent--page/);
 });
 
+test("训练助手入口位于顶部工作空间与用户名之间并沿用退出登录的文字按钮样式", () => {
+  const shell = readFileSync(new URL("../web/src/components/AppShell.vue", import.meta.url), "utf8");
+  const workspace = shell.indexOf("data-workspace-select");
+  const slot = shell.indexOf('<slot name="assistant-action" />');
+  const user = shell.indexOf('<span class="topbar-user">');
+  assert.ok(workspace >= 0 && workspace < slot && slot < user);
+  const app = readFileSync(new URL("../web/src/App.vue", import.meta.url), "utf8");
+  assert.match(app, /<template #assistant-action>[\s\S]*class="icon-button topbar-assistant"[\s\S]*训练助手/);
+  assert.match(app, /class="topbar-assistant-icon"[\s\S]*class="topbar-assistant-label">训练助手<\/span>/);
+  assert.match(app, /@open-change="assistantOpen = \$event"/);
+  const view = readFileSync(new URL("../web/src/components/TrainingAgent.vue", import.meta.url), "utf8");
+  assert.doesNotMatch(view, /class="agent-launch"|\.agent-launch/);
+  assert.match(view, /id="training-assistant-panel"/);
+  const layout = readFileSync(new URL("../styles/layout.css", import.meta.url), "utf8");
+  assert.match(layout, /\.topbar \.topbar-logout,\.topbar \.topbar-assistant/);
+  assert.match(layout, /\.topbar-assistant-icon\s*\{[^}]*width: 16px/);
+  assert.match(layout, /@media\(max-width:699px\)\s*\{[\s\S]*\.topbar-assistant-label\s*\{\s*display: none;/);
+});
+
 test("助手用固定意图准备业务入口，不将角色写操作或删除交给模型", () => {
   const routes = {
     "查看本空间成员": "members", "查看用户状态": "users", "我有哪些权限？": "permissions",

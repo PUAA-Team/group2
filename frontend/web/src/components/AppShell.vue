@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { ADMIN_NAV, escapeHtml, icon, NAV_GROUPS } from "@live/ui/ui.js";
-import { ctx } from "@/stores/app";
+import { ctx, toggleTheme } from "@/stores/app";
 
 const props = defineProps<{
   title: string;
@@ -14,6 +14,9 @@ const isAdmin = computed(() => Boolean(ctx.session?.user?.is_admin));
 const userName = computed(() => ctx.session?.user?.display_name || "用户");
 const userInitial = computed(() => userName.value.slice(0, 1) || "用");
 const platformName = computed(() => ctx.platform?.platform_name || "模训平台");
+const themeIcon = computed(() => ({ light: "sun", dark: "moon", system: "contrast" })[ctx.ui.theme] || "sun");
+const themeLabel = computed(() => ({ light: "浅色模式", dark: "深色模式", system: "跟随系统" })[ctx.ui.theme] || "浅色模式");
+const themeTitle = computed(() => `${themeLabel.value}，点击切换主题`);
 
 function isGroupActive(children: string[][]) {
   return children.some(([, href]) => activePath.value === href || activePath.value.startsWith(`${href}/`));
@@ -39,6 +42,15 @@ function isLinkActive(href: string) {
           <strong>{{ platformName }}</strong>
         </a>
         <span class="product-name">AI 开发控制台</span>
+        <button
+          type="button"
+          class="icon-button topbar-theme"
+          :aria-label="themeTitle"
+          :title="themeTitle"
+          :data-theme-mode="ctx.ui.theme"
+          @click="toggleTheme"
+          v-html="icon(themeIcon, 17)"
+        />
       </div>
       <div class="topbar-right">
         <select
@@ -50,6 +62,7 @@ function isLinkActive(href: string) {
           <option v-if="!ctx.workspaces.length" value="">暂无工作空间</option>
           <option v-for="space in ctx.workspaces" :key="space.id" :value="space.id">{{ space.name }}</option>
         </select>
+        <slot name="assistant-action" />
         <span class="topbar-user">{{ userName }}</span>
         <span class="avatar avatar-small">{{ userInitial }}</span>
         <button

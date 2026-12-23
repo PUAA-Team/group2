@@ -1,15 +1,17 @@
 import { e, icon, link } from "./components.js?v=stage22a-sample-scroll-2";
+import { cssVar } from "./preferences.js?v=stage22a-sample-scroll-2";
 
-const JOB_COLORS = {
-  succeeded: "#276d62",
-  running: "#3b78a6",
-  queued: "#7b91a1",
-  failed: "#bf574d",
-  stopped: "#a7adb4",
-  other: "#8d96a0",
-};
+const jobColors = () => ({
+  succeeded: cssVar("--chart-status-succeeded", "#276d62"),
+  running: cssVar("--chart-status-running", "#3b78a6"),
+  queued: cssVar("--chart-status-queued", "#7b91a1"),
+  failed: cssVar("--chart-status-failed", "#bf574d"),
+  stopped: cssVar("--chart-status-stopped", "#a7adb4"),
+  other: cssVar("--chart-status-other", "#8d96a0"),
+});
 
-const USER_COLORS = ["#276d62", "#3f7d91", "#4f70a0", "#7486a0", "#8f876f", "#a7adb4"];
+const userColors = () => [1, 2, 3, 4, 5, 6].map((index, i) => cssVar(`--chart-user-${index}`,
+  ["#276d62", "#3f7d91", "#4f70a0", "#7486a0", "#8f876f", "#a7adb4"][i]));
 
 const percent = (value, total) => total > 0 ? value / total * 100 : 0;
 
@@ -41,7 +43,7 @@ function donut(slices, colors, centerValue, centerLabel, ariaLabel) {
   }).join("");
   return `<div class="resource-donut-layout">
     <svg class="resource-donut" viewBox="0 0 192 192" role="img" aria-label="${e(ariaLabel)}">
-      <circle cx="96" cy="96" r="64" fill="none" stroke="#edf0f3" stroke-width="26"/>${segments}
+      <circle cx="96" cy="96" r="64" fill="none" stroke="${cssVar("--chart-track", "#edf0f3")}" stroke-width="26"/>${segments}
       <text x="96" y="91" text-anchor="middle" class="resource-donut-value">${e(centerValue)}</text>
       <text x="96" y="113" text-anchor="middle" class="resource-donut-label">${e(centerLabel)}</text>
     </svg>
@@ -93,15 +95,16 @@ export function renderResourceDashboard(ctx) {
   const dashboard = ctx.data?.dashboard;
   if (!dashboard) return `<div class="empty-state"><h3>暂无资源统计</h3></div>`;
   const { jobs, users, gpu, queue } = dashboard;
+  const jobPalette = jobColors(), userPalette = userColors();
   const queueHref = ctx.path === "/admin/resources" ? "/admin/jobs?status=queued" : "/runs?status=queued";
   const deviceHref = `${ctx.path}?tab=devices&device_kind=cuda`;
   return `<div class="resource-dashboard">
     ${panel("作业状态", "training", donut(
-      jobs.slices, jobs.slices.map(item => JOB_COLORS[item.key] || JOB_COLORS.other),
+      jobs.slices, jobs.slices.map(item => jobPalette[item.key] || jobPalette.other),
       jobs.total, "任务总数", "作业状态分布",
     ))}
     ${panel("用户统计", "users", donut(
-      users.slices, users.slices.map((_, index) => USER_COLORS[index % USER_COLORS.length]),
+      users.slices, users.slices.map((_, index) => userPalette[index % userPalette.length]),
       users.total_users, "提交用户", "提交任务数量按用户分布",
     ))}
     ${panel("加速卡资源", "resources", kpis([

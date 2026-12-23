@@ -58,6 +58,28 @@ test("ui/ 原语从 live/ui 导出，shell 渲染导航", () => {
   assert.ok(html.includes("概览") && html.includes("工作台"));
 });
 
+test("深色模式开关和登录页例外由实际入口提供", () => {
+  const html = shell("/home", "<p>内容</p>", "工作台", { name: "甲", role: "成员" }, { theme: "dark" });
+  const button = html.indexOf('class="icon-button topbar-theme"');
+  assert.ok(html.indexOf('<span class="product-name">AI 开发控制台</span>') < button);
+  assert.ok(button < html.indexOf('<div class="topbar-right">'));
+  assert.match(html, /class="icon-button topbar-theme"[^>]*data-action="toggle-theme"[^>]*data-theme-mode="dark"[^>]*aria-label="深色模式，点击切换主题"/);
+  assert.ok(html.includes(icon("moon", 17)) && !html.includes("sidebar-theme"));
+  assert.ok(shell("/home", "<p>内容</p>", "工作台", { name: "甲", role: "成员" }, { theme: "light" }).includes(icon("sun", 17)));
+  assert.ok(shell("/home", "<p>内容</p>", "工作台", { name: "甲", role: "成员" }, { theme: "system" }).includes(icon("contrast", 17)));
+  const vueShell = readFileSync(join(liveDir, "..", "web", "src", "components", "AppShell.vue"), "utf8");
+  assert.match(vueShell, /<span class="product-name">AI 开发控制台<\/span>[\s\S]*class="icon-button topbar-theme"[\s\S]*@click="toggleTheme"/);
+  assert.doesNotMatch(vueShell, /sidebar-theme/);
+  const app = readFileSync(join(liveDir, "..", "web", "src", "App.vue"), "utf8");
+  assert.match(app, /classList\.toggle\("auth-route", !active\)/);
+  const dark = readFileSync(join(liveDir, "..", "styles", "dark.css"), "utf8");
+  assert.match(dark, /html\[data-theme="dark"\]:not\(\.auth-route\)/);
+  assert.match(dark, /\.topbar \{ background: #22252b; color: #e7eaee; \}/);
+  assert.match(dark, /:is\(\.input,\.select,\.textarea\):not\(\.live-workspace-select\)\s*\{[^}]*background-color:\s*var\(--surface-input\)/);
+  assert.doesNotMatch(dark, /:is\(\.input,\.select,\.textarea\):not\(\.live-workspace-select\)\s*\{[^}]*background:\s*var\(--surface-input\)/);
+  assert.match(dark, /\.topbar \.live-workspace-select\s*\{[^}]*background-color:\s*var\(--surface-input\)[^}]*color:\s*var\(--ink\)/);
+});
+
 test("登录后顶栏不显示环境标签，退出操作使用明确文字", () => {
   const html = shell("/home", "<p>内容</p>", "工作台", { name: "甲", role: "成员" }, { environmentLabel: "本机环境" });
   assert.doesNotMatch(html, /environment-badge|本机环境|服务器环境/);

@@ -2,6 +2,7 @@ import { ACTIONS, DATASET_TASKS, badge, btn, can, card, date, e, fieldsInfo, inp
 import { actionLabel } from "./labels.js?v=stage22a-sample-scroll-2";
 import { extraJobView, jobTabs, renderExtraJobs } from './admin-workflows.js?v=stage22a-sample-scroll-2';
 import { filterControls, auditExport } from './query-controls.js?v=stage22a-sample-scroll-2';
+import { cssVar } from './preferences.js?v=stage22a-sample-scroll-2';
 
 const catalogs = { "/admin/data": "datasets", "/admin/models": "models", "/admin/jobs": "jobs", "/admin/audit": "audit" };
 const titles = { datasets: "数据管理", models: "模型管理", jobs: "作业管理", audit: "操作记录" };
@@ -30,7 +31,7 @@ export async function loadManagement(api, ctx, signal) {
 
 function trendChart(rows) {
   const values = rows.map(row => row.train + row.evaluate + row.service), max = Math.max(1, ...values);
-  return `<div class="console-trend"><svg width="100%" height="210" role="img" aria-label="最近14天作业创建数量">${[...new Set([0, Math.ceil(max / 2), max])].map(value => `<line x1="36" y1="${170 - value / max * 130}" x2="96%" y2="${170 - value / max * 130}" stroke="#e3e5e8"/><text x="28" y="${175 - value / max * 130}" text-anchor="end">${value}</text>`).join("")}${values.map((value, i) => `<rect x="${12 + i * 6}%" y="${170 - value / max * 130}" width="3%" height="${value / max * 130}" rx="2" fill="#51768d"><title>${e(rows[i].date)}：${value}</title></rect>`).join("")}<text x="12%" y="199">${e(rows[0]?.date || "")}</text><text x="96%" y="199" text-anchor="end">${e(rows.at(-1)?.date || "")}</text></svg></div>`;
+  return `<div class="console-trend"><svg width="100%" height="210" role="img" aria-label="最近14天作业创建数量">${[...new Set([0, Math.ceil(max / 2), max])].map(value => `<line x1="36" y1="${170 - value / max * 130}" x2="96%" y2="${170 - value / max * 130}" stroke="${cssVar('--chart-grid', '#e3e5e8')}"/><text x="28" y="${175 - value / max * 130}" text-anchor="end">${value}</text>`).join("")}${values.map((value, i) => `<rect x="${12 + i * 6}%" y="${170 - value / max * 130}" width="3%" height="${value / max * 130}" rx="2" fill="${cssVar('--chart-bar', '#51768d')}"><title>${e(rows[i].date)}：${value}</title></rect>`).join("")}<text x="12%" y="199">${e(rows[0]?.date || "")}</text><text x="96%" y="199" text-anchor="end">${e(rows.at(-1)?.date || "")}</text></svg></div>`;
 }
 
 function resourcePanel(data) {

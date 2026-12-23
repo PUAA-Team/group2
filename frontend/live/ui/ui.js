@@ -33,6 +33,9 @@ const paths = {
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
   close: '<path d="M5 5l14 14M19 5 5 19"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  moon: '<path d="M20 15.5A8.5 8.5 0 0 1 8.5 4 8.5 8.5 0 1 0 20 15.5z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M19.1 4.9l-1.4 1.4M7.7 16.3l-1.4 1.4"/>',
+  contrast: '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/>',
   chevron: '<path d="m9 18 6-6-6-6"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/>',
   download: '<path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/>',
@@ -80,9 +83,13 @@ export function shell(route, content, title = "模训平台", user, ui = {}, per
   }).join("");
   const adminItems = user?.role === "管理员" ? `<div class="nav-divider"><span>管理端</span></div>${ADMIN_NAV.map(([label, href, symbol]) => `<a class="nav-link ${activePath === href ? "active" : ""}" href="#${href}" ${activePath === href ? 'aria-current="page"' : ""} title="${label}">${icon(symbol)}<span class="nav-label">${label}</span></a>`).join("")}` : "";
   const initial = escapeHtml(user?.name?.slice(0, 1) || "用");
+  const theme = ["light", "dark", "system"].includes(ui.theme) ? ui.theme : "light";
+  const themeIcon = { light: "sun", dark: "moon", system: "contrast" }[theme];
+  const themeLabel = { light: "浅色模式", dark: "深色模式", system: "跟随系统" }[theme];
+  const themeTitle = `${themeLabel}，点击切换主题`;
   const crumb = hasBreadcrumb(content) ? "" : breadcrumb([["研发空间", "/home"], [title]]);
   return `<div class="app-shell ${ui.sidebarCollapsed ? "sidebar-collapsed" : ""}" id="shell">
-    <header class="topbar"><div class="topbar-left"><button class="icon-button mobile-menu" aria-label="打开菜单" data-action="open-menu">${icon("menu")}</button><a class="console-brand" href="#/home"><span class="brand-mark">${icon("models", 22)}</span><strong>${escapeHtml(ui.platformName || "模训平台")}</strong></a><span class="product-name">AI 开发控制台</span></div><div class="topbar-right">${ui.workspaceControl || ""}<span class="topbar-user">${escapeHtml(user?.name || "用户")}</span><span class="avatar avatar-small">${initial}</span><button type="button" class="icon-button topbar-logout" title="退出登录" aria-label="退出登录" data-action="logout">退出登录</button></div></header>
+    <header class="topbar"><div class="topbar-left"><button class="icon-button mobile-menu" aria-label="打开菜单" data-action="open-menu">${icon("menu")}</button><a class="console-brand" href="#/home"><span class="brand-mark">${icon("models", 22)}</span><strong>${escapeHtml(ui.platformName || "模训平台")}</strong></a><span class="product-name">AI 开发控制台</span><button type="button" class="icon-button topbar-theme" data-action="toggle-theme" data-theme-mode="${theme}" aria-label="${themeTitle}" title="${themeTitle}">${icon(themeIcon, 17)}</button></div><div class="topbar-right">${ui.workspaceControl || ""}<span class="topbar-user">${escapeHtml(user?.name || "用户")}</span><span class="avatar avatar-small">${initial}</span><button type="button" class="icon-button topbar-logout" title="退出登录" aria-label="退出登录" data-action="logout">退出登录</button></div></header>
     <div class="sidebar-overlay" data-action="close-menu"></div>
     <aside class="sidebar" aria-label="主导航"><div class="nav-product"><strong>模型开发</strong><button class="icon-button desktop-collapse" title="展开或收起侧栏" aria-label="展开或收起侧栏" aria-expanded="${!ui.sidebarCollapsed}" data-action="collapse-sidebar">${icon("menu", 17)}</button><button class="icon-button mobile-close" aria-label="关闭菜单" data-action="close-menu">${icon("close")}</button></div>
       <nav class="sidebar-nav">${groupItems}${adminItems}</nav><a class="sidebar-bottom" href="#/space" title="用户空间">${icon("users", 17)}<span class="nav-label">用户空间</span></a>

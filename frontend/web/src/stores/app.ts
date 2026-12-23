@@ -2,7 +2,7 @@ import { reactive, ref } from "vue";
 import { agentLoginPath, agentPage } from "@live/agent-page.js";
 import { ApiClient, errorMessage } from "@/api/client";
 import type { AccessPolicy, ModalState, SessionData, SetupState, UiPreferences, WorkspaceSummary } from "@/types/platform";
-import { loadPreferences, savePreferences } from "@live/preferences.js";
+import { applyTheme, loadPreferences, savePreferences } from "@live/preferences.js";
 import { hasJobReadAccess } from "@live/access.js";
 import { installStatusTooltip } from "@live/ui/status-tooltip.js";
 import { isComputePage, loadCompute } from "@live/compute.js";
@@ -33,6 +33,7 @@ export interface AppContext {
   epoch: number;
   origin: string;
   path: string;
+  themeResolved: "light" | "dark";
   params: URLSearchParams;
   page: number;
   q: string;
@@ -42,10 +43,14 @@ export interface AppContext {
   [key: string]: any;
 }
 
+const savedUi = loadPreferences(localStorage);
+const savedTheme = (["light", "dark", "system"].includes(savedUi.theme) ? savedUi.theme : "light") as "light" | "dark" | "system";
+const initialTheme = applyTheme(savedTheme) === "dark" ? "dark" : "light";
+
 export const ctx = reactive<AppContext>({
   advancedTraining: true,
   trainingLogs: true,
-  ui: { ...loadPreferences(localStorage), modal: null, menuOpen: false },
+  ui: { ...savedUi, theme: savedTheme, modal: null, menuOpen: false },
   session: null,
   setup: {},
   workspace: null,
@@ -60,6 +65,7 @@ export const ctx = reactive<AppContext>({
   epoch: 0,
   origin: typeof location !== "undefined" ? location.origin : "",
   path: "/home",
+  themeResolved: initialTheme,
   params: new URLSearchParams(),
   page: 1,
   q: "",
@@ -92,6 +98,25 @@ export function parseRoute() {
 
 export function persist() {
   savePreferences(localStorage, ctx.ui);
+}
+
+export function toggleTheme() {
+  if (!ctx.session) return;
+  ctx.ui.theme = ({ light: "dark", dark: "system", system: "light" } as const)[ctx.ui.theme] || "light";
+  ctx.themeResolved = applyTheme(ctx.ui.theme) === "dark" ? "dark" : "light";
+  persist();
+  triggerRender();
+}
+
+if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+  const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
+  const syncSystemTheme = () => {
+    if (ctx.ui.theme !== "system") return;
+    ctx.themeResolved = applyTheme(ctx.ui.theme) === "dark" ? "dark" : "light";
+    triggerRender();
+  };
+  if (systemTheme.addEventListener) systemTheme.addEventListener("change", syncSystemTheme);
+  else systemTheme.addListener?.(syncSystemTheme);
 }
 
 export function triggerRender() {

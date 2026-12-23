@@ -5,6 +5,7 @@ import "../../styles/pages.css";
 import "../../styles/auth.css";
 import "../../live/live.css";
 import "../../live/console.css";
+import "../../styles/dark.css";
 import App from "./App.vue";
 
 createApp(App).mount("#app");

@@ -2,6 +2,8 @@
 import {computed,ref,watch} from "vue";
 import MetricPlot from "./MetricPlot.vue";
 import {fmt} from "../views/trainingCharts.js";
+import {ctx} from "@/stores/app";
+import {cssVar,isDarkTheme} from "../../../live/preferences.js";
 
 const props=defineProps({snapshots:{type:Array,required:true},active:Boolean});
 const type=ref("weight"), layer=ref("");
@@ -12,28 +14,41 @@ const rows=computed(()=>props.snapshots.flatMap(entry=>entry.tensors
   .filter(t=>t.kind===type.value && t.name===layer.value).map(t=>({...t,step:entry.step,epoch:entry.epoch}))));
 const newest=computed(()=>rows.value.at(-1));
 const precisions=value=>fmt("",value);
-const design={animation:false,color:["#0e806e","#286ac2","#b96a0c"],
-  tooltip:{confine:true,renderMode:"richText",trigger:"axis"},
-  grid:{left:56,right:18,top:40,bottom:44},aria:{enabled:true}};
-const bins=computed(()=>({
-  ...design,
-  tooltip:{...design.tooltip,formatter:params=>{
+const darkTheme=()=>{void ctx.themeResolved;return isDarkTheme();};
+const palette=()=>[cssVar("--chart-train-1","#0e806e"),cssVar("--chart-train-2","#286ac2"),cssVar("--chart-train-3","#b96a0c")];
+function design(){
+  const dark=darkTheme();
+  return {animation:false,color:palette(),
+    tooltip:{confine:true,renderMode:"richText",trigger:"axis",...(dark?{backgroundColor:cssVar("--surface-2","#222b34"),borderColor:cssVar("--line","#3d4a57"),textStyle:{color:cssVar("--ink","#e6edf3")}}:{})},
+    grid:{left:56,right:18,top:40,bottom:44},aria:{enabled:true}};
+}
+function axisTheme(){
+  if(!darkTheme())return {};
+  const grid=cssVar("--chart-grid","#2d3a46"),text=cssVar("--chart-text","#a8b5c2");
+  return {axisLine:{lineStyle:{color:grid}},axisTick:{lineStyle:{color:grid}},splitLine:{lineStyle:{color:grid}},axisLabel:{color:text}};
+}
+const bins=computed(()=>{
+  const base=design(),axis=axisTheme();
+  return {...base,
+  tooltip:{...base.tooltip,formatter:params=>{
     const i=params[0].dataIndex, edge=newest.value.edges[i];
     const floor=i?newest.value.edges[i-1]:newest.value.min;
     return `${i?"(":"["}${precisions(floor)}, ${precisions(edge)}]：${newest.value.counts[i]} 个采样值`;
   }},
   xAxis:{type:"category",name:"桶上界",nameLocation:"middle",nameGap:27,
-    data:newest.value.edges.map(precisions),axisLabel:{hideOverlap:true}},
-  yAxis:{type:"value",minInterval:1,name:"个数"},
+    data:newest.value.edges.map(precisions),...axis,axisLabel:{hideOverlap:true,...(axis.axisLabel||{})}},
+  yAxis:{type:"value",minInterval:1,name:"个数",...axis},
   series:[{type:"bar",name:"采样数",data:newest.value.counts}]
-}));
-const percentiles=computed(()=>({
-  ...design,legend:{data:["P05","P50","P95"],left:"center",top:0},
-  xAxis:{type:"value",name:"Optimizer step",nameLocation:"middle",nameGap:27,min:"dataMin"},
-  yAxis:{type:"value",scale:true,axisLabel:{formatter:precisions}},
+  };
+});
+const percentiles=computed(()=>{
+  const axis=axisTheme();
+  return {...design(),legend:{data:["P05","P50","P95"],left:"center",top:0,...(darkTheme()?{textStyle:{color:cssVar("--chart-text","#a8b5c2")}}:{})},
+  xAxis:{type:"value",name:"Optimizer step",nameLocation:"middle",nameGap:27,min:"dataMin",...axis},
+  yAxis:{type:"value",scale:true,...axis,axisLabel:{formatter:precisions,...(axis.axisLabel||{})}},
   series:["P05","P50","P95"].map(key=>({type:"line",name:key,showSymbol:rows.value.length<25,
-    data:rows.value.map(row=>[row.step,row[key.toLowerCase()]])}))
-}));
+    data:rows.value.map(row=>[row.step,row[key.toLowerCase()]])}))};
+});
 </script>
 
 <template>

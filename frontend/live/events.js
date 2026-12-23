@@ -1,5 +1,6 @@
 import { errorMessage } from "./api.js?v=stage22a-sample-scroll-2";
 import { authLandingPath } from "./agent-page.js?v=stage22a-sample-scroll-2";
+import { applyTheme } from "./preferences.js?v=stage22a-sample-scroll-2";
 import { QUOTAS, icon, options } from "./components.js?v=stage22a-sample-scroll-2";
 import { addExamples, templateDownload } from "./examples.js?v=stage22a-sample-scroll-2";
 import { computeAction, saveCompute } from "./compute.js?v=stage22a-sample-scroll-2";
@@ -81,6 +82,7 @@ export function installEvents({ api, ctx, load, render, persist, navigate, toast
   ];
   const clickActions = new Map([
     ["toggle-password", deps => togglePasswordVisibility(deps.button)],
+    ["toggle-theme", deps => { deps.ctx.ui.theme = ({ light: "dark", dark: "system", system: "light" })[deps.ctx.ui.theme] || "light"; applyTheme(deps.ctx.ui.theme); deps.persist(); deps.render(); }],
     ["toggle-nav", deps => { deps.ctx.ui.navOpen[deps.group] = !deps.ctx.ui.navOpen[deps.group]; deps.render(); deps.persist(); }],
     ["collapse-sidebar", deps => { deps.ctx.ui.sidebarCollapsed = !deps.ctx.ui.sidebarCollapsed; deps.render(); deps.persist(); }],
     ["open-menu", deps => { deps.ctx.ui.menuOpen = true; document.getElementById("shell")?.classList.toggle("menu-open", true); }],

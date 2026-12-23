@@ -54,6 +54,7 @@ export interface UiPreferences {
   sidebarCollapsed: boolean;
   sidebarScroll: number;
   workspaceId: string;
+  theme: "light" | "dark" | "system";
   modal: ModalState | null;
   menuOpen: boolean;
 }
