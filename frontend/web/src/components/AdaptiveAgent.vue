@@ -33,6 +33,7 @@ type State = {
   trace?: Trace[];
 };
 const selected = ref<State | null>(null);
+const loadingEarlier = ref(false);
 const earlier = ref<HistoryItem[]>([]), earlierBefore = ref<number | null | undefined>(undefined);
 const before = computed(() => earlierBefore.value === undefined ? selected.value?.history?.before : earlierBefore.value);
 const chat = computed<ChatMessage[]>(() => selected.value?.messages || (selected.value ?
@@ -183,15 +184,20 @@ async function submit() {
 }
 async function loadEarlier() {
   const item = selected.value, cursor = before.value;
-  if (!item || !cursor) return;
+  if (!item || !cursor || busy.value) return;
   const scroll = feed.value?.scrollTop || 0, height = feed.value?.scrollHeight || 0;
   await update(async () => {
-    const { data } = await api.request<HistoryPage>(path + "/" + encodeURIComponent(item.id) + "/history?before=" + cursor);
-    if (onScope()) {
-      earlier.value = [...data.items, ...earlier.value];
-      earlierBefore.value = data.before;
-      await nextTick();
-      if (feed.value) feed.value.scrollTop = scroll + feed.value.scrollHeight - height;
+    loadingEarlier.value = true;
+    try {
+      const { data } = await api.request<HistoryPage>(path + "/" + encodeURIComponent(item.id) + "/history?before=" + cursor);
+      if (onScope()) {
+        earlier.value = [...data.items, ...earlier.value];
+        earlierBefore.value = data.before;
+        await nextTick();
+        if (feed.value) feed.value.scrollTop = scroll + feed.value.scrollHeight - height;
+      }
+    } finally {
+      loadingEarlier.value = false;
     }
   });
 }
@@ -233,8 +239,15 @@ onUnmounted(() => { disposed = true; clearInterval(interval); });
       <p v-if="!selected && busy" role="status" class="muted">正在读取会话…</p>
       <button v-if="!selected && error" class="quiet" type="button" @click="select(initialRun)">重试加载</button>
       <article v-if="selected" aria-label="对话内容">
-        <button v-if="before && !selected.restricted" class="quiet older" type="button" :disabled="busy"
-          @click="loadEarlier">查看更早消息</button>
+        <div v-if="before && !selected.restricted" class="history-divider">
+          <button class="older" type="button" :disabled="busy" :aria-busy="loadingEarlier" @click="loadEarlier">
+            <svg v-if="loadingEarlier" class="history-spinner" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M20 12a8 8 0 1 1-8-8"/>
+            </svg>
+            <svg v-else viewBox="0 0 24 24" aria-hidden="true"><path d="m7 14 5-5 5 5"/></svg>
+            <span aria-live="polite">{{ loadingEarlier ? "正在读取…" : "查看更早消息" }}</span>
+          </button>
+        </div>
         <div class="messages" aria-live="polite">
           <template v-for="item in blocks" :key="item.key">
             <div v-if="'message' in item" class="message" :class="item.message.role">
@@ -341,7 +354,22 @@ onUnmounted(() => { disposed = true; clearInterval(interval); });
 .chat-feed { min-height:0; overflow:auto; overscroll-behavior:contain; padding:14px 20px 24px; }
 .chat-feed > * { max-width:720px; margin-inline:auto; }
 .messages { display:grid; gap:18px; }
-.older { display:block; margin:0 auto 12px; font-size:12px; }
+.history-divider { display:flex; align-items:center; justify-content:center; gap:12px; margin:2px auto 22px; }
+.history-divider::before,.history-divider::after { content:""; flex:1; min-width:0; height:1px; background:var(--line); }
+.adaptive button.older { appearance:none; display:inline-flex; align-items:center; justify-content:center; gap:6px;
+  flex:none; max-width:100%; min-width:144px; min-height:36px; padding:7px 14px; box-sizing:border-box;
+  background:#fff; color:#4f5261; border:1px solid #dedee5; border-radius:999px; font:inherit;
+  font-size:13px; font-weight:550; line-height:1.3; cursor:pointer; transition:background-color .16s,border-color .16s,color .16s; }
+.adaptive button.older:hover:not(:disabled) { background:var(--wash); border-color:#bfc1cb; color:var(--accent); }
+.adaptive button.older:active:not(:disabled) { background:#ebebf0; }
+.adaptive button.older:disabled { cursor:default; color:var(--muted); background:var(--wash); }
+.adaptive button.older svg { width:16px; height:16px; flex:none; }
+.history-spinner { animation:history-spin .85s linear infinite; }
+@keyframes history-spin { to { transform:rotate(360deg); } }
+@media(prefers-reduced-motion:reduce) {
+  .adaptive button.older { transition:none; }
+  .history-spinner { animation:none; }
+}
 .message { min-width:0; width:fit-content; max-width:96%; }
 .message p,.assistant-fallback { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font-size:14px; line-height:1.65; }
 .message.user { justify-self:end; background:var(--wash); padding:9px 14px; border-radius:15px 15px 4px 15px; }
@@ -392,5 +420,7 @@ onUnmounted(() => { disposed = true; clearInterval(interval); });
 @media(max-width:550px) {
   .session-meta,.chat-controls,.chat-feed { padding-inline:12px; }
   .adaptive button.icon-control { width:38px; height:38px; }
+  .adaptive button.older { min-height:44px; }
+  .history-divider { gap:8px; }
 }
 </style>
