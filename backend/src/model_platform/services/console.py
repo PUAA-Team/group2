@@ -7,7 +7,7 @@ from ..errors import Problem
 from ..job_models import Job, Project
 from ..models import AuditEvent, Dataset, DatasetVersion, Membership, ModelAsset, ModelVersion, User, Workspace
 from ..permissions import effective_policy, workspace_access
-from .common import page_data, search_query, serialize
+from .common import page_data, page_items, search_query, serialize
 
 
 def overview(db, actor, workspace_id):
@@ -21,7 +21,7 @@ def overview(db, actor, workspace_id):
         counts["projects"] = db.scalar(select(func.count()).select_from(Project).where(Project.workspace_id == workspace_id))
         status_counts = dict(db.execute(select(Job.status, func.count()).where(Job.workspace_id == workspace_id, Job.kind == "train").group_by(Job.status)).all())
         counts.update(queued=status_counts.get("queued", 0), active=sum(status_counts.get(key, 0) for key in ("preparing", "running", "stopping")), succeeded=status_counts.get("succeeded", 0))
-        recent = [job_summary(db, item) for item in db.scalars(select(Job).where(Job.workspace_id == workspace_id, Job.kind == "train").order_by(Job.created_at.desc(), Job.id.desc()).limit(6))]
+        recent = job_summaries(db, db.scalars(select(Job).where(Job.workspace_id == workspace_id, Job.kind == "train").order_by(Job.created_at.desc(), Job.id.desc()).limit(6)).all())
     if "datasets.read" in actions:
         counts["datasets"] = db.scalar(select(func.count(func.distinct(Dataset.id))).join(DatasetVersion, DatasetVersion.dataset_id == Dataset.id).where(Dataset.workspace_id == workspace_id, DatasetVersion.status == "available"))
     if "models.read" in actions:
@@ -54,8 +54,8 @@ def my_jobs(db, actor, workspace_id, page, page_size):
     if not allowed_kinds:
         return [], {"page": page, "page_size": page_size, "total": 0}
     query = select(Job).where(Job.workspace_id == workspace_id, Job.created_by == actor.id, Job.kind.in_(allowed_kinds)).order_by(Job.created_at.desc(), Job.id.desc())
-    rows, pagination = page_data(db, query, page, page_size)
-    return [job_summary(db, db.get(Job, row["id"])) for row in rows], pagination
+    rows, pagination = page_items(db, query, page, page_size)
+    return job_summaries(db, rows), pagination
 
 
 def job_summary(db, job):
@@ -63,6 +63,27 @@ def job_summary(db, job):
     model = db.get(ModelAsset, version.model_id) if version else None
     dataset_version = db.get(DatasetVersion, job.dataset_version_id) if job.dataset_version_id else None
     dataset = db.get(Dataset, dataset_version.dataset_id) if dataset_version else None
+    return _summary(job, version, model, dataset_version, dataset)
+
+
+def job_summaries(db, jobs):
+    def indexed(model, identifiers):
+        ids = {identifier for identifier in identifiers if identifier is not None}
+        return {row.id: row for row in db.scalars(select(model).where(model.id.in_(ids)))} if ids else {}
+
+    models = indexed(ModelVersion, (item.model_version_id for item in jobs))
+    assets = indexed(ModelAsset, (item.model_id for item in models.values()))
+    versions = indexed(DatasetVersion, (item.dataset_version_id for item in jobs))
+    datasets = indexed(Dataset, (item.dataset_id for item in versions.values()))
+    summaries = []
+    for job in jobs:
+        version, dataset_version = models.get(job.model_version_id), versions.get(job.dataset_version_id)
+        summaries.append(_summary(job, version, assets.get(version.model_id) if version else None,
+                                  dataset_version, datasets.get(dataset_version.dataset_id) if dataset_version else None))
+    return summaries
+
+
+def _summary(job, version, model, dataset_version, dataset):
     return {**serialize(job, exclude={"artifact_key"}), "model_name": model.name if model else None,
             "model_version": version.version if version else None, "task_type": model.task_type if model else None,
             "dataset_name": dataset.name if dataset else None, "dataset_number": dataset_version.number if dataset_version else None}

@@ -16,13 +16,13 @@ from ..models import Dataset, DatasetVersion, ModelAsset, ModelVersion, User
 from ..permissions import allowed_training_types, require_training_type, workspace_access
 from ..schemas import Input, TaskType
 from pydantic import Field
-from ..services.common import audit, commit, find_asset, page_data, revision_update, search_query, serialize
+from ..services.common import audit, commit, find_asset, page_data, page_items, revision_update, search_query, serialize
 from ..services.dataset_files import controlled_path
 from ..services.jobs import BUILTINS, TERMINAL, action_for, create_job, get_job, inputs, job_view, requested_device, stop_job, submit_job, update_job_priority
 from ..services.presets import seed_presets
 from ..services.inference_contracts import inference_suggestion
 from ..services.assets import LORA_TRAINERS, SMOLLM2_TRAINER
-from ..services.console import job_summary
+from ..services.console import job_summaries
 from ..services.tensorboard_events import encode_events
 from ..services.assistant_sources import redact
 from .deps import Actor, Db, Expected, Page, PageSize, Search, session_user
@@ -104,8 +104,8 @@ def jobs(workspace_id: str, request: Request, actor: Actor, db: Db, kind: Litera
     if task_type:
         query = query.join(ModelVersion, ModelVersion.id == Job.model_version_id).join(ModelAsset, ModelAsset.id == ModelVersion.model_id).where(ModelAsset.task_type == task_type)
     query = query.order_by(Job.created_at.desc() if sort == "newest" else Job.created_at.asc())
-    data, pagination = page_data(db, search_query(query, q, Job.name), page, page_size)
-    return response(request, [job_summary(db, db.get(Job, row["id"])) for row in data], pagination=pagination)
+    rows, pagination = page_items(db, search_query(query, q, Job.name), page, page_size)
+    return response(request, job_summaries(db, rows), pagination=pagination)
 
 
 @router.post("/jobs", status_code=201)

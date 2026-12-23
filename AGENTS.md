@@ -19,3 +19,7 @@ npm run build --prefix frontend/web
 ## 协作和发布
 
 保护工作空间、文件、凭据和模型外发边界，不因建议或 UI 可见扩大 API 权限。保留既有界面、日志、租约和回滚约定；未知来源的命令和外发请求先核实。通过 PR 审查与合并，不直推 main；推送、部署、系统/数据变更按用户明确授权的范围处理，未合并内容不部署。镜像发布到 GHCR 不等于线上升级。详见 [既有工程约定全文](docs/stage33-components/既有工程约定全文.md) 与 [构件设计索引](docs/stage33-components/ReadMe.md)。
+
+## 可靠性交付检查
+
+性能、浏览器、PostgreSQL 依赖中断与临时 staging 验收见 [可靠性测试与交付验收](docs/可靠性测试与交付验收.md)。禁止用生产站点或凭据跑合成基准；GitHub 发布镜像、隔离 CD 演练、真实生产及 CodeArts 证据分别报告。

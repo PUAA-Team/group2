@@ -40,7 +40,14 @@ def parse_args():
     parser.add_argument("--jobs", type=int, required=True)
     parser.add_argument("--database-url", default=None)
     parser.add_argument("--runtime-dir", default=None)
-    return parser.parse_args()
+    parser.add_argument("--max-db-statements", type=int)
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    if not 1 <= args.jobs <= 100_000:
+        parser.error("--jobs must be 1..100000")
+    if args.max_db_statements is not None and args.max_db_statements < 1:
+        parser.error("--max-db-statements must be positive")
+    return args
 
 
 def seed_bulk(db, rows, batch=5000):
@@ -51,9 +58,7 @@ def seed_bulk(db, rows, batch=5000):
     return round(time.perf_counter() - started, 3)
 
 
-def main():
-    args = parse_args()
-    runtime_dir = Path(args.runtime_dir) if args.runtime_dir else Path(tempfile.mkdtemp(prefix="queue-benchmark-"))
+def benchmark(args, runtime_dir):
     runtime_dir.mkdir(parents=True, exist_ok=True)
     settings = Settings(runtime_dir=runtime_dir, database_url=args.database_url, max_samples=1000)
     migrate(settings)
@@ -108,9 +113,25 @@ def main():
             "expected_job": tail["id"],
             "matched": bool(assignment and assignment["job_id"] == tail["id"]),
         }
-        print(json.dumps(result, ensure_ascii=False))
     app.state.engine.dispose()
+    return result
+
+
+def main():
+    args = parse_args()
+    with tempfile.TemporaryDirectory(prefix="queue-benchmark-") as temp:
+        result = benchmark(args, Path(args.runtime_dir).resolve() if args.runtime_dir else Path(temp))
+    result["max_db_statements"] = args.max_db_statements
+    result["pass"] = result["matched"] and (
+        args.max_db_statements is None or result["db_statements"] <= args.max_db_statements
+    )
+    report = json.dumps(result, ensure_ascii=False) + "\n"
+    print(report, end="")
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(report, encoding="utf-8")
+    return 0 if result["pass"] else 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
