@@ -21,6 +21,7 @@ from ..services.dataset_files import controlled_path
 from ..services.jobs import TERMINAL, action_for, create_job, get_job, inputs, job_view, requested_device, stop_job, submit_job, update_job_priority
 from ..services.presets import seed_presets
 from ..services.inference_contracts import inference_suggestion
+from ..services.assets import LORA_TRAINERS
 from ..services.console import job_summary
 from ..services.tensorboard_events import encode_events
 from ..services.assistant_sources import redact
@@ -45,7 +46,7 @@ def job_options(workspace_id: str, request: Request, actor: Actor, db: Db):
     models = []
     for version, model in db.execute(select(ModelVersion, ModelAsset).join(ModelAsset).where(ModelAsset.workspace_id == workspace_id, ModelAsset.archived.is_(False)).order_by(ModelVersion.created_at.desc()).limit(500)):
         item = {**serialize(version), "name": model.name, "task_type": model.task_type, "trainer_id": model.trainer_id}
-        if model.trainer_id == "qwen-lora-v1" and version.status == "available":
+        if model.trainer_id in LORA_TRAINERS and version.status == "available":
             item["inference_suggestion"] = inference_suggestion(db, request.app.state.settings, workspace_id, version)
         models.append(item)
     datasets = [{**serialize(version), "name": dataset.name, "task_type": dataset.task_type} for version, dataset in db.execute(select(DatasetVersion, Dataset).join(Dataset).where(Dataset.workspace_id == workspace_id, Dataset.archived.is_(False), DatasetVersion.status == "available").order_by(DatasetVersion.created_at.desc()).limit(500))]
