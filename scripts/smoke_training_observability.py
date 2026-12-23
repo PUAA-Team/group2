@@ -129,43 +129,64 @@ async def run(segmentation=False):
                         await page.locator("form button[type=submit]").click()
                         await page.wait_for_function("!location.hash.includes('/login')")
                         await page.goto(origin + f"/#/runs/{job['id']}?tab=metrics")
-                        region = page.get_by_role("region", name="参数观测")
-                        await region.get_by_role("heading",name="权重与梯度分布").wait_for()
+                        link = page.get_by_role("link", name="打开 TensorBoard", exact=False)
+                        await link.wait_for()
+                        assert await page.get_by_role("region", name="参数观测").count() == 0
                         await asyncio.to_thread(feed, worker, lease)
                         step = 3 if segmentation else 2
                         layer = "enc1.0.weight" if segmentation else "weight"
-                        await region.get_by_text(f"Epoch 2 · Step {2 * step}", exact=False).wait_for(timeout=20000)
+                        await page.get_by_text("Epoch 2 / 2", exact=False).wait_for(timeout=20000)
+                        await page.get_by_text("损失", exact=True).wait_for()
                         if segmentation:
                             await page.get_by_text("mIoU", exact=True).wait_for()
                             await page.get_by_text("前景 IoU / Dice", exact=True).wait_for()
-                        await region.get_by_role("combobox",name="分布信号").select_option("gradient")
-                        await region.get_by_role("combobox",name="参数层").get_by_text(layer,exact=True).wait_for(state="attached")
-                        assert await region.locator("canvas").count() >= 2
+                        assert await page.locator(".training-view canvas").count() >= 1
+                        assert await page.locator("#parameter-observatory, a[href='#parameter-observatory']").count() == 0
                         await page.set_viewport_size({"width": 390, "height": 844})
                         await page.get_by_role("slider", name="回放轮次").fill("1")
-                        await region.get_by_text(f"Epoch 1 · Step {step}", exact=False).wait_for()
-                        assert await region.evaluate("(element) => element.scrollWidth <= element.clientWidth + 1")
+                        await page.get_by_text("Epoch 1 / 2", exact=False).wait_for()
+                        assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                        assert await page.get_by_role("region", name="参数观测").count() == 0
                         async with page.expect_download() as info:
-                            await page.get_by_role("link", name="导出 TensorBoard").click()
+                            await page.get_by_role("link", name="导出事件文件", exact=True).click()
                         file = await (await info.value).path()
                         assert f"parameters/gradient/{layer}".encode() in Path(file).read_bytes()
-                        if segmentation:
-                            from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+                        from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
 
-                            events_file = root / "events.out.tfevents.segmentation-browser"
-                            events_file.write_bytes(Path(file).read_bytes())
-                            report = EventAccumulator(str(events_file), size_guidance={"histograms": 0}).Reload()
+                        events_file = root / "events.out.tfevents.observability-browser"
+                        events_file.write_bytes(Path(file).read_bytes())
+                        report = EventAccumulator(str(events_file), size_guidance={"histograms": 0}).Reload()
+                        if segmentation:
                             for tag in ("iou/mean_validation", "dice/foreground_validation"):
                                 assert [record.step for record in report.Scalars(tag)] == [step, 2 * step]
-                            for signal in ("weight", "gradient"):
-                                points = report.Histograms(f"parameters/{signal}/{layer}")
-                                assert [point.step for point in points] == [step, 2 * step]
-                                assert all(point.histogram_value.num > 0 for point in points)
+                        for signal in ("weight", "gradient"):
+                            points = report.Histograms(f"parameters/{signal}/{layer}")
+                            assert [point.step for point in points] == [step, 2 * step]
+                            assert all(point.histogram_value.num > 0 for point in points)
+                        await page.set_viewport_size({"width": 1440, "height": 900})
+                        async with page.expect_popup() as opened:
+                            await link.click()
+                        board = await opened.value
+                        await board.get_by_role("tab", name="Time Series", exact=True).wait_for(timeout=30000)
+                        # A completed job may collapse the native parameter
+                        # group by default. Verify authoritative plugin tags
+                        # through the opened browser's authenticated session.
+                        url = origin + base + f"/jobs/{job['id']}/tensorboard/view/data/plugin/histograms/tags"
+                        for _ in range(40):
+                            response = await board.request.get(url)
+                            if response.status == 200:
+                                tags = await response.text()
+                                if all(f"parameters/{signal}/{layer}" in tags for signal in ("weight", "gradient")):
+                                    break
+                            await asyncio.sleep(.25)
+                        else:
+                            raise AssertionError("official TensorBoard missing actual CPU distribution tags")
+                        await board.close()
                         await browser.close()
                 finally:
                     server.should_exit = True
                     await task
-        print("PASS: isolated actual CPU train, live metrics, weight/gradient dashboard, 1440/390 epoch replay and TensorBoard download")
+        print("PASS: isolated actual CPU train, live metrics, official TensorBoard weight/gradient, 1440/390 epoch replay and event download")
 
 
 if __name__ == "__main__":

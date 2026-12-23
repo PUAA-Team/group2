@@ -23,6 +23,12 @@ function png(){
 </script>
 <template>
   <section class="tv-panel"><div class="tv-row"><h2>{{ title }}</h2><button class="btn btn-secondary" @click="png">导出 PNG</button></div>
-    <div ref="box" style="height:300px;min-width:0" :aria-label="title"></div>
+    <!-- Clip only the drawing surface while ResizeObserver updates ECharts.
+         The chart's rich-text tooltips are already confined to this surface. -->
+    <div ref="box" class="metric-plot-surface" :aria-label="title"></div>
   </section>
 </template>
+
+<style scoped>
+.metric-plot-surface{height:300px;min-width:0;overflow:hidden}
+</style>
