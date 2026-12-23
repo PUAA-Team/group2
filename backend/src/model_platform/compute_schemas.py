@@ -20,7 +20,8 @@ class RuntimeInput(Input):
     torch_version: str | None = Field(default=None, max_length=60)
     cuda_version: str | None = Field(default=None, max_length=40)
     cuda_available: bool = False
-    trainers: list[Literal["text-classifier-v1", "image-classifier-v1", "image-unet-v1", "qwen-lora-v1"]] = Field(default_factory=list, max_length=4)
+    trainers: list[Literal["text-classifier-v1", "image-classifier-v1", "qwen-lora-v1",
+                           "text-cnn-v1", "image-depthwise-v1", "smollm2-lora-v1", "image-unet-v1"]] = Field(default_factory=list, max_length=7)
     inference_contract_version: Literal[0, 1] = 0
     execution_contract_version: Literal[0, 1] = 0
     packages: dict[str, str] = Field(default_factory=dict)

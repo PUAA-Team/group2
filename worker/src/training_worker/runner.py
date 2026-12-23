@@ -5,6 +5,7 @@ import time
 from datetime import datetime, timezone
 
 from .journal import read_json, write_json
+from .pretrained import PRETRAINED
 from .result_limits import MAX_RESULT_BYTES, result_bytes
 
 
@@ -69,7 +70,7 @@ def run_job(spec_path):
             runtime.log(f"训练环境已就绪，设备 {runtime.device.upper()}，开始加载模型")
             runtime.log(f"训练配置：Epochs {config['epochs']}，Batch Size {config['batch_size']}，学习率 {config['learning_rate']}")
         stage = 'model_loading'
-        if spec["snapshot"]["trainer_id"] == "qwen-lora-v1":
+        if spec["snapshot"]["trainer_id"] in PRETRAINED:
             from .qwen import Qwen
             model = Qwen(spec, runtime)
         elif spec["snapshot"]["trainer_id"] == "image-unet-v1":

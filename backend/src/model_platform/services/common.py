@@ -35,13 +35,18 @@ def commit(db):
         raise Problem(409, "CONFLICT", "名称、版本或关联对象存在冲突") from None
 
 
-def page_data(db, query, page, page_size):
+def page_items(db, query, page, page_size):
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     model = query.column_descriptions[0]["entity"]
     if hasattr(model, "created_at"):
         query = query.order_by(model.created_at, model.id)
     items = db.scalars(query.offset((page - 1) * page_size).limit(page_size)).all()
-    return [serialize(item) for item in items], {"page": page, "page_size": page_size, "total": total}
+    return items, {"page": page, "page_size": page_size, "total": total}
+
+
+def page_data(db, query, page, page_size):
+    items, pagination = page_items(db, query, page, page_size)
+    return [serialize(item) for item in items], pagination
 
 
 def search_query(query, q, *columns):

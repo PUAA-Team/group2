@@ -13,6 +13,7 @@ from ..job_schemas import JobInput
 from ..models import Dataset, DatasetVersion, ModelAsset, ModelVersion, User
 from ..permissions import effective_policy, require_training_type, workspace_access, workspace_effective_quota
 from .common import audit, commit, find_asset, revision_update, serialize
+from .assets import LORA_TRAINERS, SMOLLM2_REPO, SMOLLM2_REVISION, SMOLLM2_TRAINER
 from .compute import lock_node
 from .dataset_files import parse_samples
 from .file_storage import read_verified, resolve_key
@@ -24,7 +25,11 @@ from .resource_policies import configured_devices, device_allowed, device_fits, 
 ACTIVE = {"preparing", "running", "ready", "stopping"}
 TERMINAL = {"succeeded", "failed", "stopped", "cancelled"}
 QWEN_REVISION = "c1899de289a04d12100db370d81485cdf75e47ca"
-BUILTINS = {"text-classifier-v1": "builtin://text-linear-v1", "image-classifier-v1": "builtin://tiny-cnn-v1", "image-unet-v1": "builtin://small-unet-v1", "qwen-lora-v1": "Qwen/Qwen3-0.6B"}
+BUILTINS = {
+    "text-classifier-v1": "builtin://text-linear-v1", "image-classifier-v1": "builtin://tiny-cnn-v1",
+    "text-cnn-v1": "builtin://tiny-text-cnn-v1", "image-depthwise-v1": "builtin://depthwise-cnn-v1",
+    "image-unet-v1": "builtin://small-unet-v1", "qwen-lora-v1": "Qwen/Qwen3-0.6B", SMOLLM2_TRAINER: SMOLLM2_REPO,
+}
 
 
 def action_for(kind, write=False):
@@ -50,8 +55,8 @@ def inputs(db, workspace_id, payload):
     if not model or model.workspace_id != workspace_id:
         raise Problem(422, "INVALID_MODEL", "请选择本空间模型版本")
     ensure_active(model)
-    if payload.config.inference is not None and (payload.kind != "service" or model.trainer_id != "qwen-lora-v1"):
-        raise Problem(422, "INVALID_INFERENCE", "推理输出配置仅用于Qwen在线服务")
+    if payload.config.inference is not None and (payload.kind != "service" or model.trainer_id not in LORA_TRAINERS):
+        raise Problem(422, "INVALID_INFERENCE", "推理输出配置仅用于语言模型 LoRA 在线服务")
     if payload.project_id:
         lock_active(db, find_asset(db, Project, workspace_id, payload.project_id))
     if payload.node_id:
@@ -174,6 +179,9 @@ def submit_job(db, settings, actor, job, expected, *, finalize=None):
         else:
             raise Problem(409, "MOCK_CAPACITY_UNAVAILABLE", "本空间没有在线且匹配卡数、显存和用途的模拟节点")
     source = None if job.mock else source_job(db, job.workspace_id, version)
+    if (source and job.kind == "train" and model.trainer_id == SMOLLM2_TRAINER
+            and job.config["lora_rank"] != source.config["lora_rank"]):
+        raise Problem(422, "ADAPTER_RANK_MISMATCH", "二次微调的 LoRA rank 必须与所选 Adapter 相同")
     uploaded_model = not job.mock and version.source_ref.startswith("upload://") and version.status == "available" and version.storage_key
     if not job.mock and not source and not uploaded_model and version.source_ref != BUILTINS.get(model.trainer_id):
         raise Problem(422, "MODEL_SOURCE_UNSUPPORTED", "当前训练器支持预置基础模型、平台训练产物或受控导入权重，请登记兼容来源")
@@ -226,6 +234,8 @@ def submit_job(db, settings, actor, job, expected, *, finalize=None):
                 "dataset_sha256": data.sha256 if data else None, "dataset_format": data.format if data else None,
                 "model_sha256": source.artifact_sha256 if source else (version.sha256 if uploaded_model else None), "config": job.config,
                 "qwen_revision": QWEN_REVISION if model.trainer_id == "qwen-lora-v1" else None}
+    if model.trainer_id == SMOLLM2_TRAINER:
+        snapshot["smollm2_revision"] = SMOLLM2_REVISION
     snapshot["sha256"] = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
     revision_update(db, job, {"snapshot": snapshot, "status": "queued"}, expected)
     db.add(JobSubmission(id=new_id("jsub"), user_id=actor.id, job_id=job.id, submitted_at=now))

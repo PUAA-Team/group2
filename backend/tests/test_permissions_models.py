@@ -76,6 +76,7 @@ def test_source_trainer_and_status_validation(admin, workspace):
     assert {row["id"]: row["task_type"] for row in templates} == {
         "text-classifier-v1": "text_classification", "image-classifier-v1": "image_classification",
         "image-unet-v1": "image_segmentation", "qwen-lora-v1": "llm_sft",
+        "text-cnn-v1": "text_classification", "image-depthwise-v1": "image_classification", "smollm2-lora-v1": "llm_sft",
     }
     assert all(row["execution_available"] for row in templates)
 

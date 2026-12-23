@@ -1,7 +1,5 @@
 import json
 import math
-import os
-from pathlib import Path
 import zipfile
 
 import torch
@@ -11,30 +9,52 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 from .training_data import read_rows, split_rows
 from .epoch_metrics import EpochMetrics
 from .training_logs import log_epoch
+from .pretrained import PRETRAINED, QWEN, SMOLLM2
 from .parameter_metrics import monitored_parameters, sample_parameters
 
-REPO = "Qwen/Qwen3-0.6B"
-REVISION = "c1899de289a04d12100db370d81485cdf75e47ca"
+REPO = QWEN.repo
+REVISION = QWEN.revision
 
 
 class Qwen:
     def __init__(self, spec, runtime):
         self.spec, self.runtime = spec, runtime
         snapshot = spec["snapshot"]
-        if snapshot.get("qwen_revision") != REVISION:
+        preset = PRETRAINED.get(snapshot.get("trainer_id", QWEN.trainer))
+        if not preset or snapshot.get(preset.revision_field) != preset.revision:
             raise ValueError("基础模型版本不匹配")
-        cache = Path(os.environ["HF_HOME"]) / "hub"
-        local = cache / "models--Qwen--Qwen3-0.6B" / "snapshots" / REVISION
-        if not local.is_dir():
-            raise ValueError("Qwen 基础权重未缓存，请先按运行文档下载固定版本")
-        runtime.log("加载 Qwen3-0.6B 固定版本")
+        local = preset.cache()
+        if local is None or not local.is_dir() or (preset is SMOLLM2 and not preset.ready()):
+            raise ValueError(preset.name + " 基础权重未缓存，请先按运行文档下载固定版本")
+        runtime.log("加载 " + preset.name + " 固定版本")
         self.tokenizer = AutoTokenizer.from_pretrained(local, local_files_only=True, trust_remote_code=False)
         self.model = AutoModelForCausalLM.from_pretrained(local, local_files_only=True, trust_remote_code=False,
-                                                        use_safetensors=True, torch_dtype=torch.bfloat16, attn_implementation="eager").to(runtime.device)
+                                                        use_safetensors=True, torch_dtype=torch.float32 if runtime.device == "cpu" else torch.bfloat16,
+                                                        attn_implementation="eager").to(runtime.device)
         self.model.config.use_cache = False
         if spec.get("model_path"):
             adapter = runtime.root / "adapter"; adapter.mkdir(exist_ok=True)
             with zipfile.ZipFile(spec["model_path"]) as archive:
+                if preset is SMOLLM2:
+                    manifest = json.loads(archive.read("manifest.json"))
+                    if (manifest.get("trainer_id"), manifest.get("base_model"), manifest.get("revision")) != (
+                        preset.trainer, preset.repo, preset.revision
+                    ):
+                        raise ValueError("LoRA 产物的基础模型或版本不匹配")
+                    config = json.loads(archive.read("adapter_config.json"))
+                    if (config.get("base_model_name_or_path") != preset.repo
+                            or config.get("task_type") != "CAUSAL_LM" or config.get("peft_type") != "LORA"
+                            or config.get("auto_mapping") or config.get("bias", "none") != "none"
+                            or sorted(config.get("target_modules") or []) != ["q_proj", "v_proj"]
+                            or any(config.get(key) for key in ("modules_to_save", "use_dora", "use_rslora", "use_qalora",
+                                "rank_pattern", "alpha_pattern", "layer_replication", "target_parameters",
+                                "trainable_token_indices", "megatron_config", "loftq_config", "eva_config",
+                                "corda_config", "arrow_config", "alora_invocation_tokens", "fan_in_fan_out",
+                                "lora_bias", "layers_to_transform", "exclude_modules", "layers_pattern"))
+                            or config.get("r") not in {4, 8, 16}):
+                        raise ValueError("LoRA 产物不符合固定轻量配置")
+                    if spec["kind"] == "train" and config["r"] != snapshot["config"]["lora_rank"]:
+                        raise ValueError("二次微调的 LoRA rank 必须与所选 Adapter 相同")
                 for name in ("adapter_config.json", "adapter_model.safetensors"):
                     (adapter / name).write_bytes(archive.read(name))
             self.model = PeftModel.from_pretrained(self.model, adapter, is_trainable=spec["kind"] == "train", local_files_only=True)
@@ -110,8 +130,12 @@ class Qwen:
                 self.runtime.emit("distribution", {"epoch": epoch, "step": step, "tensors": sampled})
         self.runtime.check_stop()
         adapter = self.runtime.root / "output"; adapter.mkdir(exist_ok=True)
+        preset = PRETRAINED[self.spec["snapshot"].get("trainer_id", QWEN.trainer)]
+        if preset is SMOLLM2:
+            # Do not leak an execution host's absolute cache path in exported artifacts.
+            self.model.peft_config["default"].base_model_name_or_path = preset.repo
         self.model.save_pretrained(adapter, safe_serialization=True, save_embedding_layers=False)
-        manifest = {"format_version": 1, "trainer_id": "qwen-lora-v1", "base_model": REPO, "revision": REVISION}
+        manifest = {"format_version": 1, "trainer_id": preset.trainer, "base_model": preset.repo, "revision": preset.revision}
         with zipfile.ZipFile(self.runtime.root / "artifact.zip", "w", compression=zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("manifest.json", json.dumps(manifest))
             for name in ("adapter_config.json", "adapter_model.safetensors"):
