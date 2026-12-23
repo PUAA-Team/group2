@@ -23,8 +23,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      HF_HOME: ${{ runner.temp }}/group2-smol-cache
       HF_HUB_DISABLE_IMPLICIT_TOKEN: "1"
+      HF_HUB_DOWNLOAD_TIMEOUT: "60"
       OMP_NUM_THREADS: "2"
       MKL_NUM_THREADS: "2"
     steps:
@@ -43,7 +43,9 @@ jobs:
           python -m pip install -r "$RUNNER_TEMP/worker-smoke.lock.txt" -c backend/requirements.lock.txt tensorboard==2.22.0 numpy==2.2.6
           python -m pip check
       - name: Pre-cache the fixed public model revision
-        run: python scripts/cache_smollm2.py --cache-dir "$HF_HOME"
+        run: |
+          echo "HF_HOME=$RUNNER_TEMP/group2-smol-cache" >> "$GITHUB_ENV"
+          python scripts/cache_smollm2.py --cache-dir "$RUNNER_TEMP/group2-smol-cache"
       - name: Exercise genuine CPU workers and official TensorBoard
         env:
           HF_HUB_OFFLINE: "1"
