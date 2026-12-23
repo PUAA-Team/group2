@@ -24,7 +24,7 @@
 
 Worker 每轮结束发送一条数值型 metric，沿用 epoch、step、loss、accuracy、val_loss 和 val_accuracy。补充 learning_rate、elapsed_seconds（从训练循环开始计时）、samples_per_second（本轮训练样本数除以含验证的本轮秒数）、validation_samples。cpu_percent、ram_percent 为所在主机占用，gpu_percent、vram_percent 仅采集已分配 GPU 的设备占用。可选指标缺失时省略，不改变数据库。分类最终矩阵和语言模型困惑度只用于最终结果。
 
-`GET /api/v1/workspaces/{workspace_id}/jobs/{job_id}/tensorboard` 复用任务读取鉴权。返回下载型 `application/octet-stream` 文件，按上报顺序写 TensorBoard Event，横轴优先优化步，缺失时使用轮次。仅允许已知数字标量。非训练任务或无可用标量返回 409，超出允许事件数返回 413，未登录、无权、跨空间沿用现有错误。文件不含样本、日志、凭据和模型文件。下载时权限有效，下载后由持有人管理副本。服务端不托管 TensorBoard，本地脚本按指定事件文件创建独立目录，仅监听回环地址。
+`GET /api/v1/workspaces/{workspace_id}/jobs/{job_id}/tensorboard` 复用任务读取鉴权。返回下载型 `application/octet-stream` 文件，按上报顺序写 TensorBoard Event，横轴优先优化步，缺失时使用轮次。仅允许已知数字标量。非训练任务或无可用标量返回 409，超出允许事件数返回 413，未登录、无权、跨空间沿用现有错误。文件不含样本、日志、凭据和模型文件。下载时权限有效，下载后由持有人管理副本。现行版本另可通过 [官方 TensorBoard](../官方TensorBoard运行与验收.md) 直接打开每个训练任务独立的原生程序；本地下载脚本仍保留。
 
 ## 实现边界
 

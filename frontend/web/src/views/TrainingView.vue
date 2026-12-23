@@ -64,7 +64,10 @@ function scrollParameters(){document.getElementById("parameter-observatory")?.sc
       <label>平滑 <select class="select" v-model.number="weight"><option value="0">关闭</option><option>0.4</option><option>0.8</option></select></label>
       <button class="btn btn-secondary" @click="reset++">重置缩放</button>
       <button class="btn btn-secondary" :disabled="!max" @click="download(visible)">导出 CSV</button>
-      <a v-if="!compare && max" class="btn btn-primary" :href="'/api/v1/workspaces/'+ctx.workspace.id+'/jobs/'+first.job.id+'/tensorboard'" download>导出 TensorBoard</a>
+      <a v-if="!compare && !first.job.mock" class="btn btn-primary"
+        :href="'/api/v1/workspaces/'+ctx.workspace.id+'/jobs/'+first.job.id+'/tensorboard/view/'"
+        target="_blank" rel="noopener noreferrer">打开 TensorBoard ↗</a>
+      <a v-if="!compare && max" class="btn btn-secondary" :href="'/api/v1/workspaces/'+ctx.workspace.id+'/jobs/'+first.job.id+'/tensorboard'" download>导出事件文件</a>
     </template>
     <button v-else-if="analysis && !mockNotice" class="btn btn-primary" @click="printReport">打印报告</button>
   </div>

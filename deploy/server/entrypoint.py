@@ -29,7 +29,8 @@ def main():
         runtime = Path(os.environ["MT_RUNTIME_DIR"]) / "test-runs" / uuid4().hex
         (runtime / "temp").mkdir(parents=True)
         for key in ("MT_DATABASE_URL", "MT_DATABASE_PASSWORD", "MT_ALLOWED_ORIGINS",
-                    "MT_SECURE_COOKIE", "MT_ALLOW_BROWSER_SETUP", "MT_ENABLE_LOCAL_WORKER"):
+                    "MT_SECURE_COOKIE", "MT_ALLOW_BROWSER_SETUP", "MT_ENABLE_LOCAL_WORKER",
+                    "MT_TENSORBOARD_RUNTIME_DIR"):
             os.environ.pop(key, None)
         os.environ["MT_RUNTIME_DIR"] = str(runtime)
         os.environ["TMPDIR"] = str(runtime / "temp")
