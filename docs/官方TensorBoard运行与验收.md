@@ -1,6 +1,6 @@
 # 官方 TensorBoard（独立程序）
 
-从训练详情 → **指标监控** → **打开 TensorBoard ↗**，浏览器新标签进入 Google/TensorFlow 的原生 TensorBoard 2.22.0 界面（不是 ECharts 仿制页面）。原平台曲线、结果分析、实验对比和事件文件下载全部保留。
+从训练详情 → **指标监控** → **打开 TensorBoard ↗**，浏览器新标签进入 Google/TensorFlow 的原生 TensorBoard 2.22.0 界面（不是 ECharts 仿制页面）。训练指标页不再重复绘制参数观测面板，权重与梯度请直接在官方 TensorBoard 查看；原平台标量曲线、结果分析、实验对比和事件文件下载全部保留。
 
 ## 数据与刷新
 

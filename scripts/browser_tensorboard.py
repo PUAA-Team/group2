@@ -90,6 +90,19 @@ def check_browser(executable=None):
                 page.goto(origin + f"/#/runs/{job_id}?tab=metrics")
                 link = page.get_by_role("link", name="打开 TensorBoard", exact=False)
                 expect(link).to_be_visible(timeout=15000)
+                # The former custom TensorBoard parameter panel is gone.
+                # Keep ordinary monitoring and the standard event export.
+                expect(page.get_by_role("region", name="参数观测")).to_have_count(0)
+                expect(page.locator("#parameter-observatory, a[href='#parameter-observatory']")).to_have_count(0)
+                expect(page.get_by_text("TENSORBOARD · 参数观测", exact=True)).to_have_count(0)
+                expect(page.get_by_text("损失", exact=True)).to_be_visible()
+                expect(page.get_by_role("link", name="导出事件文件", exact=True)).to_be_visible()
+                expect(page.get_by_role("slider", name="回放轮次")).to_be_visible()
+                page.set_viewport_size({"width": 390, "height": 844})
+                expect(link).to_be_visible()
+                expect(page.get_by_role("region", name="参数观测")).to_have_count(0)
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                page.set_viewport_size({"width": 1500, "height": 1200})
                 with context.expect_page() as opened:
                     link.click()
                 board = opened.value
