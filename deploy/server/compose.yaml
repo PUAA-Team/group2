@@ -60,6 +60,9 @@ services:
     environment:
       <<: *control_environment
       MT_HF_PROXY_URL: ${MT_HF_PROXY_URL:-}
+      MT_TENSORBOARD_RUNTIME_DIR: /tensorboard-cache
+    tmpfs:
+      - /tensorboard-cache:size=80m,mode=0700,uid=10001,gid=10001
     restart: unless-stopped
     ports:
       - "127.0.0.1:18000:8000"

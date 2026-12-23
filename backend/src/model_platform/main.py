@@ -1,5 +1,7 @@
 import asyncio
 import logging
+from contextlib import asynccontextmanager
+from anyio import to_thread
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
@@ -20,7 +22,8 @@ from .web import attach_web
 from .api import data_workflows, assistant, results, governance
 from .api import parameter_templates
 from .api import projects
-from .api import reports
+from .api import reports, tensorboard
+from .services.tensorboard_viewer import TensorboardPool
 
 
 class RequestBoundary:
@@ -99,7 +102,14 @@ class RequestBoundary:
 def create_app(settings: Settings | None = None):
     settings = settings or Settings()
     expected_schema = ScriptDirectory.from_config(Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))).get_current_head()
-    app = FastAPI(title="模型训练平台控制平面", version="0.1.0", responses={
+    @asynccontextmanager
+    async def lifespan(application):
+        try:
+            yield
+        finally:
+            await to_thread.run_sync(application.state.tensorboard_pool.close)
+
+    app = FastAPI(lifespan=lifespan, title="模型训练平台控制平面", version="0.1.0", responses={
         "default": {"model": ErrorEnvelope, "description": "统一业务或服务错误"},
         422: {"model": ErrorEnvelope, "description": "输入校验失败"},
     })
@@ -107,6 +117,7 @@ def create_app(settings: Settings | None = None):
     app.state.engine = make_engine(settings.db_url)
     app.state.sessions = make_session_factory(app.state.engine)
     app.state.training_monitors = asyncio.Semaphore(64)
+    app.state.tensorboard_pool = TensorboardPool(settings)
     install_handlers(app)
     app.add_middleware(RequestBoundary, settings=settings)
     app.add_middleware(CORSMiddleware, allow_origins=list(settings.allowed_origins),
@@ -122,6 +133,7 @@ def create_app(settings: Settings | None = None):
     app.include_router(parameter_templates.router)
     app.include_router(projects.router)
     app.include_router(reports.router)
+    app.include_router(tensorboard.router)
 
     @app.get("/healthz", tags=["运行检查"], response_model=Envelope[dict[str, str]])
     def health(request: Request):

@@ -71,7 +71,7 @@ def _histograms(point):
     return raw
 
 
-def encode_events(events, result):
+def encode_events(events, result, *, include_header=True, allow_empty=False):
     records = []
     for event in events:
         point = event.payload
@@ -95,9 +95,61 @@ def encode_events(events, result):
         if not summary:
             continue
         wall_time = b"\x09" + pack("<d", aware(event.created_at).timestamp())
-        if not records:
+        if not records and include_header:
             records.append(_record(wall_time + _field(0x1A, b"brain.Event:2")))
         records.append(_record(wall_time + b"\x10" + _varint(step) + _field(0x2A, bytes(summary))))
-    if not records:
+    if not records and not allow_empty:
         raise Problem(409, "NO_METRICS", "当前训练还没有可导出的指标")
     return b"".join(records)
+
+
+def encode_run_hparams(job, first_event):
+    """Official HParams metadata, only immutable submitted numeric configuration."""
+    snapshot = job.snapshot or {}
+    config = snapshot.get("config") or {}
+    fields = ["epochs", "batch_size", "learning_rate", "validation_ratio", "seed"]
+    if snapshot.get("task_type") == "llm_sft":
+        fields.extend(["max_length", "lora_rank"])
+    parameters = {key: config[key] for key in fields if type(config.get(key)) in (int, float)
+                  and math.isfinite(config[key])}
+    if not parameters:
+        return b""
+    # Official native TensorBoard summaries; never import/write TensorFlow.
+    from tensorboard.compat.proto.event_pb2 import Event
+    from tensorboard.plugins.hparams import summary_v2 as hp
+
+    wall = aware(first_event.created_at).timestamp()
+    definitions = [hp.HParam(key, hp.Discrete([value])) for key, value in parameters.items()]
+    # Declare only metrics observed in this real event. Later metrics remain
+    # visible in Scalars/Time Series independent of HParams experiment metadata.
+    metrics = [hp.Metric(tag) for key, tag in TAGS.items()
+               if type(first_event.payload.get(key)) in (int, float)
+               and math.isfinite(first_event.payload[key])
+               and not (key.startswith("val_") and (
+                   (job.result or {}).get("validation_samples") == 0
+                   or first_event.payload.get("validation_samples") == 0))]
+    messages = [
+        Event(wall_time=wall, file_version="brain.Event:2"),
+        Event(wall_time=wall, step=0, summary=hp.hparams_config_pb(
+            definitions, metrics, time_created_secs=wall)),
+        Event(wall_time=wall, step=0, summary=hp.hparams_pb(
+            parameters, trial_id="training", start_time_secs=wall)),
+    ]
+    return b"".join(_record(message.SerializeToString()) for message in messages)
+
+
+def encode_run_end(status, finished_at, step):
+    """Native HParams session status from the actual execution receipt."""
+    from tensorboard.compat.proto.event_pb2 import Event
+    from tensorboard.compat.proto.summary_pb2 import Summary
+    from tensorboard.plugins.hparams import api_pb2, metadata, plugin_data_pb2
+
+    end = aware(finished_at).timestamp()
+    outcome = {"succeeded": api_pb2.STATUS_SUCCESS, "failed": api_pb2.STATUS_FAILURE}.get(
+        status, api_pb2.STATUS_UNKNOWN)
+    data = plugin_data_pb2.HParamsPluginData(session_end_info=plugin_data_pb2.SessionEndInfo(
+        status=outcome, end_time_secs=end))
+    summary = Summary()
+    summary.value.add(tag=metadata.SESSION_END_INFO_TAG,
+                      metadata=metadata.create_summary_metadata(data), tensor=metadata.NULL_TENSOR)
+    return _record(Event(wall_time=end, step=step, summary=summary).SerializeToString())

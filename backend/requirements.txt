@@ -9,3 +9,5 @@ python-multipart>=0.0.18,<1
 Pillow>=12,<13
 
 langgraph==1.3.5
+
+tensorboard==2.22.0

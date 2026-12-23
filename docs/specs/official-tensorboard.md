@@ -3,8 +3,8 @@
 ## 需求及边界
 - 训练详情提供“打开 TensorBoard”，新标签进入 TensorBoard 官方 Python 程序原生界面；已有平台曲线与事件文件下载保留。不是重画 UI，不冒充未采集的插件。
 - 仅限已有训练读权限的空间与具体真实训练（不对 Mock 伪造指标）。每次 HTML、静态资源及数据读取重新检查会话、空间成员和策略；拒绝跨空间、注销/失效会话。浏览器不接触本地进程端口/目录/凭据。请求不允许选择 host、logdir、文件、任意插件或修改系统。允许官方只读必要 POST（同源，有限 body）而非平台写 API。
-- 服务器从已落库的唯一 Execution 按 seq 有界查询，使用既有 TFRecord 编码生成标准事件文件；首次访问补历史事件，官方数据请求增量追加，默认官方每 5 秒重新载入。不新建训练、不要求旧 Worker 重跑；无历史指标显示原生空状态。仅已有实采 scalar、weights/gradients histogram/distribution，未采集图结构、Embedding、Profiler 等不提供。
-- 运行官方 TensorBoard 2.22.0 单独子进程（仅绑定环回随机端口）；每个打开的 job 使用私有目录、固定内置插件（Time Series、Scalars、Histograms、Distributions），不加载第三方插件或可选跳转。经控制面有限反向代理，丢弃不需要的请求和响应头、禁止外部重定向；不在网关直接开放 TensorBoard 端口。不把登录 Cookie、DB 凭据、任意代理环境或 API 密钥交给子进程。生产控制容器依赖锁文件安装，保持默认 CSP；只在证明确有必要时针对 TensorBoard 路径收紧兼容。
+- 服务器从已落库的唯一 Execution 按 seq 有界查询，使用既有 TFRecord 编码生成标准事件文件；首次访问补历史事件，官方数据请求增量追加，默认官方服务器每 5 秒重新载入，浏览器使用原生刷新/自动刷新。不新建训练、不要求旧 Worker 重跑；无历史指标显示原生空状态。仅已有实采 scalar、weights/gradients histogram/distribution，未采集图结构、Embedding、Profiler 等不提供。
+- 运行官方 TensorBoard 2.22.0 单独子进程（仅绑定环回随机端口）；每个打开的 job 使用私有目录、固定内置插件（Time Series、Scalars、Histograms、Distributions、HParams（已提交的可信数值配置）），不加载第三方插件或可选跳转。经控制面有限反向代理，丢弃不需要的请求和响应头、禁止外部重定向与任意 experiment；不在网关直接开放 TensorBoard 端口。不把登录 Cookie、DB 凭据、任意代理环境或 API 密钥交给子进程。生产控制容器依赖锁文件安装，保持默认 CSP；只在证明确有必要时针对 TensorBoard 路径收紧兼容。
 - 最多并发 4 个查看实例、每实例最多 2,000 条事件/16 MiB 缓存、最多 8 个并发后端代理请求、15 秒无响应停止等候、空闲 120 秒释放进程和目录；达到实例限额时返回明确提示。不因查看器关闭取消训练；子进程经 stdin EOF 感知父进程退出，API 关闭清理。私有目录在生产 API 容器内使用有界临时文件系统。
 - 事件同步仅从数据库真实指标重建，不读用户任意文件。先写后推进游标，不重复回放。若超限明确拒绝并保留原导出能力，不声称完整数据。
 
