@@ -56,6 +56,10 @@ def test_live_official_tensorboard_scoped_incremental(app, admin, workspace):
         hp = admin.post(experiment, json={}, headers={"Origin": app.state.settings.allowed_origins[0]})
         assert hp.status_code == 200, hp.text
         assert "epochs" in hp.text and "learning_rate" in hp.text
+        legacy_hp = admin.post(root + "data/plugin/hparams/experiment", content=b"{}",
+                               headers={"Origin": app.state.settings.allowed_origins[0],
+                                        "Content-Type": "text/plain"})
+        assert legacy_hp.status_code == 200 and "epochs" in legacy_hp.text
         h = wait_response(admin, root + "data/plugin/histograms/tags",
                           lambda r: "parameters/weight/conv.weight" in r.text)
         assert "parameters/gradient/conv.weight" in h.text

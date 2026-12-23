@@ -142,6 +142,11 @@ def check_browser(executable=None):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 board.screenshot(path=str(path))
                 print("Official TensorBoard UI: native loss/weight/gradient plots and refreshed second event; session-authenticated new tab")
+                # The legacy native HParams UI uses JSON carried as text/plain;
+                # ensure the standalone application renders its actual config.
+                board.get_by_role("tab", name="hparams", exact=True).click()
+                expect(board.get_by_text("epochs", exact=False).first).to_be_visible(timeout=20000)
+                expect(board.get_by_text("batch_size", exact=False).first).to_be_visible(timeout=20000)
                 # Revoke browser session; all future data requests rejected.
                 page.get_by_role("button", name="退出登录", exact=True).click()
                 expect(page.locator("input[name=account]")).to_be_visible()

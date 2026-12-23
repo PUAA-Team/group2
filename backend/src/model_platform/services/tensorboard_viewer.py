@@ -36,9 +36,9 @@ REQUEST_SECONDS = 15
 POST_READS = {
     "data/plugin/timeseries/timeSeries": {"application/x-www-form-urlencoded", "multipart/form-data"},
     "data/plugin/scalars/scalars_multirun": {"application/x-www-form-urlencoded", "multipart/form-data"},
-    "data/plugin/hparams/experiment": {"application/json"},
-    "data/plugin/hparams/session_groups": {"application/json"},
-    "data/plugin/hparams/metric_evals": {"application/json"},
+    "data/plugin/hparams/experiment": {"application/json", "text/plain"},
+    "data/plugin/hparams/session_groups": {"application/json", "text/plain"},
+    "data/plugin/hparams/metric_evals": {"application/json", "text/plain"},
 }
 DEFAULT_EXPERIMENT = "experiment/defaultExperimentId/"
 IDS = re.compile(r"^[a-z]{2,4}_[a-f0-9]{32}$")
