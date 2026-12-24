@@ -13,6 +13,14 @@ export function renderAssets(kind, ctx) {
   return pageHeader(title, "", actions) + toolbar(ctx.q) + table(models ? ["模型名称", "任务", "训练模板", "模型来源", "登记时间", "操作"] : ["数据集名称", "任务", "内容", "登记时间", "操作"], rows) + pager(ctx.data.pagination);
 }
 
+function obsActions(ctx, item, version, write) {
+  if (!version.obs_enabled) return "";
+  const verified = version.obs_verified_at;
+  const link = verified ? `<a class="btn btn-secondary" title="上次校验 ${e(date(verified))}" href="/api/v1/workspaces/${e(ctx.workspace.id)}/datasets/${e(item.id)}/versions/${e(version.id)}/obs-backup">下载云端副本</a>` : "";
+  const backup = write && !item.archived ? btn(verified ? "重新备份" : "备份至 OBS", "data-obs-backup", version.id) : "";
+  return link + backup;
+}
+
 export function renderAssetDetail(kind, ctx) {
   const item = ctx.data.item;
   const models = kind === "models";
@@ -26,7 +34,7 @@ export function renderAssetDetail(kind, ctx) {
   const trainableVersion = models ? versions.at(-1) : (ctx.data.trainingVersions || versions).filter(version => version.status === 'available' && !['validation', 'test'].includes(version.provenance?.partition)).sort((a, b) => a.number - b.number).at(-1);
   const rows = versions.map(version => models
     ? [raw(tag(version.version)), raw(`<span class="live-break">${e(version.source_ref)}</span>`), version.size_bytes == null ? "—" : `${(version.size_bytes / 1024).toFixed(1)} KiB`, raw(badge(version.status === "available" ? "可训练" : "已登记")), date(version.created_at)]
-    : [raw(tag(`v${version.number}`)), version.filename, version.format.toUpperCase(), version.sample_count, `${(version.size_bytes / 1024).toFixed(1)} KiB`, raw(tag(({train:"训练集",validation:"验证集",test:"测试集"})[version.provenance?.partition] || ({annotation:"人工标注",clean:"数据清洗",augment:"数据增强"})[version.provenance?.operation] || "上传")), raw(badge(datasetStatus(version))), raw(`<div class="live-row-actions"><a class="btn btn-secondary" href="#/datasets/${e(item.id)}/samples?version=${e(version.id)}">浏览样本</a><a class="btn btn-secondary" href="/api/v1/workspaces/${e(ctx.workspace.id)}/dataset-versions/${e(version.id)}/download">下载</a>${btn("校验报告", "dataset-report", `${item.id}:${version.id}`)}${write && item.task_type !== "image_segmentation" ? btn("处理", "data-new-operation", `clean:${version.id}`) : ""}</div>`)]);
+    : [raw(tag(`v${version.number}`)), version.filename, version.format.toUpperCase(), version.sample_count, `${(version.size_bytes / 1024).toFixed(1)} KiB`, raw(tag(({train:"训练集",validation:"验证集",test:"测试集"})[version.provenance?.partition] || ({annotation:"人工标注",clean:"数据清洗",augment:"数据增强"})[version.provenance?.operation] || "上传")), raw(badge(datasetStatus(version))), raw(`<div class="live-row-actions"><a class="btn btn-secondary" href="#/datasets/${e(item.id)}/samples?version=${e(version.id)}">浏览样本</a><a class="btn btn-secondary" href="/api/v1/workspaces/${e(ctx.workspace.id)}/dataset-versions/${e(version.id)}/download">下载</a>${btn("校验报告", "dataset-report", `${item.id}:${version.id}`)}${write && item.task_type !== "image_segmentation" ? btn("处理", "data-new-operation", `clean:${version.id}`) : ""}${obsActions(ctx, item, version, write)}</div>`)]);
   return breadcrumb([[models ? "模型仓库" : "数据集", `/${kind}`], [item.name]]) +
       pageHeader(item.name, "", actions) + `<div class="live-detail-meta">${tag((models ? TASKS : DATASET_TASKS)[item.task_type])}${item.archived ? tag('已归档') : ''}</div>` +
     fieldsInfo(metadata) + `<div class="section-heading"><h2>历史版本</h2>${!models && uploadSupported ? btn("下载模板", "template", item.task_type) : ""}</div>` +

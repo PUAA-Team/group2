@@ -89,6 +89,14 @@ def test_compose_hf_proxy_is_opt_in_and_only_available_to_importers():
     assert re.search(r"^MT_HF_PROXY_URL=$", read(DEPLOY / ".env.example"), re.M)
 
 
+def test_obs_credentials_only_reach_api():
+    text = read(DEPLOY / "compose.yaml")
+    for name in ("MT_OBS_AK", "MT_OBS_SK", "MT_OBS_BUCKET"):
+        assert f"{name}: ${{{name}:-}}" in service_block(text, "api")
+        assert text.count(name) == 2
+        assert re.search(rf"^{name}=$", read(DEPLOY / ".env.example"), re.M)
+
+
 def test_compose_db_and_gateway_drop_capabilities_with_minimal_add():
     text = read(DEPLOY / "compose.yaml")
     for name in ("db", "gateway"):
