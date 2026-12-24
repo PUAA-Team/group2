@@ -1,6 +1,8 @@
 from hashlib import sha256
 from http.client import HTTPSConnection
 from io import BytesIO
+from pathlib import Path
+import runpy
 from types import SimpleNamespace
 
 import pytest
@@ -150,3 +152,21 @@ def test_wrong_scope_and_viewer_cannot_upload(admin, app, workspace, uploaded, c
         assert not cloud.objects
         assert admin.post(url).status_code == 200
         assert member.get(url).content == content
+
+
+def test_isolated_platform_check(cloud, capsys, monkeypatch, tmp_path):
+    script = Path(__file__).resolve().parents[2] / "scripts" / "check_obs.py"
+    check = runpy.run_path(str(script))["platform_check"]
+    monkeypatch.setenv("MT_DATABASE_URL", "invalid://not-used")
+    monkeypatch.setenv("MT_RUNTIME_DIR", str(tmp_path / "untouched"))
+    check()
+    assert len(cloud.objects) == 1
+    (bucket, key), = cloud.objects
+    output = capsys.readouterr().out
+    assert key.startswith("workspaces/") and key.endswith(".csv") and key in output
+    assert sha256(cloud.objects[bucket, key]).hexdigest() in output
+    assert "fake-secret" not in output
+    cloud.status = 403
+    with pytest.raises(SystemExit, match="OBS_DENIED"):
+        check()
+    assert not (tmp_path / "untouched").exists()
