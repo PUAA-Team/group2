@@ -85,6 +85,13 @@ export function renderDialog(modal, ctx) {
     title = "添加示例资产"; submit = "添加";
     fields = `<div class="live-checks live-checks-stacked"><label><input type="checkbox" name="examples" value="text" checked />文本分类</label><label><input type="checkbox" name="examples" value="sft" checked />Qwen LoRA</label><label><input type="checkbox" name="examples" value="image" checked />图像分类</label><label><input type="checkbox" name="examples" value="segmentation" />图像分割（合成图像和小型 U-Net）</label></div>`;
   }
+  if (modal.kind === "data-obs-backup") {
+    title = "备份至华为云 OBS";
+    submit = "确认备份";
+    fields = fieldsInfo([["版本", `v${e(item.number)}`], ["文件", e(item.filename)],
+      ["大小", `${(item.size_bytes / 1024).toFixed(1)} KiB`]]) +
+      '<p class="notice">将完整文件上传到平台指定的私有桶，读回并校验。再次备份会覆盖该版本的云端副本。删除本地数据集后，云端副本仍保留，由桶管理员清理。</p>';
+  }
   if (modal.kind === "dataset-report") {
     title = "数据集校验报告"; readOnly = true; wide = true;
     const rows = (item.label_distribution || []).map(row => [row.label, row.count, `${((Number(row.ratio) || 0) * 100).toFixed(1)}%`]);
