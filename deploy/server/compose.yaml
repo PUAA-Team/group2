@@ -113,7 +113,7 @@ services:
     healthcheck:
       # 经网关本身探测 /readyz：网关能反代才算健康；无服务依赖网关，
       # api 异常时只影响网关自身的健康状态，不会级联停掉其他服务。
-      test: ["CMD", "wget", "-q", "-T", "5", "-O", "/dev/null", "http://127.0.0.1:8080/readyz"]
+      test: ["CMD-SHELL", "curl -kfsS --max-time 5 https://127.0.0.1:8080/readyz -o /dev/null || curl -fsS --max-time 5 http://127.0.0.1:8080/readyz -o /dev/null"]
       interval: 10s
       timeout: 5s
       retries: 12
