@@ -275,3 +275,30 @@ jobs:
           docker tag "$image:${GITHUB_SHA}" "$image:latest"
           docker push "$image:main"
           docker push "$image:latest"
+      - name: Validate Huawei Cloud SWR organization
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.SWR_PUBLISH_ENABLED == 'true'
+        env:
+          SWR_ORGANIZATION: ${{ vars.SWR_ORGANIZATION }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$SWR_ORGANIZATION" =~ ^[a-z0-9][a-z0-9_-]{1,62}$ ]]; then
+            echo "SWR_ORGANIZATION must be a valid lowercase SWR organization name." >&2
+            exit 1
+          fi
+      - name: Log in to Huawei Cloud SWR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.SWR_PUBLISH_ENABLED == 'true'
+        uses: huaweicloud/swr-login@1f89395abb03007890e608f955b67c9ad32801dc # v2.1.0
+        with:
+          access-key-id: ${{ secrets.SWR_ACCESS_KEY_ID }}
+          access-key-secret: ${{ secrets.SWR_SECRET_ACCESS_KEY }}
+          region: cn-north-4
+      - name: Publish immutable image to Huawei Cloud SWR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.SWR_PUBLISH_ENABLED == 'true'
+        env:
+          SWR_ORGANIZATION: ${{ vars.SWR_ORGANIZATION }}
+        run: |
+          set -euo pipefail
+          source_image="${{ steps.image.outputs.name }}:$GITHUB_SHA"
+          swr_image="swr.cn-north-4.myhuaweicloud.com/$SWR_ORGANIZATION/group2-control:$GITHUB_SHA"
+          docker tag "$source_image" "$swr_image"
+          docker push "$swr_image"
