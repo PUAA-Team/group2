@@ -2,7 +2,7 @@
 
 更新：2026-10-28。开发范围已确认，具体完成情况以[实施进度与交接](./实施进度与交接.md)为准。
 
-后续增量已进入[资源接入](../stage7/ReadMe.md)、[训练](../stage8/ReadMe.md)、[部署](../stage9/ReadMe.md)和[推理约束修复](../stage11/ReadMe.md)。本目录保留M1设计与机器契约快照；当前完整API见[stage11 OpenAPI](../stage11/openapi.json)，当前状态以[最新交接](../stage7/实施进度与交接.md)为准。
+后续增量已进入[资源接入](../stage7/ReadMe.md)、[训练](../stage8/ReadMe.md)、[部署](../stage9/ReadMe.md)和[推理约束修复](../stage11/ReadMe.md)。本目录保留M1设计与机器契约快照；当前完整API见[stage11 OpenAPI](../stage11/openapi.json)。
 
 平台面向组织内部团队。一期覆盖文本分类、图像分类、Qwen 小模型 LoRA 微调，支持获授权成员从页面维护模型和数据集，并接入真实 API 完成智能标注、参数推荐和日志解释。外发须经过工作空间授权和脱敏预览确认。Agent、记忆、高级插件和云平台扩展入口后续实施。
 
