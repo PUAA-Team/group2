@@ -2,8 +2,6 @@
 
 [B5b运行与验收](./B5b运行与验收.md)已发布20261031-13b5b，schema0009_audit、缓存stage13-5b。设备授权、历史监控、共享预算、存储计量、资产归档、执行核查和失败审计接入页面；145项后端、115项前端、105项布局及PostgreSQL竞争检查通过。[截图](./previews/b5b/ReadMe.md)、[接口](./openapi-b5b.json)。本机继续暂停，完整剩余范围见本批说明。
 
-[Claude Code调用排查](./ClaudeCode调用排查.md)记录实际路由、回复/Read/Write验证，以及上游成功但CLI流式中断的区别。
-
 [B5资源、结果与服务设计](./B5资源结果与服务设计.md)定义下一批的接口、预算口径、历史数据处理和验收顺序。
 
 2026-10-31：[B5a结果与服务](./B5a运行与验收.md)此前上线，121项后端、109项前端、24项浏览器布局及双CPU容器Worker真实训练/评估/服务闭环通过。[实拍](./previews/b5a/ReadMe.md)、[发布API](./openapi-b5a.json)。该批schema0007_results、缓存stage13-5a，后续已由B5b升级。
