@@ -2,11 +2,12 @@ from collections import Counter
 from typing import Annotated
 
 from fastapi import APIRouter, File, Form, Query, Request, Response, UploadFile
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from ..database import new_id
+from ..database import aware, new_id
 from ..errors import Problem, response
-from ..models import Dataset, DatasetVersion
+from ..models import AuditEvent, Dataset, DatasetVersion
+from ..outputs import DatasetVersionListItem
 from ..outputs import DatasetImportOut, DatasetOut, DatasetVersionOut, Envelope, PageEnvelope, PreviewOut
 from ..permissions import require_action, workspace_access
 from ..schemas import DatasetCreate, DatasetPatch, DatasetTaskType, HfDatasetImport
@@ -15,6 +16,8 @@ from ..services.dataset_files import parse_samples
 from ..services.multilabel import label_list
 from ..services.datasets import create_dataset_with_version, preview, store_version, store_versions
 from ..services.file_storage import read_verified
+from ..services.obs_storage import ObsStorage
+from ..services.data_samples import source
 from ..services.workspace_lifecycle import delete_dataset
 from .deps import Actor, Db, Expected, Page, PageSize, Search
 
@@ -128,13 +131,61 @@ def remove_dataset(workspace_id: str, dataset_id: str, request: Request, actor: 
     return response(request, delete_dataset(db, request.app.state.settings, actor, workspace_id, dataset_id))
 
 
-@router.get(base + "/{dataset_id}/versions", response_model=PageEnvelope[DatasetVersionOut])
+@router.get(base + "/{dataset_id}/versions", response_model=PageEnvelope[DatasetVersionListItem],
+            response_model_exclude_unset=True)
 def list_versions(workspace_id: str, dataset_id: str, request: Request, actor: Actor, db: Db,
                   page: Page = 1, page_size: PageSize = 20):
     workspace_access(db, actor, workspace_id, "datasets.read")
     find_asset(db, Dataset, workspace_id, dataset_id)
     data, pagination = page_data(db, select(DatasetVersion).where(DatasetVersion.dataset_id == dataset_id), page, page_size)
+    storage = ObsStorage.configured()
+    if storage and data:
+        verified = dict(db.execute(select(AuditEvent.target_id, func.max(AuditEvent.created_at)).where(
+            AuditEvent.workspace_id == workspace_id, AuditEvent.action == storage.audit_action,
+            AuditEvent.result == "success", AuditEvent.target_id.in_([row["id"] for row in data])
+        ).group_by(AuditEvent.target_id)).all())
+        for row in data:
+            timestamp = verified.get(row["id"])
+            row.update(obs_enabled=True, obs_verified_at=aware(timestamp) if timestamp else None)
     return response(request, data, pagination=pagination)
+
+
+def _obs_target(db, actor, workspace_id, dataset_id, version_id, *, writing=False):
+    workspace_access(db, actor, workspace_id, "datasets.read")
+    if writing:
+        workspace_access(db, actor, workspace_id, "datasets.write")
+    dataset, version = source(db, workspace_id, version_id)
+    if dataset.id != dataset_id:
+        raise Problem(404, "NOT_FOUND", "数据版本不存在")
+    if writing and dataset.archived:
+        raise Problem(409, "ARCHIVED", "请先恢复数据集再备份")
+    storage = ObsStorage.configured()
+    if not storage:
+        raise Problem(503, "OBS_DISABLED", "当前环境未配置华为云 OBS")
+    key = f"workspaces/{dataset.workspace_id}/datasets/{dataset.id}/{version.id}.{version.format}"
+    return storage, version, key
+
+
+backup_path = base + "/{dataset_id}/versions/{version_id}/obs-backup"
+
+
+@router.post(backup_path, response_model=Envelope[dict])
+def backup_version(workspace_id: str, dataset_id: str, version_id: str, request: Request, actor: Actor, db: Db):
+    storage, version, key = _obs_target(db, actor, workspace_id, dataset_id, version_id, writing=True)
+    _, content, digest = read_verified(request.app.state.settings, version.storage_key, version.sha256)
+    storage.verified_copy(key, version.size_bytes, digest, upload=content)
+    audit(db, actor, storage.audit_action, version.id, workspace_id)
+    commit(db)
+    return response(request, {"version_id": version_id, "sha256": digest})
+
+
+@router.get(backup_path)
+def download_backup(workspace_id: str, dataset_id: str, version_id: str, actor: Actor, db: Db):
+    storage, version, key = _obs_target(db, actor, workspace_id, dataset_id, version_id)
+    content = storage.verified_copy(key, version.size_bytes, version.sha256)
+    return Response(content, media_type="application/octet-stream", headers={
+        "Content-Disposition": f'attachment; filename="dataset-v{version.number}.{version.format}"',
+        "Cache-Control": "private, no-store"})
 
 
 @router.post(base + "/{dataset_id}/versions", status_code=201, response_model=Envelope[DatasetVersionOut])

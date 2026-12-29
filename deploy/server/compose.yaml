@@ -59,6 +59,10 @@ services:
     command: [serve]
     environment:
       <<: *control_environment
+      MT_OBS_BUCKET: ${MT_OBS_BUCKET:-}
+      MT_OBS_REGION: ${MT_OBS_REGION:-cn-north-4}
+      MT_OBS_AK: ${MT_OBS_AK:-}
+      MT_OBS_SK: ${MT_OBS_SK:-}
       MT_HF_PROXY_URL: ${MT_HF_PROXY_URL:-}
       MT_TENSORBOARD_RUNTIME_DIR: /tensorboard-cache
     tmpfs:

@@ -145,6 +145,11 @@ class DatasetVersionOut(Entity):
     provenance: dict
 
 
+class DatasetVersionListItem(DatasetVersionOut):
+    obs_enabled: bool = False
+    obs_verified_at: datetime | None = None
+
+
 class DatasetImportOut(Output):
     dataset: DatasetOut
     version: DatasetVersionOut

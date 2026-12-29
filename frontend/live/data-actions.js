@@ -38,6 +38,11 @@ export async function loadAnnotationLabels(api, ctx, form) {
 
 export async function dataAction(action, id, { api, ctx, openModal, load, toast }) {
   const base = `/workspaces/${ctx.workspace?.id}`;
+  if (action === "data-obs-backup") {
+    const version = ctx.data.versions.data.find(row => row.id === id);
+    if (version?.obs_enabled) openModal("data-obs-backup", { ...version, dataset_id: ctx.data.item.id });
+    return true;
+  }
   if (["data-new-annotation", "data-new-operation"].includes(action)) {
     ctx.dataChoices = (await api.request(`${base}/data-options`)).data;
     if (!ctx.dataChoices.versions.length) throw new Error("请先导入数据版本");
@@ -64,6 +69,11 @@ export async function dataAction(action, id, { api, ctx, openModal, load, toast 
 
 export async function saveDataWorkflow(api, modal, form, ctx) {
   const base = `/workspaces/${modal.workspaceId}`;
+  if (modal.kind === "data-obs-backup") {
+    const { dataset_id, id } = modal.item;
+    await api.request(`${base}/datasets/${dataset_id}/versions/${id}/obs-backup`, { method: "POST" });
+    return { message: "已备份至华为云 OBS，文件校验通过" };
+  }
   if (modal.kind === "data-annotation-new") {
     const version = ctx.dataChoices?.versions.find(item => item.id === form.get('version_id'));
     if (!version || version.dataset_id !== form.get('dataset_id')) throw new Error('请先选择数据集，再选择对应版本');
